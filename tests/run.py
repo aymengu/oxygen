@@ -5,7 +5,7 @@ import glob, os, subprocess, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 os.chdir(root)
 oxy = [sys.executable, "oxy"]
-env = {**os.environ, "OMP_NUM_THREADS": "4"}
+env = {**os.environ, "OMP_NUM_THREADS": "4", "OXY_SEED": "42"}
 
 def output(src):
     r = subprocess.run([*oxy, "run", src], capture_output=True, text=True, env=env)

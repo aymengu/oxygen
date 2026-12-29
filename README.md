@@ -16,7 +16,7 @@ On Windows, without a C compiler:
     python oxy build examples\snake_ui.og
     .\examples\snake_ui.exe
 
-`OMP_NUM_THREADS` sets the thread count for `parallel for`.
+`OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable.
 
 ## Language
 - Types: int (64-bit), float, bool, str (literals only), struct, [type; size], lists [type]

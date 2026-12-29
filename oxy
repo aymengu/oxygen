@@ -599,7 +599,7 @@ static int ox_byte(void) { fd_set f; FD_ZERO(&f); FD_SET(0, &f); struct timeval 
 static inline int64_t ox_key(void) { ox_term(); int c = ox_byte(); if (c != 27) return c; if (ox_byte() != '[') return 27; c = ox_byte(); return c == 'A' ? 1 : c == 'B' ? 2 : c == 'D' ? 3 : c == 'C' ? 4 : 0; }
 static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000 }; nanosleep(&t, 0); } }
 #endif
-static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) x = (uint64_t)time(0) | 1; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
+static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) { const char *e = getenv("OXY_SEED"); x = (e ? strtoull(e, 0, 10) : (uint64_t)time(0)) | 1; } x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
 '''
 
 UI_RUNTIME = r'''
