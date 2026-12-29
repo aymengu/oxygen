@@ -12,7 +12,7 @@ jobs:
     env:
       OXY_CC: gcc
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test cases and snake games
         run: python3 tests/run.py
       - name: Lists and var parameters (sanitizers)
