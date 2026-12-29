@@ -1,0 +1,81 @@
+// Snake in Oxygen. Arrows or WASD to steer, q to quit.
+// Board is 30 x 16 = 480 cells; a cell is y * 30 + x
+
+fn draw(used: [bool; 480], head: int, food: int, score: int) {
+    home()
+    print("+------------------------------+")
+    for y in 0..16 {
+        write("|")
+        for x in 0..30 {
+            let c = y * 30 + x
+            if c == head { write("@") }
+            else if used[c] { write("o") }
+            else if c == food { write("*") }
+            else { write(" ") }
+        }
+        print("|")
+    }
+    print("+------------------------------+")
+    print("Score:", score, "  (q quits)")
+}
+
+fn main() {
+    var body = [0; 480]      // ring buffer of snake cells
+    var used = [false; 480]
+    var first = 0            // index of the tail
+    var length = 3
+    var x = 10
+    var y = 8
+    for i in 0..3 {
+        body[i] = y * 30 + 8 + i
+        used[body[i]] = true
+    }
+    var dir = 4              // 1 up, 2 down, 3 left, 4 right
+    var food = y * 30 + 20
+    var score = 0
+
+    clear()
+    draw(used, y * 30 + x, food, score)
+    while true {
+        sleep(120)
+
+        var next = dir
+        var k = key()
+        while k != 0 {
+            if k == 113 { return }                        // q
+            if (k == 1 or k == 119) and dir != 2 { next = 1 }
+            if (k == 2 or k == 115) and dir != 1 { next = 2 }
+            if (k == 3 or k == 97) and dir != 4 { next = 3 }
+            if (k == 4 or k == 100) and dir != 3 { next = 4 }
+            k = key()
+        }
+        dir = next
+
+        if dir == 1 { y -= 1 }
+        if dir == 2 { y += 1 }
+        if dir == 3 { x -= 1 }
+        if dir == 4 { x += 1 }
+        if x < 0 or x >= 30 or y < 0 or y >= 16 { break }
+
+        let head = y * 30 + x
+        let eat = head == food
+        if not eat {
+            used[body[first]] = false
+            first = (first + 1) % 480
+            length -= 1
+        }
+        if used[head] { break }
+        body[(first + length) % 480] = head
+        used[head] = true
+        length += 1
+
+        if eat {
+            score += 1
+            if length == 480 { break }
+            food = random(480)
+            while used[food] { food = random(480) }
+        }
+        draw(used, head, food, score)
+    }
+    print("Game over! Final score:", score)
+}

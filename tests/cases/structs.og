@@ -1,0 +1,36 @@
+struct P { x: int
+  y: int }
+struct Big { a: [int; 20]
+  p: [P; 3]
+  name: str }
+fn mk(n: int) -> Big {
+    var b = Big([0; 20], [P(1,2); 3], "big\tone")
+    for i in 0..20 { b.a[i] = i * n }
+    b.p[2].y = n
+    return b
+}
+fn total(b: Big) -> int {
+    var t = 0
+    for i in 0..len(b.a) { t += b.a[i] }
+    return t + b.p[2].y + b.p[0].x
+}
+fn pick(b: Big, i: int) -> P { return b.p[i] }
+fn main() {
+    var x = mk(3)
+    var y = x
+    y.a[1] = 1000
+    y.p[1] = pick(x, 2)
+    y.p[0].x += 7
+    print(total(x), total(y), x.a[1], y.p[1].y, y.name)
+    var g = [[0; 4]; 3]
+    for r in 0..3 { for c in 0..4 { g[r][c] = r * 10 + c } }
+    g[0] = g[2]
+    g[1][3] += 5
+    let row = g[1]
+    print(g[0][3], row[3], g[2][1], len(g), len(g[0]))
+    var s = [1, 2]
+    s = [s[1], s[0]]
+    print(s[0], s[1])
+    x = mk(x.a[2])
+    print(total(x))
+}

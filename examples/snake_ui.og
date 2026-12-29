@@ -1,0 +1,100 @@
+// Snake in a window. Arrows or WASD steer, R restarts, Q quits.
+// The snake is a list of cells (y * 30 + x): tail first, head last.
+
+fn contains(body: [int], c: int) -> bool {
+    for i in 0..len(body) {
+        if body[i] == c { return true }
+    }
+    return false
+}
+
+fn remove_tail(var body: [int]) {
+    for i in 1..len(body) { body[i - 1] = body[i] }
+    pop(body)
+}
+
+fn reset(var body: [int]) {
+    while len(body) > 0 { pop(body) }
+    for i in 0..3 { push(body, 248 + i) }
+}
+
+fn steer(k: int, dir: int, var next: int) {
+    if (k == 1 or k == 119) and dir != 2 { next = 1 }
+    if (k == 2 or k == 115) and dir != 1 { next = 2 }
+    if (k == 3 or k == 97) and dir != 4 { next = 3 }
+    if (k == 4 or k == 100) and dir != 3 { next = 4 }
+}
+
+fn cell(c: int, color: int) {
+    rect(c % 30 * 20 + 1, c / 30 * 20 + 41, 18, 18, color)
+}
+
+fn main() {
+    window("Oxygen Snake", 600, 360)
+    var body: [int] = []
+    var dir = 4
+    var next = 4
+    var food = 260
+    var over = false
+    var restart = true
+
+    while running() {
+        var k = key()
+        while k != 0 {
+            if k == 113 { return }
+            if k == 114 { restart = true }
+            steer(k, dir, next)
+            k = key()
+        }
+
+        if restart {
+            reset(body)
+            dir = 4
+            next = 4
+            food = 260
+            over = false
+            restart = false
+        }
+
+        if not over {
+            dir = next
+            var x = body[len(body) - 1] % 30
+            var y = body[len(body) - 1] / 30
+            if dir == 1 { y -= 1 }
+            if dir == 2 { y += 1 }
+            if dir == 3 { x -= 1 }
+            if dir == 4 { x += 1 }
+            if x < 0 or x >= 30 or y < 0 or y >= 16 {
+                over = true
+            } else {
+                let head = y * 30 + x
+                let eat = head == food
+                if not eat { remove_tail(body) }
+                if contains(body, head) {
+                    over = true
+                } else {
+                    push(body, head)
+                    if eat {
+                        if len(body) == 480 {
+                            over = true
+                        } else {
+                            food = random(480)
+                            while contains(body, food) { food = random(480) }
+                        }
+                    }
+                }
+            }
+        }
+
+        rect(0, 0, 600, 360, 0x101820)
+        rect(0, 0, 600, 40, 0x223044)
+        text(12, 12, "Score", 0xFFFFFF)
+        text(64, 12, len(body) - 3, 0xFFD34E)
+        for i in 0..len(body) { cell(body[i], 0x3CB371) }
+        if len(body) > 0 { cell(body[len(body) - 1], 0x9BE564) }
+        cell(food, 0xE84A5F)
+        if over { text(180, 12, "Game over - R to restart, Q to quit", 0xFF8080) }
+        show()
+        sleep(110)
+    }
+}

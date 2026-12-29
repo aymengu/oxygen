@@ -1,0 +1,2 @@
+tests/cases/e7.og:1: error: 'i' already exists (no shadowing)
+exit 1

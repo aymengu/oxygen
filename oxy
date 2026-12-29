@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
+import os, re, shutil, subprocess, sys, tempfile
+
+class Err(Exception):
+    def __init__(self, line, msg): self.line, self.msg = line, msg
+
+# ---------- lexer ----------
+TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
+ |(?P<float>\d[\d_]*\.\d[\d_]*)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
+ |(?P<name>[A-Za-z_]\w*)
+ |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
+KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel'}
+CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=',',','and','or','not','(','[','{','.','->'}
+
+def lex(src):
+    out, pos, line, depth = [], 0, 1, []
+    while pos < len(src):
+        m = TOKEN.match(src, pos)
+        if not m: raise Err(line, f"unexpected character {src[pos]!r}")
+        pos, k, v = m.end(), m.lastgroup, m.group()
+        if k == 'ws': continue
+        if k == 'nl':
+            line += 1
+            if (not depth or depth[-1] == '{') and out and out[-1][1] not in CONTINUES and out[-1][0] != 'nl':
+                out.append(('nl', '\n', line - 1))
+            continue
+        if k == 'name' and v in KEYWORDS: k = 'kw'
+        if v == ';': k = 'nl'
+        if v in ('(', '[', '{'): depth.append(v)
+        if v in (')', ']', '}') and depth: depth.pop()
+        out.append((k, v, line))
+    out += [('nl', '\n', line), ('eof', '', line)]
+    return out
+
+# ---------- parser ----------
+PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6}
+
+class Parser:
+    def __init__(s, toks): s.t, s.i, s.var_params = toks, 0, {}
+    def peek(s): return s.t[s.i][1]
+    def kind(s): return s.t[s.i][0]
+    def line(s): return s.t[s.i][2]
+    def next(s): s.i += 1; return s.t[s.i-1][1]
+    def eat(s, v):
+        if s.peek() == v: s.i += 1; return True
+        return False
+    def need(s, v):
+        if not s.eat(v): raise Err(s.line(), f"expected '{v}', found {s.peek()!r}")
+    def name(s):
+        if s.kind() != 'name': raise Err(s.line(), f"expected a name, found {s.peek()!r}")
+        return s.next()
+    def skip(s):
+        while s.kind() == 'nl': s.i += 1
+
+    def program(s):
+        structs, fns = {}, {}
+        s.skip()
+        while s.kind() != 'eof':
+            line = s.line()
+            if s.eat('struct'):
+                n = s.name(); s.need('{'); s.skip(); fields = []
+                while not s.eat('}'):
+                    f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
+                if n in structs or not fields: raise Err(line, f"struct '{n}' is empty or defined twice")
+                structs[n] = (fields, line)
+            elif s.eat('fn'):
+                n = s.name(); s.need('('); params = []; changes = set()
+                while not s.eat(')'):
+                    if s.eat('var'): changes.add(len(params))
+                    p = s.name(); s.need(':'); params.append((p, s.type()))
+                    if s.peek() != ')': s.need(',')
+                ret = s.type() if s.eat('->') else None
+                if n in fns: raise Err(line, f"function '{n}' is defined twice")
+                fns[n] = (params, ret, s.block(), line); s.var_params[n] = changes
+            else: raise Err(line, "only 'fn' and 'struct' are allowed at top level")
+            s.skip()
+        return structs, fns
+
+    def type(s):
+        if s.eat('['):
+            e = s.type()
+            if s.eat(']'): return ('list', e)
+            if not s.eat(';') and s.peek() != '\n': raise Err(s.line(), "array type is [type; size]")
+            if s.kind() != 'int': raise Err(s.line(), "array size must be a number")
+            n = int(s.next()); s.need(']')
+            return ('arr', e, n)
+        return s.name()
+
+    def block(s):
+        s.need('{'); s.skip(); body = []
+        while not s.eat('}'):
+            body.append(s.stmt())
+            if s.peek() != '}' and s.kind() != 'nl': raise Err(s.line(), f"unexpected {s.peek()!r}")
+            s.skip()
+        return body
+
+    def stmt(s):
+        line = s.line()
+        if s.peek() in ('let', 'var'):
+            mut = s.next() == 'var'; n = s.name()
+            ty = s.type() if s.eat(':') else None
+            s.need('=')
+            return ('let', line, n, mut, ty, s.expr())
+        if s.eat('if'): return s.if_(line)
+        if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
+        if s.eat('for'):
+            n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr()
+            return ('for', line, n, a, b, s.block())
+        if s.eat('parallel'):
+            s.need('for'); n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr(); sums = []
+            if s.peek() == 'sum':
+                s.next(); sums.append(s.name())
+                while s.eat(','): sums.append(s.name())
+            return ('parallel', line, n, a, b, sums, s.block())
+        if s.eat('return'):
+            return ('return', line, None if s.kind() == 'nl' or s.peek() == '}' else s.expr())
+        if s.peek() in ('break', 'continue'): return (s.next(), line)
+        e = s.expr()
+        if s.peek() in ('=','+=','-=','*=','/='):
+            op = s.next(); return ('assign', line, e, op[:-1], s.expr())
+        if e[0] != 'call': raise Err(line, "this expression does nothing")
+        return ('expr', line, e)
+
+    def if_(s, line):
+        c = s.expr(); a = s.block(); b = []
+        save = s.i; s.skip()
+        if s.eat('else'):
+            l = s.line()
+            b = [s.if_(l)] if s.eat('if') else s.block()
+        else: s.i = save
+        return ('if', line, c, a, b)
+
+    def expr(s, minp=1):
+        line = s.line()
+        if s.eat('not'): left = ('not', line, s.expr(3))
+        elif s.eat('-'): left = ('neg', line, s.expr(7))
+        else: left = s.postfix()
+        while s.peek() in PREC and PREC[s.peek()] >= minp:
+            line = s.line(); op = s.next()
+            left = ('bin', line, op, left, s.expr(PREC[op] + 1))
+        return left
+
+    def postfix(s):
+        line, k, v = s.line(), s.kind(), s.peek()
+        if k == 'int': s.next(); e = ('int', line, int(v.replace('_', ''), 16 if v[:2] in ('0x', '0X') else 10))
+        elif k == 'float': s.next(); e = ('float', line, v.replace('_', ''))
+        elif k == 'str': s.next(); e = ('str', line, v)
+        elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
+        elif s.eat('('): e = s.expr(); s.need(')')
+        elif s.eat('['):
+            if s.eat(']'): e = ('array', line, [])
+            else:
+                first = s.expr()
+                if s.eat('\n') or s.eat(';'):
+                    if s.kind() != 'int': raise Err(line, "repeat count must be a number")
+                    e = ('repeat', line, first, int(s.next()))
+                else:
+                    items = [first]
+                    while s.eat(','):
+                        if s.peek() == ']': break
+                        items.append(s.expr())
+                    e = ('array', line, items)
+                s.need(']')
+        else:
+            n = s.name()
+            if s.eat('('):
+                args = []
+                while not s.eat(')'):
+                    args.append(s.expr())
+                    if s.peek() != ')': s.need(',')
+                e = ('call', line, n, args)
+            else: e = ('var', line, n)
+        while True:
+            if s.eat('['): e = ('index', s.line(), e, s.expr()); s.need(']')
+            elif s.eat('.'): e = ('field', s.line(), e, s.name())
+            else: return e
+
+# ---------- type checker + C generator ----------
+PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'const char*'}
+BUILTINS = {'push','pop','print','len','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show'}
+UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
+MAX_BYTES = 1_000_000
+
+def tname(t):
+    if t is None: return 'nothing'
+    if not isinstance(t, tuple): return t
+    return f"[{tname(t[1])}]" if t[0] == 'list' else f"[{tname(t[1])}; {t[2]}]"
+
+def is_list(t): return isinstance(t, tuple) and t[0] == 'list'
+
+def mentions(e, name):
+    if isinstance(e, tuple):
+        if len(e) > 2 and e[0] == 'var' and e[2] == name: return True
+        return any(mentions(x, name) for x in e)
+    return isinstance(e, list) and any(mentions(x, name) for x in e)
+
+class Gen:
+    def __init__(s, structs, fns, var_params):
+        s.var_params = var_params
+        s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
+        s.ui = False
+        s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
+
+    def ctype(s, t, line):
+        if t is None: return 'void'
+        if isinstance(t, str) and t in PRIM: s.sizes[t] = 8; return PRIM[t]
+        if t in s.done:
+            if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself")
+            return s.done[t]
+        s.done[t] = None
+        if is_list(t):
+            if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
+            e = s.ctype(t[1], line)
+            name = f"L{len(s.types)}"
+            s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
+static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
+static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
+static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
+            s.done[t], s.sizes[t] = name, 24
+            return name
+        if isinstance(t, tuple):
+            if is_list(t[1]): raise Err(line, "an array cannot hold lists yet")
+            e = s.ctype(t[1], line)
+            if t[2] < 1: raise Err(line, "array size must be at least 1")
+            name, size = f"A{len(s.types)}_{t[2]}", s.sizes[t[1]] * t[2]
+            body = f"{e} v[{t[2]}];"
+        elif t in s.structs:
+            fields, l = s.structs[t]; name = 's_' + t; body, size = '', 0
+            for f, ft in fields:
+                if is_list(ft): raise Err(l, "a struct cannot hold a list yet")
+                body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
+        else: raise Err(line, f"unknown type '{t}'")
+        if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
+        s.types.append(f"typedef struct {{ {body} }} {name};")
+        s.done[t], s.sizes[t] = name, size
+        return name
+
+    def emit(s, x): s.out.append(x)
+    def temp(s, t, val, line):
+        s.n += 1; n = f"t{s.n}"
+        s.emit(f"{s.ctype(t, line)} {n} = {val};")
+        return n
+    def lookup(s, n, line):
+        for sc in reversed(s.scopes):
+            if n in sc: return sc[n]
+        raise Err(line, f"unknown variable '{n}'")
+    def big(s, t, line):
+        s.ctype(t, line); return s.sizes[t] > 64
+    def byref(s, t, line): return is_list(t) or s.big(t, line)
+    def declare(s, n, t, mut, line, ref=False):
+        if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
+        s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
+    def want(s, got, exp, line, what):
+        if got != exp: raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}")
+
+    # returns (C expression, type); side effects are emitted in left-to-right order
+    def expr(s, e, hint=None):
+        k, line = e[0], e[1]
+        if k == 'int':
+            if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
+            return f"INT64_C({e[2]})", 'int'
+        if k == 'float': return e[2], 'float'
+        if k == 'str': return e[2].replace('?', '\\?'), 'str'
+        if k == 'bool': return e[2], 'bool'
+        if k == 'var':
+            t, mut, c = s.lookup(e[2], line)
+            if s.par and e[2] in s.par[1]: raise Err(line, f"'{e[2]}' can only be added to (+=) inside this parallel loop")
+            if mut and isinstance(t, str) and t in PRIM: return s.temp(t, c, line), t
+            return c, t
+        if k == 'not':
+            c, t = s.expr(e[2]); s.want(t, 'bool', line, "'not'")
+            return s.temp('bool', f"!{c}", line), 'bool'
+        if k == 'neg':
+            c, t = s.expr(e[2])
+            if t == 'float': return s.temp(t, f"-{c}", line), t
+            s.want(t, 'int', line, "'-'")
+            return s.temp(t, f"ox_sub(0, {c}, {line})", line), t
+        if k == 'bin':
+            op = e[2]
+            a, ta = s.expr(e[3])
+            if op in ('and', 'or'):
+                s.want(ta, 'bool', line, f"'{op}'")
+                r = s.temp('bool', a, line)
+                s.emit(f"if ({'' if op == 'and' else '!'}{r}) {{")
+                b, tb = s.expr(e[4]); s.want(tb, 'bool', line, f"'{op}'")
+                s.emit(f"{r} = {b}; }}")
+                return r, 'bool'
+            b, tb = s.expr(e[4])
+            if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
+            if op in ('==', '!='):
+                if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
+                return s.temp('bool', f"{a} {op} {b}", line), 'bool'
+            if ta not in ('int','float') or (op == '%' and ta != 'int'):
+                raise Err(line, f"'{op}' does not work on {tname(ta)}")
+            if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
+            if ta == 'float': return s.temp(ta, f"{a} {op} {b}", line), ta
+            f = {'+':'ox_add','-':'ox_sub','*':'ox_mul','/':'ox_div','%':'ox_mod'}[op]
+            return s.temp(ta, f"{f}({a}, {b}, {line})", line), ta
+        if k in ('array', 'repeat'):
+            eh = hint[1] if isinstance(hint, tuple) else None
+            items = [s.expr(x, eh) for x in (e[2] if k == 'array' else [e[2]])]
+            et = items[0][1]
+            for _, t in items: s.want(t, et, line, "array item")
+            if et is None: raise Err(line, "array item has no value")
+            count = len(items) if k == 'array' else e[3]
+            t = ('arr', et, count)
+            r = s.temp(t, "{0}", line)
+            if k == 'array':
+                for i, (c, _) in enumerate(items): s.emit(f"{r}.v[{i}] = {c};")
+            else: s.emit(f"for (int64_t i = 0; i < {count}; i++) {r}.v[i] = {items[0][0]};")
+            return r, t
+        if k == 'index':
+            a, ta = s.expr(e[2])
+            if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
+            i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
+            if is_list(ta): return s.temp(ta[1], f"{a}.data[ox_idx({i}, {a}.len, {line})]", line), ta[1]
+            return s.temp(ta[1], f"{a}.v[ox_idx({i}, {ta[2]}, {line})]", line), ta[1]
+        if k == 'field':
+            a, ta = s.expr(e[2])
+            t = s.field(ta, e[3], line)
+            if isinstance(t, str) and t in PRIM: return s.temp(t, f"{a}.f_{e[3]}", line), t
+            return f"{a}.f_{e[3]}", t
+        return s.call(e)
+
+    def field(s, ta, f, line):
+        if isinstance(ta, str) and ta in s.structs:
+            for n, t in s.structs[ta][0]:
+                if n == f: return t
+        raise Err(line, f"{tname(ta)} has no field '{f}'")
+
+    def call(s, e):
+        _, line, name, args = e
+        if name in s.structs:
+            params = s.structs[name][0]
+        elif name in s.fns: params = s.fns[name][0]
+        else: params = None
+        hints = [p[1] for p in params] if params else []
+        if name in ('push', 'pop'):
+            n = 2 if name == 'push' else 1
+            if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
+            if name == 'push': v, vt = s.expr(args[1])
+            l, lt = s.lvalue(args[0])
+            if not is_list(lt): raise Err(line, f"{name}() needs a list")
+            cl = s.ctype(lt, line)
+            if name == 'pop': return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line), lt[1]
+            s.want(vt, lt[1], line, "push()"); s.emit(f"ox_push_{cl}(&{l}, {v});"); return '', None
+        changes = s.var_params.get(name, set()) if name in s.fns else set()
+        vals = []
+        for i, a in enumerate(args):
+            if i in changes:
+                root = a
+                while root[0] in ('field', 'index'): root = root[2]
+                if root[0] != 'var': raise Err(line, f"'{name}' changes this value, so pass a variable")
+                if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
+                    raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
+                vals.append(s.lvalue(a))
+            else: vals.append(s.expr(a, hints[i] if i < len(hints) else None))
+        if params is not None:
+            if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
+            for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
+            cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
+            if name in s.structs:
+                return s.temp(name, "{" + cs + "}", line), name
+            ret = s.fns[name][1]
+            if ret is None: s.emit(f"fn_{name}({cs});"); return '', None
+            return s.temp(ret, f"fn_{name}({cs})", line), ret
+        if name in ('write', 'key', 'sleep', 'random', 'clear', 'home'):
+            if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
+            count = 0 if name in ('key', 'clear', 'home') else 1
+            if name != 'write' and len(vals) != count: raise Err(line, f"'{name}' takes {count} values")
+            if name in ('sleep', 'random'): s.want(vals[0][1], 'int', line, f"{name}()")
+            if name == 'key': return s.temp('int', "ox_key()", line), 'int'
+            if name == 'random': return s.temp('int', f"ox_random({vals[0][0]}, {line})", line), 'int'
+            if name == 'sleep': s.emit(f"ox_sleep({vals[0][0]});")
+            if name == 'clear': s.emit('ox_term(); fputs("\\033[2J\\033[H", stdout);')
+            if name == 'home': s.emit('fputs("\\033[H", stdout);')
+            if name == 'write':
+                for c, t in vals:
+                    f = {'int': f'printf("%" PRId64, {c});', 'float': f'printf("%.15g", {c});',
+                         'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'fputs({c}, stdout);'}.get(t)
+                    if not f: raise Err(line, f"cannot write {tname(t)}")
+                    s.emit(f)
+            return '', None
+        if name in UI:
+            if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
+            sig = UI[name]
+            if len(vals) != len(sig): raise Err(line, f"'{name}' takes {len(sig)} values, got {len(vals)}")
+            for (c, t), want in zip(vals, sig):
+                if want: s.want(t, want, line, f"{name}()")
+            s.ui = True
+            a = [c for c, _ in vals]
+            if name == 'running': return s.temp('bool', 'ox_running()', line), 'bool'
+            if name == 'text':
+                t = vals[2][1]
+                if t not in ('str', 'int'): raise Err(line, "text() shows a str or an int")
+                s.emit(f"ox_text_{t}({', '.join(a)});")
+            else: s.emit(f"ox_{name}({', '.join(a)});")
+            return '', None
+        if name == 'print':
+            if s.par: raise Err(line, "print is not allowed inside a parallel loop")
+            for i, (c, t) in enumerate(vals):
+                if i: s.emit('putchar(\' \');')
+                if t == 'int': s.emit(f'printf("%" PRId64, {c});')
+                elif t == 'float': s.emit(f'printf("%.15g", {c});')
+                elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stdout);')
+                elif t == 'str': s.emit(f'fputs({c}, stdout);')
+                else: raise Err(line, f"cannot print {tname(t)}")
+            s.emit("putchar('\\n');"); return '', None
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'")
+        if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
+        c, t = vals[0]
+        if name == 'len':
+            if not isinstance(t, tuple): raise Err(line, "len() needs an array or list")
+            if is_list(t): return s.temp('int', f"{c}.len", line), 'int'
+            return f"INT64_C({t[2]})", 'int'
+        if name == 'float': s.want(t, 'int', line, "float()"); return s.temp('float', f"(double){c}", line), 'float'
+        s.want(t, 'float', line, f"{name}()")
+        if name == 'int': return s.temp('int', f"ox_int({c}, {line})", line), 'int'
+        return s.temp('float', f"sqrt({c})", line), 'float'
+
+    def lvalue(s, e):
+        k, line = e[0], e[1]
+        if k == 'var':
+            t, mut, c = s.lookup(e[2], line)
+            if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
+                raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
+            if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
+            return c, t
+        if k == 'field':
+            a, ta = s.lvalue(e[2]); return f"{a}.f_{e[3]}", s.field(ta, e[3], line)
+        if k == 'index':
+            a, ta = s.lvalue(e[2])
+            if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
+            i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
+            if is_list(ta):
+                j = s.temp('int', f"ox_idx({i}, {a}.len, {line})", line)
+                return f"{a}.data[{j}]", ta[1]
+            j = s.temp('int', f"ox_idx({i}, {ta[2]}, {line})", line)
+            return f"{a}.v[{j}]", ta[1]
+        raise Err(line, "cannot assign to this")
+
+    def block(s, body):
+        s.scopes.append({})
+        for st in body: s.stmt(st)
+        s.scopes.pop()
+
+    def stmt(s, st):
+        k, line = st[0], st[1]
+        if k == 'let':
+            _, _, n, mut, ty, e = st
+            if ty is not None: s.ctype(ty, line)
+            if is_list(ty):
+                if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
+                items = [s.expr(x) for x in e[2]]
+                for _, t in items: s.want(t, ty[1], line, "list item")
+                cl = s.ctype(ty, line); s.declare(n, ty, mut, line)
+                s.emit(f"__attribute__((cleanup(ox_free_{cl}))) {cl} o_{n} = {{0}};")
+                for c, _ in items: s.emit(f"ox_push_{cl}(&o_{n}, {c});")
+                return
+            if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
+            c, t = s.expr(e, ty)
+            if is_list(t): raise Err(line, "lists cannot be copied")
+            if t is None: raise Err(line, "nothing to store: that function returns no value")
+            if ty is not None: s.want(t, ty, line, f"'{n}'")
+            s.declare(n, t, mut, line)
+            s.emit(f"{s.ctype(t, line)} o_{n} = {c};")
+        elif k == 'assign':
+            _, _, target, op, e = st
+            if s.par and target[0] == 'var' and target[2] in s.par[1]:
+                if op != '+': raise Err(line, f"use += with sum variable '{target[2]}'")
+                c, t = s.expr(e)
+                vt, _, v = s.lookup(target[2], line)
+                s.want(t, vt, line, "sum")
+                s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
+                return
+            if op: e = ('bin', line, op, target, e)
+            c, t = s.expr(e)
+            v = s.temp(t, c, line) if t is not None else None
+            l, lt = s.lvalue(target)
+            s.want(t, lt, line, "assignment")
+            if is_list(lt): raise Err(line, "lists cannot be copied")
+            s.emit(f"{l} = {v};")
+        elif k == 'expr': s.expr(st[2])
+        elif k == 'if':
+            c, t = s.expr(st[2]); s.want(t, 'bool', line, "'if' condition")
+            s.emit(f"if ({c}) {{"); s.block(st[3]); s.emit("} else {"); s.block(st[4]); s.emit("}")
+        elif k == 'while':
+            s.emit("for (;;) {")
+            c, t = s.expr(st[2]); s.want(t, 'bool', line, "'while' condition")
+            s.emit(f"if (!{c}) break;")
+            s.loops += 1; s.block(st[3]); s.loops -= 1; s.emit("}")
+        elif k == 'for':
+            _, _, n, a, b, body = st
+            ca, ta = s.expr(a); s.want(ta, 'int', line, "range start")
+            lo = s.temp('int', ca, line)
+            cb, tb = s.expr(b); s.want(tb, 'int', line, "range end")
+            hi = s.temp('int', cb, line)
+            s.scopes.append({}); s.declare(n, 'int', False, line)
+            s.emit(f"for (int64_t o_{n} = {lo}; o_{n} < {hi}; o_{n}++) {{")
+            s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
+        elif k == 'parallel':
+            _, _, n, a, b, sums, body = st
+            if s.par: raise Err(line, "parallel loops cannot be nested")
+            ca, ta = s.expr(a); s.want(ta, 'int', line, "range start")
+            lo = s.temp('int', ca, line)
+            cb, tb = s.expr(b); s.want(tb, 'int', line, "range end")
+            hi = s.temp('int', cb, line)
+            clauses = ''
+            for v in sums:
+                t, mut, c = s.lookup(v, line)
+                if not mut or t not in ('int', 'float'): raise Err(line, f"sum '{v}' must be an int or float 'var'")
+                clauses += f" reduction({'oxadd' if t == 'int' else '+'}:{c})"
+            s.emit(f"#pragma omp parallel for schedule(guided){clauses}")
+            old = s.loops; s.par = (len(s.scopes), set(sums)); s.loops = 0
+            s.scopes.append({}); s.declare(n, 'int', False, line)
+            s.emit(f"for (int64_t o_{n} = {lo}; o_{n} < {hi}; o_{n}++) {{")
+            s.loops = 1; s.par_depth = 1; s.block(body); s.emit("}"); s.scopes.pop()
+            s.loops, s.par = old, None
+        elif k in ('break', 'continue'):
+            if k == 'break' and s.par and s.loops == 1: raise Err(line, "cannot break out of a parallel loop")
+            if not s.loops: raise Err(line, f"'{k}' outside a loop")
+            s.emit(k + ';')
+        elif k == 'return':
+            if s.par: raise Err(line, "cannot return from inside a parallel loop")
+            if st[2] is None:
+                s.want(None, s.ret, line, "return"); s.emit("return;")
+            else:
+                c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return"); s.emit(f"return {c};")
+
+    def program(s):
+        for n, (_, line) in s.structs.items():
+            if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
+            s.ctype(n, line)
+        protos = []
+        for n, (params, ret, body, line) in s.fns.items():
+            if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
+            if is_list(ret): raise Err(line, "a function cannot return a list yet; pass it as a 'var' parameter")
+            ch = s.var_params[n]
+            ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
+            protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
+        if 'main' not in s.fns: raise Err(1, "missing fn main()")
+        if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
+        for proto, (n, (params, ret, body, line)) in zip(protos, s.fns.items()):
+            s.ret, s.scopes = ret, [{}]
+            for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
+            s.emit(proto + " {"); s.block(body)
+            if ret is not None:
+                if not returns(body): raise Err(line, f"'{n}' does not return a value on every path")
+                s.emit("ox_die(\"unreachable\", 0);")
+            s.emit("}")
+        runtime = RUNTIME
+        if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
+        return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
+                          "int main(void) { fn_main(); return 0; }", ''])
+
+def returns(body):
+    return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4])) for st in body)
+
+RUNTIME = r'''#ifndef _WIN32
+#define _DEFAULT_SOURCE
+#endif
+#include <stdint.h>
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
+#define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
+OX_OP(ox_add, __builtin_add_overflow)
+OX_OP(ox_sub, __builtin_sub_overflow)
+OX_OP(ox_mul, __builtin_mul_overflow)
+#pragma omp declare reduction(oxadd: int64_t: omp_out = ox_add(omp_out, omp_in, -1)) initializer(omp_priv = 0)
+static inline int64_t ox_div(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a / (uint32_t)b; if (a == INT64_MIN && b == -1) ox_die("integer overflow", l); return a / b; }
+static inline int64_t ox_mod(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a % (uint32_t)b; return b == -1 ? 0 : a % b; }
+static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
+static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <conio.h>
+static void ox_term(void) { static int on; if (on) return; on = 1; HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m; if (GetConsoleMode(h, &m)) SetConsoleMode(h, m | 4); }
+#ifndef OX_UI
+static inline int64_t ox_key(void) { ox_term(); if (!_kbhit()) return 0; int c = _getch(); if (c == 0 || c == 224) { c = _getch(); return c == 72 ? 1 : c == 80 ? 2 : c == 75 ? 3 : c == 77 ? 4 : 0; } return c; }
+static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) Sleep((DWORD)ms); }
+#endif
+#else
+#include <termios.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/select.h>
+static struct termios ox_old;
+static void ox_restore(void) { tcsetattr(0, TCSANOW, &ox_old); }
+static void ox_sig(int s) { ox_restore(); _Exit(128 + s); }
+static void ox_term(void) { static int on; if (on) return; on = 1; if (tcgetattr(0, &ox_old)) return; struct termios t = ox_old; t.c_lflag &= ~(ICANON | ECHO); tcsetattr(0, TCSANOW, &t); atexit(ox_restore); signal(SIGINT, ox_sig); signal(SIGTERM, ox_sig); }
+static int ox_byte(void) { fd_set f; FD_ZERO(&f); FD_SET(0, &f); struct timeval tv = {0, 0}; unsigned char c; if (select(1, &f, 0, 0, &tv) <= 0 || read(0, &c, 1) != 1) return 0; return c; }
+static inline int64_t ox_key(void) { ox_term(); int c = ox_byte(); if (c != 27) return c; if (ox_byte() != '[') return 27; c = ox_byte(); return c == 'A' ? 1 : c == 'B' ? 2 : c == 'D' ? 3 : c == 'C' ? 4 : 0; }
+static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000 }; nanosleep(&t, 0); } }
+#endif
+static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) x = (uint64_t)time(0) | 1; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
+'''
+
+UI_RUNTIME = r'''
+#ifndef _WIN32
+#error "window(), rect(), text(), show() and running() need Windows"
+#endif
+static HWND ox_win; static HDC ox_dc; static int ox_w, ox_h, ox_alive;
+static int ox_keys[64]; static unsigned ox_in, ox_out;
+static void ox_push(int k) { if (ox_in - ox_out < 64) ox_keys[ox_in++ % 64] = k; }
+static LRESULT CALLBACK ox_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_KEYDOWN) { int k = w == VK_UP ? 1 : w == VK_DOWN ? 2 : w == VK_LEFT ? 3 : w == VK_RIGHT ? 4 : 0; if (k) ox_push(k); }
+    else if (m == WM_CHAR) ox_push(w >= 'A' && w <= 'Z' ? (int)w + 32 : (int)w);
+    else if (m == WM_PAINT) { PAINTSTRUCT p; HDC d = BeginPaint(h, &p); BitBlt(d, 0, 0, ox_w, ox_h, ox_dc, 0, 0, SRCCOPY); EndPaint(h, &p); return 0; }
+    else if (m == WM_CLOSE) { ox_alive = 0; ShowWindow(h, SW_HIDE); return 0; }
+    return DefWindowProcA(h, m, w, l);
+}
+static void ox_pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
+static void ox_window(const char *title, int64_t w, int64_t h) {
+    if (ox_win || w < 1 || h < 1 || w > 8192 || h > 8192) ox_die("window() needs one call with a size from 1 to 8192", -0);
+    SetProcessDPIAware();
+    WNDCLASSA c = {0}; c.lpfnWndProc = ox_proc; c.hInstance = GetModuleHandleA(0); c.hCursor = LoadCursor(0, IDC_ARROW); c.lpszClassName = "oxygen";
+    RegisterClassA(&c);
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r = {0, 0, (LONG)w, (LONG)h}; AdjustWindowRect(&r, style, FALSE);
+    ox_w = (int)w; ox_h = (int)h;
+    ox_win = CreateWindowA("oxygen", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, c.hInstance, 0);
+    if (!ox_win) ox_die("cannot open a window", 0);
+    HDC d = GetDC(ox_win); ox_dc = CreateCompatibleDC(d); SelectObject(ox_dc, CreateCompatibleBitmap(d, ox_w, ox_h)); ReleaseDC(ox_win, d);
+    ox_alive = 1; ShowWindow(ox_win, SW_SHOW); SetForegroundWindow(ox_win);
+}
+static COLORREF ox_rgb(int64_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+static void ox_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
+    if (!ox_dc) return;
+    RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
+    SetDCBrushColor(ox_dc, ox_rgb(color)); FillRect(ox_dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+static void ox_text_str(int64_t x, int64_t y, const char *s, int64_t color) {
+    if (!ox_dc) return;
+    SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutA(ox_dc, (int)x, (int)y, s, (int)strlen(s));
+}
+static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, b, color); }
+static void ox_show(void) { if (!ox_win) return; InvalidateRect(ox_win, 0, FALSE); UpdateWindow(ox_win); ox_pump(); }
+static bool ox_running(void) { ox_pump(); return ox_alive; }
+static int64_t ox_key(void) { ox_pump(); return ox_in == ox_out ? 0 : ox_keys[ox_out++ % 64]; }
+static void ox_sleep(int64_t ms) { fflush(stdout); ox_pump(); if (ms > 0) Sleep((DWORD)ms); ox_pump(); }
+'''
+
+# ---------- driver ----------
+def find_cc():
+    if os.environ.get('OXY_CC'): return os.environ['OXY_CC'].split()
+    for c in ('clang', 'gcc'):
+        if shutil.which(c): return [c]
+    if shutil.which('zig'): return ['zig', 'cc']
+    sys.exit("oxy: no C compiler found. Install clang, gcc or zig (or set OXY_CC).")
+
+def main():
+    a = sys.argv[1:]
+    if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c'):
+        sys.exit("usage: oxy run|build|check|c file.og [-o output] [--native]")
+    cmd, path = a[0], a[1]
+    if not path.endswith('.og'): sys.exit("oxy: source files end in .og")
+    try:
+        with open(path, encoding='utf-8-sig') as f: src = f.read()
+        parser = Parser(lex(src))
+        code = Gen(*parser.program(), parser.var_params).program()
+    except OSError as x: sys.exit(f"oxy: {x}")
+    except Err as x: sys.exit(f"{path}:{x.line}: error: {x.msg}")
+    if cmd == 'check': return print("ok")
+    if cmd == 'c': return print(code)
+    exe = a[a.index('-o') + 1] if '-o' in a[:-1] else os.path.splitext(path)[0] + ('.exe' if os.name == 'nt' else '')
+    with tempfile.TemporaryDirectory() as d:
+        if cmd == 'run': exe = os.path.join(d, 'out.exe')
+        cfile = os.path.join(d, 'out.c')
+        with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
+        opt = ['-O2'] if cmd == 'run' else ['-O3']
+        if '--native' in a: opt.append('-march=native')
+        libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' else ['-lm']
+        base = [*find_cc(), '-std=c11', *opt, cfile, '-o', exe, *libs]
+        threads = '#pragma omp parallel' in code
+        r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
+        if r.returncode and threads:
+            print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
+            r = subprocess.run(base)
+        if r.returncode: sys.exit("oxy: C compiler failed (this is an oxy bug)")
+        if cmd == 'run': sys.exit(subprocess.run([exe]).returncode)
+
+if __name__ == '__main__': main()

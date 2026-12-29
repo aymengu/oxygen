@@ -1,0 +1,2 @@
+tests/cases/e2.og:1: error: '+' needs matching types, got int and float
+exit 1

@@ -1,0 +1,5 @@
+*.ogb
+*.pdb
+examples/*.exe
+/oxyc
+__pycache__/

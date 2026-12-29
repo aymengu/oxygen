@@ -1,0 +1,28 @@
+fn fib(n: int) -> int { if n < 2 { return n }
+ return fib(n-1) + fib(n-2) }
+fn side(n: int) -> bool { write("<", n, ">")
+ return n > 0 }
+fn main() {
+    print(fib(25), -7 / 2, -7 % 2, 2 + 3 * 4, -(3 - 10))
+    print(sqrt(2.0), 1.5 * 4.0, 1.0 / 0.0, int(-3.9), float(7) / 2.0, 100000000.0 * 100000000.0)
+    print(side(0) and side(1), side(1) or side(2), not side(3), 3 == 3 and 2.0 != 2.0)
+    var i = 0
+    while true {
+        i += 1
+        if i % 2 == 0 { continue } else if i > 9 { break }
+        write(i, "")
+    }
+    for k in 0..6 { if k == 1 { continue }
+ if k == 4 { break }
+ write(k) }
+    print()
+    var t = 0
+    var f = 0.0
+    parallel for k in 0..100000 sum t, f {
+        if k % 3 == 0 { continue }
+        for j in 0..10 { if j == 5 { break }
+ t += j }
+        f += 0.5
+    }
+    print(t, f)
+}

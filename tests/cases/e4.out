@@ -1,0 +1,2 @@
+tests/cases/e4.og:1: error: type A contains itself
+exit 1

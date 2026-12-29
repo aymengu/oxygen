@@ -1,0 +1,38 @@
+// Susness meter: one point for each trap. true = sus
+struct Lang {
+    name: str
+    null: bool        // null / None crashes
+    free: bool        // manual memory: leaks, use-after-free
+    bounds: bool      // unchecked indexing
+    overflow: bool    // int overflow goes unnoticed by default
+    uninit: bool      // can read uninitialized memory
+    races: bool       // allows data races
+    young: bool       // new, barely tested compiler
+}
+
+fn point(x: bool) -> int {
+    if x { return 1 }
+    return 0
+}
+
+fn score(l: Lang) -> int {
+    return point(l.null) + point(l.free) + point(l.bounds) + point(l.overflow) + point(l.uninit) + point(l.races) + point(l.young)
+}
+
+fn main() {
+    let bars = ["[.......]", "[#......]", "[##.....]", "[###....]",
+                "[####...]", "[#####..]", "[######.]", "[#######]"]
+    let langs = [
+        Lang("C      ", true,  true,  true,  true,  true,  true,  false),
+        Lang("C++    ", true,  true,  true,  true,  true,  true,  false),
+        Lang("Python ", true,  false, false, false, false, true,  false),
+        Lang("Rust   ", false, false, false, true,  false, false, false),
+        Lang("Oxygen ", false, false, false, false, false, false, true)
+    ]
+
+    print("SUSNESS METER (out of 7)")
+    for i in 0..len(langs) {
+        let s = score(langs[i])
+        print(langs[i].name, bars[s], s)
+    }
+}

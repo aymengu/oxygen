@@ -1,0 +1,26 @@
+// Oxygen: no semicolons, no headers, no pointers, no null
+struct Vec2 {
+    x: float
+    y: float
+}
+
+fn add(a: Vec2, b: Vec2) -> Vec2 {
+    return Vec2(a.x + b.x, a.y + b.y)
+}
+
+fn sum(xs: [int; 5]) -> int {
+    var total = 0
+    for i in 0..len(xs) {
+        total += xs[i]
+    }
+    return total
+}
+
+fn main() {
+    let p = add(Vec2(1.0, 2.0), Vec2(3.0, 4.0))
+    print("length:", sqrt(p.x * p.x + p.y * p.y))
+
+    var nums = [5, 2, 9, 1, 7]
+    nums[0] = 10
+    print("sum:", sum(nums))
+}

@@ -1,0 +1,2 @@
+tests/cases/e5.og:1: error: 'f' does not return a value on every path
+exit 1
