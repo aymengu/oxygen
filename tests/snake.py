@@ -51,7 +51,7 @@ def play(cmd, goal, ending, seed=12345):
 
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    cmd = [os.path.join(here, "..", "oxyc"), "run", os.path.join(here, "..", "examples", "snake.og")]
+    cmd = [sys.executable, os.path.join(here, "..", "oxy"), "run", os.path.join(here, "..", "examples", "snake.og")]
     for goal, ending in ((10, "q"), (5, "crash")):
         status, score, rows, out = play(cmd, goal, ending)
         print("\n".join(rows))
