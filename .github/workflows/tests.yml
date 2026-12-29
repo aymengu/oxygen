@@ -1,0 +1,21 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OXY_CC: gcc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test cases and snake games
+        run: python3 tests/run.py
+      - name: Lists and var parameters (sanitizers)
+        run: python3 tests/lang.py
+      - name: Fuzz the compiler
+        run: python3 tests/fuzz.py
