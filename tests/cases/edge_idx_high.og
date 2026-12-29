@@ -1,0 +1,5 @@
+fn main() {
+    let z = random(1)
+    let xs = [1, 2, 3]
+    print(xs[z + 3])
+}

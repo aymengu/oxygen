@@ -1,0 +1,22 @@
+fn pair(a: int, b: int) {
+    print(a / b, a % b)
+}
+
+fn main() {
+    let z = random(1)
+    pair(7 + z, 2 + z)
+    pair(0 - 7 + z, 2 + z)
+    pair(7 + z, 0 - 2 + z)
+    pair(0 - 7 + z, 0 - 2 + z)
+    pair(7 + z, 0 - 1 + z)
+    pair(4294967295 + z, 3 + z)
+    pair(4294967296 + z, 3 + z)
+    pair(4294967297 + z, 4294967295 + z)
+    pair(100 + z, 4294967296 + z)
+    pair(0 - 1 + z, 4294967295 + z)
+    pair(9223372036854775807 + z, 7 + z)
+    pair(0 - 9223372036854775807 - 1 + z, 7 + z)
+    pair(9223372036854775807 + z, 0 - 1 + z)
+    let low = 0 - 9223372036854775807 - 1 + z
+    print(low % (z - 1))
+}

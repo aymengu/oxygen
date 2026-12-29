@@ -1,0 +1,6 @@
+fn main() {
+    let z = random(1)
+    let a = 4294967296 + z
+    let b = 2147483648 + z
+    print(a * b)
+}

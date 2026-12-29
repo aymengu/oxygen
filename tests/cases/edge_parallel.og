@@ -1,0 +1,15 @@
+fn main() {
+    var a = 0
+    parallel for i in 0..1_000_000 sum a {
+        a += i
+    }
+    var b = 5
+    parallel for i in 0..0 sum b {
+        b += 1
+    }
+    var c = 7
+    parallel for i in 10..3 sum c {
+        c += 1
+    }
+    print(a, b, c)
+}

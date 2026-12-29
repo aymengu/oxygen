@@ -1,0 +1,2 @@
+panic: integer overflow (line 5)
+exit 101
