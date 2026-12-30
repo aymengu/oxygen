@@ -7,7 +7,7 @@ class Err(Exception):
 
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
- |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
+ |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
  |(?P<fstr>f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
@@ -61,6 +61,8 @@ class Map(str):
         return m
 
 def is_map(t): return isinstance(t, Map)
+
+def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
     def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared = load, toks, 0, {}, {}, {}, {}, set()
@@ -199,7 +201,7 @@ class Parser:
 
     def size(s):
         """An array size or repeat count: a number, or an int constant defined above."""
-        if s.kind() == 'int': return int(s.next())
+        if s.kind() == 'int': return int_value(s.next())
         if s.kind() != 'name': return None
         n, used = s.peek(), 1
         if n in s.imports and s.t[s.i+1][1] == '.': n, used = f"{n}.{s.t[s.i+2][1]}", 3
@@ -252,10 +254,16 @@ class Parser:
             while not s.eat('}'):
                 l = s.line()
                 if s.eat('else'): arms.append((l, None, [], s.block())); s.skip(); continue   # every variant not listed
-                v, binds = s.name(), []
-                if s.peek() == '.':
-                    if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
-                    s.next(); v += '.' + s.name()
+                def pattern():
+                    if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'): return s.expr()   # an int or str value
+                    l, v = s.line(), s.name()
+                    if s.peek() == '.':
+                        if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
+                        s.next(); v += '.' + s.name()
+                    return ('var', l, v)
+                found, binds = [pattern()], []
+                while s.eat(','): found.append(pattern())
+                v = found[0][2] if len(found) == 1 and found[0][0] == 'var' else ('values', found)
                 if s.eat('('):
                     while not s.eat(')'):
                         binds.append(s.name())
@@ -376,7 +384,7 @@ class Parser:
 
     def postfix(s):
         line, k, v = s.line(), s.kind(), s.peek()
-        if k == 'int': s.next(); e = ('int', line, int(v.replace('_', ''), 16 if v[:2] in ('0x', '0X') else 10))
+        if k == 'int': s.next(); e = ('int', line, int_value(v))
         elif k == 'float': s.next(); e = ('float', line, v.replace('_', ''))
         elif k == 'str': s.next(); e = ('str', line, v)
         elif k == 'fstr': s.next(); e = s.fstring(v, line)
@@ -1537,7 +1545,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"if ({c}) {{"); s.block(st[3]); s.emit("} else {"); s.block(st[4]); s.emit("}")
         elif k == 'match':
             c, t = s.expr(st[2])
-            if not (isinstance(t, str) and t in s.enums): raise Err(line, f"match needs an enum, not {tname(t)}")
+            if t in ('int', 'str'): return s.match_value(c, t, st[3], line)
+            if not (isinstance(t, str) and t in s.enums): raise Err(line, f"match needs an enum, int or str, not {tname(t)}")
             # An enum without lists is copied, so an arm can change the matched variable.
             # One with a list cannot be copied: this is a borrow, and the variable is locked until the match ends.
             r = s.temp(t, c, line)
@@ -1551,6 +1560,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     left = []
                     s.emit("} else {" if n else "{"); s.block(body)
                     continue
+                if not isinstance(v, str): raise Err(l, f"an arm of a match on {t} names one variant")
                 if v not in left:
                     short = next((x for x in left if x.endswith('.' + v)), None)
                     if short: raise Err(l, f"write '{short}', not '{v}'")
@@ -1687,6 +1697,32 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if s.counted(t): s.retain(t, c, line)   # the caller's reference
                 s.emit(f"return {c};")
 
+    def match_value(s, c, t, arms, line):
+        """match on an int or str: each arm lists constant values, and 'else' takes the rest."""
+        if not arms or arms[-1][1] is not None: raise Err(line, f"a match on {tname(t)} must end with an 'else' arm")
+        r, seen = s.temp(t, c, line), set()
+        fold = Parser([]); fold.consts = s.consts
+        for n, (l, v, binds, body) in enumerate(arms):
+            if v is None:
+                if n < len(arms) - 1: raise Err(l, "'else' must be the last arm")
+                s.emit("} else {" if n else "{"); s.block(body)
+                continue
+            if binds: raise Err(l, f"a value of a match on {t} takes no ()")
+            tests = []
+            for e in (v[1] if isinstance(v, tuple) else [('var', l, v)]):
+                if e[0] == 'var' and e[2] not in s.consts: raise Err(l, f"'{e[2]}' is not a constant: a match arm takes values such as {'1' if t == 'int' else chr(34) + 'quit' + chr(34)}")
+                vt, value = fold.fold(e)
+                if vt != t: raise Err(l, f"match arm: expected {t}, got {vt}")
+                if value in seen: raise Err(l, f"{value} is matched twice")
+                seen.add(value)
+                if t == 'int': tests.append(f"{r} == " + ("INT64_MIN" if value == -2**63 else f"INT64_C({value})"))
+                else:
+                    lit = value.replace('?', '\\?')
+                    tests.append(f"ox_str_eq({r}, (ox_str){{{lit}, sizeof {lit} - 1, 0}})")
+            s.emit(("} else " if n else "") + f"if ({' || '.join(tests)}) {{")
+            s.block(body)
+        s.emit("}")
+
     def std_types(s):
         """Adds FileRead or FileWrite, only to a program that calls try_read_file or try_write_file, so others stay free to use these names."""
         added = set()
@@ -1766,7 +1802,7 @@ def qualify(node, prefix, local, kind):
     if len(node) == 4 and node[0] == 'call' and node[2] in local[0]: node = ('call', node[1], prefix + node[2], node[3])
     if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
     if len(node) == 4 and node[0] == 'match':
-        arms = [(l, prefix + v if v in local[0] else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
+        arms = [(l, (prefix + v if v in local[0] else v) if isinstance(v, str) else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
         return ('match', node[1], qualify(node[2], prefix, local, kind), arms)
     if len(node) == 6 and node[0] == 'let':
         return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))

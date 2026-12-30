@@ -28,6 +28,7 @@ On Windows, without a C compiler:
 - `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
+- Ints may be written as `0xff` or `0b101`, and any number may use `_` to group digits: `1_000_000`
 - String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
 - Bit operators on ints: `& | ^ ~ << >>` (and `&= |= ^= <<= >>=`). They bind tighter than comparisons, so `x & 1 == 0` means `(x & 1) == 0`. `<<` drops the bits that fall off, `>>` keeps the sign, and a shift outside 0 to 63 panics
 - `if` can give a value: `let sign = if x < 0 { -1 } else if x > 0 { 1 } else { 0 }`. Each branch is one expression, `else` is required, and the value cannot be a list or map
@@ -104,6 +105,14 @@ An imported file's functions see the built-ins, that file's own declarations and
     }
 
 Leaving out `else` is safer when you want the compiler to point at every `match` after you add a variant. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
+
+`match` also takes an int or a str. Each arm lists one or more constant values (literals or constants) separated by commas, and the match must end with `else`:
+
+    match command {
+        "quit", "q" { return }
+        "help" { show_help() }
+        else { print(f"unknown: {command}") }
+    }
 
 ## Formatting text
 `f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). There are no quotes inside `{}` and no other format options.
