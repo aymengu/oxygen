@@ -1,0 +1,114 @@
+enum Expr { Num(float), Bin(str, [Expr]) }
+
+struct Parser {
+    toks: [str]
+    pos: int
+}
+
+fn lex(line: str) -> [str] {
+    var out: [str] = []
+    var i = 0
+    while i < len(line) {
+        let c = line[i..i + 1]
+        if c == " " { i += 1; continue }
+        if c in "0123456789." {
+            var j = i
+            while j < len(line) and line[j..j + 1] in "0123456789." { j += 1 }
+            out.push(line[i..j])
+            i = j
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    return out
+}
+
+fn peek(p: Parser) -> str {
+    if p.pos >= len(p.toks) { return "" }
+    return p.toks[p.pos]
+}
+
+fn next(var p: Parser) -> str {
+    let t = peek(p)
+    p.pos += 1
+    return t
+}
+
+fn atom(var p: Parser) -> Expr {
+    let t = next(p)
+    if t == "(" {
+        let e = sum_(p)
+        next(p)
+        return e
+    }
+    return Num(float(t))
+}
+
+fn term(var p: Parser) -> Expr {
+    var left = atom(p)
+    while peek(p) == "*" or peek(p) == "/" {
+        let op = next(p)
+        left = Bin(op, [left, atom(p)])
+    }
+    return left
+}
+
+fn sum_(var p: Parser) -> Expr {
+    var left = term(p)
+    while peek(p) in ["+", "-"] {
+        let op = next(p)
+        left = Bin(op, [left, term(p)])
+    }
+    return left
+}
+
+fn eval(e: Expr) -> float {
+    match e {
+        Num(v) { return v }
+        Bin(op, a) {
+            let x = eval(a[0])
+            let y = eval(a[1])
+            match op {
+                "+" { return x + y }
+                "-" { return x - y }
+                "*" { return x * y }
+                else { return x / y }
+            }
+        }
+    }
+}
+
+fn main() {
+    moves()
+    for line in ["1 + 2 * 3", "(4 - 1) / 2", "2*(3+4)*5"] {
+        var p = Parser(lex(line), 0)
+        print(f"{line} = {eval(sum_(p))}")
+    }
+}
+
+// values holding lists move into the value that replaces them, or into a returned value
+struct Node { name: str, kids: [Node] }
+struct Bag { items: [int], tags: [str] }
+
+fn bag() -> Bag {
+    var items: [int] = [1, 2]
+    let tags: [str] = ["a" + "b"]
+    return Bag(items, tags)
+}
+
+fn wrap(n: int) -> Node {
+    var tree = Node("leaf" + str(n), [])
+    for i in 0..n { tree = Node(f"level{i}", [tree]) }
+    return tree
+}
+
+fn moves() {
+    print(bag())
+    print(wrap(3))
+    let people = [Node("ann", []), Node("bo", [])]
+    print(len(people), people)
+    var row: [[int]] = [[1]]
+    row = [[0], [2]]
+    print(row)
+}

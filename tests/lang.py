@@ -607,7 +607,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n print(x[0].a[g(x)]) }', 'while one of its elements', 1),
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n x[0].a[g(x)] = 2 }', 'while one of its elements', 1),
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn f(s: S, n: int) {}\nfn main() { var x: [S] = [S([1])]\n f(x[0], g(x)) }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a value', 1),
+    ('struct S { a: [int] }\nfn main() { let x: [S; 1] = [S([])] }', 'cannot hold a value', 1),
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
