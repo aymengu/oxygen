@@ -37,7 +37,7 @@ On Windows, without a C compiler:
         }
     }
 
-`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float and bool values. Enums are copied like structs and cannot be compared with `==`.
+`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float and bool values, and structs without strings or lists. Enums are copied like structs and cannot be compared with `==`.
 
 ## Lists and changeable parameters
     var xs: [int] = [1, 2]
