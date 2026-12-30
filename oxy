@@ -979,7 +979,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'let':
             _, _, n, mut, ty, e = st
             if ty is not None: s.ctype(ty, line)
-            if is_map(ty):
+            if is_map(ty) and e[0] != 'call':
                 if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.declare(n, ty, mut, line)
@@ -1134,6 +1134,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             elif s.owns(s.ret):
                 e = st[2]
                 if is_list(s.ret) and e[0] == 'array': r = s.new_list(s.ret, e[2], line)   # a literal: build a new list
+                elif is_map(s.ret) and e[0] == 'map':
+                    s.n += 1; r = f"t{s.n}"
+                    s.own(s.ret, r, "{0}", line)
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call'): s.no_copy(t, line)
@@ -1164,7 +1167,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for n, (params, ret, body, line) in s.fns.items():
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
-            if is_map(ret): raise Err(line, "a function cannot return a map yet; pass it as a var parameter")
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
