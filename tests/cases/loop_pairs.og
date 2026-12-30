@@ -1,0 +1,37 @@
+struct P { a: int, b: str }
+
+fn main() {
+    let xs = [5, 6]
+    for i, x in xs { print(i, x) }
+    for i, c in "hé!" { write(f"{i}:{c} ") }
+    print("")
+
+    var ages: {str: int} = {}
+    ages["ann"] = 31
+    ages["bo"] = 7
+    for name, age in ages {
+        ages[name] += age
+        print(name, age, ages[name])
+    }
+
+    var words: {int: str} = {}
+    words[1] = str(10) + "!"
+    for k, w in words {
+        words[k] = w + "?"
+        words[k] = w + "#"
+        print(k, w, words[k])
+    }
+
+    var groups: {str: [int]} = {}
+    groups["g"] = [1, 2]
+    for k, g in groups {
+        for i, n in g { write(f"{k}{i}={n} ") }
+    }
+    print("")
+
+    var ps = [P(1, "x")]
+    for i, p in ps { print(i, p.a, p.b) }
+
+    let text = "oxy" + "gen"
+    print(contains(text, "gen"), contains(text, "z"), contains(xs, 6), contains([1.5, 2.0], 3.0), contains(["a", "b"], "b"))
+}
