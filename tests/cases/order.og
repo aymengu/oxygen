@@ -1,0 +1,25 @@
+struct P { x: int }
+struct Box { p: P }
+
+fn bump(var p: P) -> int {
+    p.x = 99
+    return 0
+}
+fn bump_box(var b: Box) -> int {
+    b.p.x = 50
+    return 0
+}
+fn first(a: P, n: int) -> int { return a.x }
+
+fn main() {
+    var p = P(1)
+    print(first(p, bump(p)))
+    var b = Box(P(2))
+    print(first(b.p, bump_box(b)))
+    var q = P(3)
+    let pair = [q, P(bump(q))]
+    print(pair[0].x, q.x)
+    var r = P(4)
+    let xs: [P] = [r, P(bump(r))]
+    print(xs[0].x, r.x)
+}

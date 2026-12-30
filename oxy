@@ -195,6 +195,10 @@ def mentions(e, name):
         return any(mentions(x, name) for x in e)
     return isinstance(e, list) and any(mentions(x, name) for x in e)
 
+def root_name(e):
+    while e[0] in ('field', 'index'): e = e[2]
+    return e[2] if e[0] == 'var' else None
+
 class Gen:
     def __init__(s, structs, fns, var_params):
         s.var_params = var_params
@@ -254,6 +258,23 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
     def want(s, got, exp, line, what):
         if got != exp: raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}")
 
+    def changed_by(s, e, name):
+        """True if evaluating e can change the variable 'name' (push, pop or a var parameter)."""
+        if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
+        if not isinstance(e, tuple): return False
+        if e[0] == 'call':
+            changes = {0} if e[2] in ('push', 'pop') else s.var_params.get(e[2], set())
+            if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
+        return any(s.changed_by(x, name) for x in e)
+
+    def value(s, e, later, hint=None):
+        """Like expr, but the result stays as it was even if a later expression changes the variable."""
+        c, t = s.expr(e, hint)
+        n = root_name(e)
+        if t is None or (isinstance(t, str) and t in PRIM) or n is None or not s.changed_by(later, n): return c, t
+        if is_list(t): raise Err(e[1], f"'{n}' is changed by a later value here, and lists cannot be copied")
+        return s.temp(t, c, e[1]), t
+
     # returns (C expression, type); side effects are emitted in left-to-right order
     def expr(s, e, hint=None):
         k, line = e[0], e[1]
@@ -299,7 +320,8 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             return s.temp(ta, f"{f}({a}, {b}, {line})", line), ta
         if k in ('array', 'repeat'):
             eh = hint[1] if isinstance(hint, tuple) else None
-            items = [s.expr(x, eh) for x in (e[2] if k == 'array' else [e[2]])]
+            exprs = e[2] if k == 'array' else [e[2]]
+            items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
             et = items[0][1]
             for _, t in items: s.want(t, et, line, "array item")
             if et is None: raise Err(line, "array item has no value")
@@ -355,7 +377,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
-            else: vals.append(s.expr(a, hints[i] if i < len(hints) else None))
+            else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
@@ -452,7 +474,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             if ty is not None: s.ctype(ty, line)
             if is_list(ty):
                 if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
-                items = [s.expr(x) for x in e[2]]
+                items = [s.value(x, e[2][i+1:]) for i, x in enumerate(e[2])]
                 for _, t in items: s.want(t, ty[1], line, "list item")
                 cl = s.ctype(ty, line); s.declare(n, ty, mut, line)
                 s.emit(f"__attribute__((cleanup(ox_free_{cl}))) {cl} o_{n} = {{0}};")
