@@ -25,7 +25,7 @@ On Windows, without a C compiler:
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -63,7 +63,7 @@ On Windows, without a C compiler:
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str. `set(m, key, value)` adds or replaces, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions. For now it cannot be returned, stored inside other values, looped over or have keys removed, and values cannot hold lists or maps. A program that defines its own `set`, `get` or `has` uses its own.
+Keys are int or str. `set(m, key, value)` adds or replaces, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. `del(m, key)` removes a key and does nothing if it is missing. `for k in m` gives the keys in the order they were added (a removed key that is set again goes to the end); the map cannot change inside that loop. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions. For now it cannot be returned or stored inside other values, and values cannot hold lists or maps. A program that defines its own `set`, `get`, `has` or `del` uses its own.
 
 ## Lists and changeable parameters
     var xs: [int] = [1, 2]

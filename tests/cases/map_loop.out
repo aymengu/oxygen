@@ -1,0 +1,5 @@
+c!=c? a!=a? b!=b? d!=d? 4
+c!=c? b!=b? d!=d? 3
+c!=new b!=b? d!=d? a!=back 4
+5 399988 false true
+exit 0
