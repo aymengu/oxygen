@@ -1,0 +1,36 @@
+struct P {
+    x: int
+    y: int
+}
+struct Big { v: [int; 20] }
+enum Cmd { Move(P, int), Load(Big), Stop }
+struct Step { cmd: Cmd }
+
+fn run(c: Cmd) -> int {
+    match c {
+        Move(p, k) { return (p.x + p.y) * k }
+        Load(b) { return b.v[19] }
+        Stop { return 0 }
+    }
+}
+
+fn main() {
+    var p = P(1, 2)
+    var c = Move(p, 10)
+    p.x = 100
+    print(run(c))
+
+    match c {
+        Move(q, k) {
+            c = Stop
+            print(q.x + k)
+        }
+        Load(b) { print(b.v[0]) }
+        Stop { print(0) }
+    }
+    print(run(c))
+
+    var steps: [Step] = [Step(Load(Big([7; 20])))]
+    push(steps, Step(Move(p, 1)))
+    for i in 0..len(steps) { print(run(steps[i].cmd)) }
+}

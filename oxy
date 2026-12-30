@@ -10,7 +10,7 @@ TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
-KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel'}
+KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=',',','and','or','not','(','[','{','.','->'}
 
 def lex(src):
@@ -37,7 +37,7 @@ def lex(src):
 PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6}
 
 class Parser:
-    def __init__(s, toks): s.t, s.i, s.var_params = toks, 0, {}
+    def __init__(s, toks): s.t, s.i, s.var_params, s.enums = toks, 0, {}, {}
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -64,6 +64,17 @@ class Parser:
                     f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
                 if n in structs or not fields: raise Err(line, f"struct '{n}' is empty or defined twice")
                 structs[n] = (fields, line)
+            elif s.eat('enum'):
+                n = s.name(); s.need('{'); s.skip(); variants = []
+                while not s.eat('}'):
+                    v = s.name(); types = []
+                    if s.eat('('):
+                        while not s.eat(')'):
+                            types.append(s.type())
+                            if s.peek() != ')': s.need(',')
+                    variants.append((v, types)); s.eat(','); s.skip()
+                if n in s.enums or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
+                s.enums[n] = (variants, line)
             elif s.eat('fn'):
                 n = s.name(); s.need('('); params = []; changes = set()
                 while not s.eat(')'):
@@ -73,7 +84,7 @@ class Parser:
                 ret = s.type() if s.eat('->') else None
                 if n in fns: raise Err(line, f"function '{n}' is defined twice")
                 fns[n] = (params, ret, s.block(), line); s.var_params[n] = changes
-            else: raise Err(line, "only 'fn' and 'struct' are allowed at top level")
+            else: raise Err(line, "only 'fn', 'struct' and 'enum' are allowed at top level")
             s.skip()
         return structs, fns
 
@@ -103,6 +114,16 @@ class Parser:
             s.need('=')
             return ('let', line, n, mut, ty, s.expr())
         if s.eat('if'): return s.if_(line)
+        if s.eat('match'):
+            value = s.expr(); s.need('{'); s.skip(); arms = []
+            while not s.eat('}'):
+                l, v, binds = s.line(), s.name(), []
+                if s.eat('('):
+                    while not s.eat(')'):
+                        binds.append(s.name())
+                        if s.peek() != ')': s.need(',')
+                arms.append((l, v, binds, s.block())); s.skip()
+            return ('match', line, value, arms)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
             n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr()
@@ -203,7 +224,8 @@ def root_name(e):
     return e[2] if e[0] == 'var' else None
 
 class Gen:
-    def __init__(s, structs, fns, var_params):
+    def __init__(s, structs, fns, var_params, enums):
+        s.enums, s.variants = enums, {}   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
         s.ui = False
@@ -237,10 +259,29 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             fields, l = s.structs[t]; name = 's_' + t; body, size = '', 0
             for f, ft in fields:
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
+        elif t in s.enums:
+            variants, l = s.enums[t]; name = 'e_' + t
+            union, size = '', 0
+            for v, types in variants:
+                fields, total = '', 0
+                for i, pt in enumerate(types):
+                    fields += f"{s.ctype(pt, l)} a{i}; "; total += s.sizes[pt]
+                    if s.owns(pt): raise Err(l, f"'{v}': a variant cannot hold a list yet")
+                if types: union += f"struct {{ {fields}}} v_{v}; "
+                size = max(size, total)
+            body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
+            size += 8
         else: raise Err(line, f"unknown type '{t}'")
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
         s.types.append(f"typedef struct {{ {body} }} {name};")
-        if s.drops(t):
+        if s.drops(t) and t in s.enums:
+            for fn, arg in (('free', ''), ('retain', 'const ')):
+                body = ''
+                for tag, (v, types) in enumerate(s.enums[t][0]):
+                    calls = ''.join(f"ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&p->u.v_{v}.a{i}); " for i, pt in enumerate(types) if s.drops(pt))
+                    if calls: body += f"if (p->tag == {tag}) {{ {calls}}} "
+                s.types.append(f"static inline void ox_{fn}_{name}({arg}{name} *p) {{ {body}}}")
+        elif s.drops(t):
             if isinstance(t, tuple): parts = [(f"p->v[i]", t[1])]
             else: parts = [(f"p->f_{f}", ft) for f, ft in s.structs[t][0] if s.drops(ft)]
             loop = f"for (int64_t i = 0; i < {t[2]}; i++) " if isinstance(t, tuple) else ""
@@ -256,6 +297,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
     def has_str(s, t):
         if isinstance(t, tuple): return s.has_str(t[1])
+        if t in s.enums: return any(s.has_str(pt) for _, types in s.enums[t][0] for pt in types)
         return t == 'str' or (t in s.structs and any(s.has_str(ft) for _, ft in s.structs[t][0]))
     def counted(s, t):
         """Copyable values holding strings: each copy retains them and releases them when it goes away."""
@@ -284,6 +326,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         s.ctype(t, line); return s.sizes[t] > 64
     def byref(s, t, line): return s.owns(t) or s.big(t, line)
     def declare(s, n, t, mut, line, ref=False):
+        if n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
@@ -333,6 +376,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
             return f"INT64_C({e[2]})", 'int'
         if k == 'float': return e[2], 'float'
+        if k == 'done': return e[2], e[3]
         if k == 'str':
             lit = e[2].replace('?', '\\?')
             if os.environ.get('OXY_HEAP_STRINGS'):   # for tests: make literals counted, so sanitizers check the counting
@@ -340,6 +384,10 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
         if k == 'var':
+            if e[2] in s.variants:
+                enum, tag, types = s.variants[e[2]]
+                if types: raise Err(line, f"'{e[2]}' takes {len(types)} values")
+                return s.temp(enum, f"{{ .tag = {tag} }}", line), enum
             t, mut, c = s.lookup(e[2], line)
             if s.par and e[2] in s.par[1]: raise Err(line, f"'{e[2]}' can only be added to (+=) inside this parallel loop")
             if mut and isinstance(t, str) and t in PRIM: return s.temp(t, c, line), t
@@ -373,12 +421,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 raise Err(line, f"'{op}' does not work on {tname(ta)}")
             if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
             if ta == 'float': return s.temp(ta, f"{a} {op} {b}", line), ta
+            # a positive constant divisor cannot fail, and plain C lets the compiler replace the division
+            if op in ('/', '%') and b.startswith('INT64_C(') and b != 'INT64_C(0)': return s.temp(ta, f"{a} {op} {b}", line), ta
             f = {'+':'ox_add','-':'ox_sub','*':'ox_mul','/':'ox_div','%':'ox_mod'}[op]
             return s.temp(ta, f"{f}({a}, {b}, {line})", line), ta
         if k in ('array', 'repeat'):
             eh = hint[1] if isinstance(hint, tuple) else None
             exprs = e[2] if k == 'array' else [e[2]]
             items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
+            if not items: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             et = items[0][1]
             for _, t in items: s.want(t, et, line, "array item")
             if et is None: raise Err(line, "array item has no value")
@@ -445,6 +496,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if name in s.structs:
             params = s.structs[name][0]
         elif name in s.fns: params = s.fns[name][0]
+        elif name in s.variants:
+            params = [(f"value {i + 1}", t) for i, t in enumerate(s.variants[name][2])]
+            if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
         hints = [p[1] for p in params] if params else []
         if name in ('push', 'pop'):
@@ -489,6 +543,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                     s.emit(f"{r}.f_{f} = {s.take(ft, c, line) if s.owns(ft) else c};")
                     if s.counted(ft): s.retain(ft, f"{r}.f_{f}", line)
                 return r, name
+            if name in s.variants:
+                enum, tag, _ = s.variants[name]
+                return s.temp(enum, f"{{ .tag = {tag}, .u.v_{name} = {{ {cs} }} }}", line), enum
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
@@ -581,6 +638,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             return f"{a}.v[{j}]", ta[1]
         raise Err(line, "cannot assign to this")
 
+    def once(s, e):
+        """A copy of an assignment target whose index expressions are already evaluated."""
+        if e[0] == 'field': return (e[0], e[1], s.once(e[2]), e[3])
+        if e[0] != 'index': return e
+        base = s.once(e[2])
+        s.check_index(e)
+        c, t = s.expr(e[3]); s.want(t, 'int', e[1], "index")
+        return ('index', e[1], base, ('done', e[1], s.temp(t, c, e[1]), t))
+
     def block(s, body):
         s.scopes.append({})
         for st in body: s.stmt(st)
@@ -615,7 +681,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
-            if op: e = ('bin', line, op, target, e)
+            if op:
+                target = s.once(target)   # the target is read and then written: run its indexes only once
+                e = ('bin', line, op, target, e)
             c, t = s.expr(e)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
@@ -632,6 +700,27 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         elif k == 'if':
             c, t = s.expr(st[2]); s.want(t, 'bool', line, "'if' condition")
             s.emit(f"if ({c}) {{"); s.block(st[3]); s.emit("} else {"); s.block(st[4]); s.emit("}")
+        elif k == 'match':
+            c, t = s.expr(st[2])
+            if not (isinstance(t, str) and t in s.enums): raise Err(line, f"match needs an enum, not {tname(t)}")
+            r = s.temp(t, c, line)   # a copy, so an arm can change the matched variable
+            left = [v for v, _ in s.enums[t][0]]
+            for n, (l, v, binds, body) in enumerate(st[3]):
+                if v not in left:
+                    raise Err(l, f"'{v}' is matched twice" if s.variants.get(v, ('',))[0] == t else f"{t} has no variant '{v}'")
+                left.remove(v)
+                _, tag, types = s.variants[v]
+                if len(binds) != len(types): raise Err(l, f"'{v}' holds {len(types)} values, got {len(binds)} names")
+                # not a C switch, so that break and continue still act on the loop
+                test = f"if ({r}.tag == {tag}) " if n < len(st[3]) - 1 else ""
+                s.emit(("} else " if n else "") + test + "{")
+                s.scopes.append({})
+                for i, (b, bt) in enumerate(zip(binds, types)):
+                    s.declare(b, bt, False, l)
+                    s.emit(f"__attribute__((unused)) {s.ctype(bt, l)} o_{b} = {r}.u.v_{v}.a{i};")
+                s.block(body); s.scopes.pop()
+            if left: raise Err(line, f"match is missing {', '.join(left)}")
+            s.emit("}")
         elif k == 'while':
             s.emit("for (;;) {")
             c, t = s.expr(st[2]); s.want(t, 'bool', line, "'while' condition")
@@ -687,6 +776,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.emit(f"return {c};")
 
     def program(s):
+        for n, (variants, line) in s.enums.items():
+            if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
+            for tag, (v, types) in enumerate(variants):
+                if v in PRIM or v in BUILTINS or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
+                    raise Err(line, f"'{v}' is already taken")
+                if any(t not in PRIM and t not in s.structs for t in types):
+                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str or a struct for now")
+                s.variants[v] = (n, tag, types)
+        for n in s.enums: s.ctype(n, s.enums[n][1])
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
             s.ctype(n, line)
@@ -712,7 +810,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                           "int main(void) { ox_guard(); fn_main(); return 0; }", ''])
 
 def returns(body):
-    return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4])) for st in body)
+    return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4]))
+               or (st[0] == 'match' and all(returns(arm[3]) for arm in st[3])) for st in body)
 
 RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #ifndef _WIN32
@@ -843,7 +942,7 @@ def main():
     try:
         with open(path, encoding='utf-8-sig') as f: src = f.read()
         parser = Parser(lex(src))
-        code = Gen(*parser.program(), parser.var_params).program()
+        code = Gen(*parser.program(), parser.var_params, parser.enums).program()
     except OSError as x: sys.exit(f"oxy: {x}")
     except UnicodeDecodeError: sys.exit(f"oxy: {path}: not a UTF-8 text file")
     except Err as x: sys.exit(f"{path}:{x.line}: error: {x.msg}")

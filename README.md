@@ -26,6 +26,19 @@ On Windows, without a C compiler:
 - Built-ins: print, write, len, str, int, float, sqrt, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
+## Enums and match
+    enum Shape { Circle(float), Rect(float, float), Empty }
+
+    fn area(s: Shape) -> float {
+        match s {
+            Circle(r) { return 3.14159 * r * r }
+            Rect(w, h) { return w * h }
+            Empty { return 0.0 }
+        }
+    }
+
+`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool and str values, and structs without lists. Enums are copied like structs and cannot be compared with `==`.
+
 ## Lists and changeable parameters
     var xs: [int] = [1, 2]
     push(xs, 3)

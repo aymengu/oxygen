@@ -257,7 +257,91 @@ fn main() {
 }
 ''', "abcdaabcda hi abcd abcdaabcda? hi xyz 320000 101 true\n")
 
+# strings inside enums, also run with counted literals
+ENUMS = ('''
+struct N { name: str }
+enum E { Text(str), Two(str, str), Named(N), Num(int), Nothing }
+struct Holder { e: E }
+fn dump(e: E) {
+    match e {
+        Text(a) { print(a) }
+        Two(a, b) { print(a + b) }
+        Named(n) { print(n.name) }
+        Num(i) { print(i) }
+        Nothing { print("-") }
+    }
+}
+fn make(a: str) -> E { return Two(a, a + "!") }
+fn inner(e: E) -> str {
+    match e {
+        Text(a) { return a }
+        Two(a, b) { return b }
+        Named(n) { return n.name }
+        Num(i) { return str(i) }
+        Nothing { return "" }
+    }
+}
+fn wipe(var e: E) -> int {
+    e = Nothing
+    return 0
+}
+fn pair(e: E, n: int) { dump(e) }
+fn main() {
+    var e = Text("he" + "llo")
+    let kept = e
+    match e {
+        Text(a) {
+            e = Nothing
+            print(a)
+        }
+        Two(a, b) {}
+        Named(n) {}
+        Num(i) {}
+        Nothing {}
+    }
+    dump(e)
+    dump(kept)
+    e = make("x")
+    e = e
+    dump(e)
+    print(inner(make("y")))
+    var f = Named(N("n" + "m"))
+    pair(f, wipe(f))
+    dump(f)
+    var xs: [E] = [Text("a"), make("b")]
+    push(xs, Num(7))
+    push(xs, xs[0])
+    xs[0] = xs[1]
+    let last = pop(xs)
+    dump(last)
+    for i in 0..len(xs) { dump(xs[i]) }
+    let arr = [make("z"); 3]
+    dump(arr[2])
+    var h = Holder(Text("h" + "1"))
+    let h2 = h
+    h.e = Num(2)
+    dump(h.e)
+    dump(h2.e)
+    for i in 0..3 {
+        match make(str(i)) {
+            Two(a, b) {
+                if i == 0 { continue }
+                print(b)
+                break
+            }
+            Text(a) {}
+            Named(n) {}
+            Num(k) {}
+            Nothing {}
+        }
+    }
+}
+''', 'hello\n-\nhello\nxx!\ny!\nnm\n-\na\nbb!\nbb!\n7\nzz!\n2\nh1\n1!\n')
+
 BAD = [  # source, expected message, exit code
+    ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
+    ('enum E { A([int]) }\nfn main() { }', 'can only hold', 1),
+    ('struct S { a: [int] }\nenum E { A(S) }\nfn main() { }', 'cannot hold a list', 1),
     ('fn main() { let a = "x" + 1 }', 'matching types', 1),
     ('fn main() { let a = "x" - "y" }', 'does not work on str', 1),
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -289,6 +373,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
+    ('fn main() { print([][0]) }', 'needs a type', 1),
     ('fn main() { var x: [int] = []\n print(pop(x)) }', 'empty list', 101),
     ('fn main() { var x: [int] = [1]\n print(x[1]) }', 'out of bounds', 101),
 ]
@@ -309,8 +394,11 @@ with tempfile.TemporaryDirectory() as d:
     if (r.returncode, r.stdout) != (0, STRINGS[1]): failed += 1; print("FAIL strings", r.returncode, r.stdout, r.stderr[:1500])
     r = run(JOIN[0], d, {"OMP_NUM_THREADS": "4"})
     if (r.returncode, r.stdout) != (0, JOIN[1]): failed += 1; print("FAIL join", r.returncode, r.stdout, r.stderr[:1500])
+    for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
+        r = run(ENUMS[0], d, extra)
+        if (r.returncode, r.stdout) != (0, ENUMS[1]): failed += 1; print("FAIL enums", r.returncode, r.stdout, r.stderr[:1500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 3 - failed} of {len(BAD) + 3} language tests passed")
+print(f"{len(BAD) + 5 - failed} of {len(BAD) + 5} language tests passed")
 sys.exit(bool(failed))

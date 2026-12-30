@@ -1,0 +1,35 @@
+struct C { n: [int; 3] }
+
+fn next(var i: int) -> int {
+    i += 1
+    print("next")
+    return i
+}
+
+fn bump(var i: int) -> int {
+    i += 1
+    return 5
+}
+
+fn main() {
+    var i = -1
+    var xs = [10, 20, 30]
+    xs[next(i)] += 1
+    print(xs[0])
+    print(xs[1])
+    print(i)
+
+    var cs = [C([1, 2, 3]); 2]
+    var a = -1
+    var b = 0
+    cs[next(a)].n[next(b)] *= 7
+    print(cs[0].n[1])
+    print(a)
+    print(b)
+
+    var k = 0
+    var ys: [int] = [100, 200]
+    ys[k] -= bump(k)
+    print(ys[0])
+    print(ys[1])
+}
