@@ -1,0 +1,12 @@
+fn down(n: int) -> int {
+    if n == 1_000_000_000 {
+        return 0
+    }
+    var a = [0; 100000]
+    a[n % 100000] = n
+    return down(n + 1) + a[n % 100000]
+}
+
+fn main() {
+    print(down(0))
+}

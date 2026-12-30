@@ -1,0 +1,11 @@
+fn down(n: int) -> int {
+    if n == 1_000_000_000 {
+        return 0
+    }
+    return down(n + 1) + 1
+}
+
+fn main() {
+    print("before")
+    print(down(0))
+}
