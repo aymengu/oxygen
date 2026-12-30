@@ -1,0 +1,12 @@
+[1, 2, 3] [true, false]
+[] [0.5, 0.5]
+["a b", "q\"\\\n\t"]
+plain "text"
+Point(1.5, 2) Bag("n", [4, 5])
+[Circle(3), Rect(Point(0, 0), Point(1, 1)), Empty]
+{}
+{"ann": 31, "bo": 7}
+{2: Point(1, 2)}
+[1]Empty
+err: [Point(1, 1)]
+exit 0

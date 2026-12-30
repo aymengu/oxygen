@@ -1,0 +1,29 @@
+struct Point { x: float, y: float }
+struct Bag { name: str, items: [int] }
+enum Shape { Circle(float), Rect(Point, Point), Empty }
+
+fn words() -> [str] { return ["a b", "q\"\\\n\t"] }
+
+fn main() {
+    print([1, 2, 3], [true, false])
+    var none: [int] = []
+    print(none, [0.5; 2])
+    print(words())
+    print("plain \"text\"")
+    print(Point(1.5, 2.0), Bag("n", [4, 5]))
+    print([Circle(3.0), Rect(Point(0.0, 0.0), Point(1.0, 1.0)), Empty])
+    var m: {str: int} = {}
+    print(m)
+    set(m, "ann", 31)
+    set(m, "cy", 1)
+    set(m, "bo", 7)
+    del(m, "cy")
+    print(m)
+    var by_id: {int: Point} = {}
+    set(by_id, 2, Point(1.0, 2.0))
+    print(by_id)
+    write([1])
+    write(Empty)
+    print("")
+    eprint("err:", [Point(1.0, 1.0)])
+}

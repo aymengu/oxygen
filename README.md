@@ -70,6 +70,12 @@ An imported file's functions see the built-ins, that file's own declarations and
 
 `match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs and cannot be compared with `==`.
 
+## Printing
+`print`, `write` and `eprint` take any value. A str on its own is written as it is; inside a list, struct, enum or map it is quoted:
+
+    print([1, 2], Point(1.5, 2.0), Circle(3.0))   // [1, 2] Point(1.5, 2) Circle(3)
+    print(names, ages)                            // ["ann", "bo"] {"ann": 31, "bo": 7}
+
 ## Input
     var total = 0
     while not eof() { total += int(input()) }
