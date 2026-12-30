@@ -238,7 +238,9 @@ class Parser:
         if s.eat('match'):
             value = s.expr(); s.need('{'); s.skip(); arms = []
             while not s.eat('}'):
-                l, v, binds = s.line(), s.name(), []
+                l = s.line()
+                if s.eat('else'): arms.append((l, None, [], s.block())); s.skip(); continue   # every variant not listed
+                v, binds = s.name(), []
                 if s.peek() == '.':
                     if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
                     s.next(); v += '.' + s.name()
@@ -954,6 +956,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.own(lt[1], r, out, line)
                 return r, lt[1]
             s.want(vt, lt[1], line, f"{name}()"); s.push_c(lt, l, v, line, at); return '', None
+        if name == 'assert' and s.builtin(name):
+            if len(args) not in (1, 2): raise Err(line, "'assert' takes a bool and an optional message")
+            c, t = s.expr(args[0]); s.want(t, 'bool', line, "assert()")
+            s.emit(f"if (!({c})) {{")   # the message is only worked out when the check fails
+            msg = '(ox_str){"", 0, 0}'
+            if len(args) == 2:
+                msg, mt = s.expr(args[1]); s.want(mt, 'str', line, "assert() message")
+            s.emit(f"ox_assert_fail({msg}, {line});"); s.emit("}")
+            return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
@@ -1177,7 +1188,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'copy', 'insert', 'remove', 'time_ms', 'contains', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1372,6 +1383,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.owns(t) and root_name(st[2]): s.reading = {**was, root_name(st[2]): 'match'}
             left = [v for v, _ in s.enums[t][0]]
             for n, (l, v, binds, body) in enumerate(st[3]):
+                if v is None:
+                    if n < len(st[3]) - 1: raise Err(l, "'else' must be the last arm")
+                    if not left: raise Err(l, "'else' is never reached: every variant is already listed")
+                    left = []
+                    s.emit("} else {" if n else "{"); s.block(body)
+                    continue
                 if v not in left:
                     short = next((x for x in left if x.endswith('.' + v)), None)
                     if short: raise Err(l, f"write '{short}', not '{v}'")
@@ -1716,6 +1733,11 @@ static inline int64_t ox_char_len(ox_str s, int64_t i) {
     return n;
 }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
+static _Noreturn void ox_assert_fail(ox_str why, int l) {
+    char m[512]; int n = why.len > 400 ? 400 : (int)why.len;
+    snprintf(m, sizeof m, "assertion failed%s%.*s", n ? ": " : "", n, why.p);
+    ox_die(m, l);
+}
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
 OX_OP(ox_add, __builtin_add_overflow)
 OX_OP(ox_sub, __builtin_sub_overflow)
