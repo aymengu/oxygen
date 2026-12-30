@@ -418,6 +418,8 @@ class Gen:
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
 static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
+static inline void ox_insert_{name}({name} *l, int64_t i, {e} v, int line) {{ if (i < 0 || i > l->len) ox_die("insert() position out of range", line); ox_push_{name}(l, v); memmove(l->data + i + 1, l->data + i, (size_t)(l->len - 1 - i) * sizeof v); l->data[i] = v; }}
+static inline {e} ox_remove_{name}({name} *l, int64_t i, int line) {{ if (i < 0 || i >= l->len) ox_die("remove() position out of range", line); {e} v = l->data[i]; memmove(l->data + i, l->data + i + 1, (size_t)(--l->len - i) * sizeof v); return v; }}
 static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.drops(t[1]) else ""}free(l->data); }}''')
             s.done[t], s.sizes[t] = name, 24
             return name
@@ -523,7 +525,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def drops(s, t): return s.owns(t) or s.has_str(t)
     def retain(s, t, c, line): s.emit(f"ox_retain_{s.ctype(t, line)}(&{c});")
     def no_copy(s, t, line):
-        raise Err(line, "lists cannot be copied" if is_list(t) else "maps cannot be copied" if is_map(t) else f"{t} holds a list and cannot be copied")
+        raise Err(line, "lists cannot be copied by assignment; copy(xs) makes a second one" if is_list(t) else "maps cannot be copied" if is_map(t) else f"{t} holds a list and cannot be copied")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line, owned=False):
@@ -573,7 +575,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set', 'del') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
@@ -774,10 +776,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
         s.push_c(t, l, c, item[1])
 
-    def push_c(s, t, l, c, line):
+    def push_c(s, t, l, c, line, at=None):
+        """Puts c at the end of the list l, or before position 'at'."""
         cl = s.ctype(t, line)
         if s.counted(t[1]): s.retain(t[1], c, line)
-        s.emit(f"ox_push_{cl}(&{l}, {c});")
+        s.emit(f"ox_push_{cl}(&{l}, {c});" if at is None else f"ox_insert_{cl}(&{l}, {at}, {c}, {line});")
         if s.owns(t[1]): s.emit(f"{c} = ({s.ctype(t[1], line)}){{0}};")
 
     def new_list(s, t, e, line):
@@ -876,22 +879,38 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
         hints = [p[1] for p in params] if params else []
-        if name in ('push', 'pop'):
-            n = 2 if name == 'push' else 1
+        if name == 'copy' and s.builtin(name):
+            if len(args) != 1: raise Err(line, "'copy' takes 1 value")
+            c, t = s.expr(args[0])
+            if not is_list(t): raise Err(line, f"copy() needs a list, not {tname(t)}")
+            if s.owns(t[1]): raise Err(line, f"copy() cannot copy {tname(t)} yet: its items hold lists or maps")
+            s.ctype(t, line); s.n += 1; r = f"t{s.n}"; i = f"i{s.n}"
+            s.own(t, r, "{0}", line)
+            s.emit(f"{r}.data = ox_list_alloc({c}.len, sizeof *{r}.data, {line}); {r}.len = {r}.cap = {c}.len;")
+            keep = f" ox_retain_{s.ctype(t[1], line)}(&{r}.data[{i}]);" if s.counted(t[1]) else ""
+            s.emit(f"for (int64_t {i} = 0; {i} < {r}.len; {i}++) {{ {r}.data[{i}] = {c}.data[{i}];{keep} }}")
+            return r, t
+        adds = name == 'push' or (name == 'insert' and s.builtin(name))
+        if adds or name == 'pop' or (name == 'remove' and s.builtin(name)):
+            n = {'push': 2, 'pop': 1, 'insert': 3, 'remove': 2}[name]
             if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
-            if name == 'push':
-                new = s.literal_for(args[0], args[1], element=True)
-                v, vt = new or s.expr(args[1])
-                if s.owns(vt) and not new and not s.fresh(args[1]): s.no_copy(vt, line)
+            at = None
+            if name in ('insert', 'remove'):
+                at, it = s.value(args[1], args[2:]); s.want(it, 'int', line, f"{name}() position")
+            if adds:
+                new = s.literal_for(args[0], args[-1], element=True)
+                v, vt = new or s.expr(args[-1])
+                if s.owns(vt) and not new and not s.fresh(args[-1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
             cl = s.ctype(lt, line)
-            if name == 'pop':
-                if not s.owns(lt[1]): return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line, True), lt[1]
+            if not adds:
+                out = f"ox_pop_{cl}(&{l}, {line})" if name == 'pop' else f"ox_remove_{cl}(&{l}, {at}, {line})"
+                if not s.owns(lt[1]): return s.temp(lt[1], out, line, True), lt[1]
                 s.n += 1; r = f"t{s.n}"
-                s.own(lt[1], r, f"ox_pop_{cl}(&{l}, {line})", line)
+                s.own(lt[1], r, out, line)
                 return r, lt[1]
-            s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
+            s.want(vt, lt[1], line, f"{name}()"); s.push_c(lt, l, v, line, at); return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del') and s.builtin(name):
@@ -1070,6 +1089,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_trim({c})", line), 'str'
             s.want(t, 'float', line, f"{name}()")
             return s.temp('float', f"{name}({c})", line), 'float'
+        if name == 'time_ms' and s.builtin(name):
+            if vals: raise Err(line, "'time_ms' takes 0 values")
+            return s.temp('int', "ox_time_ms()", line), 'int'
         if name in MATH and s.builtin(name):
             count = MATH[name]
             if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
@@ -1119,7 +1141,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'copy', 'insert', 'remove', 'time_ms', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1219,7 +1241,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.declare(n, ty, mut, line)
                 return
             if is_list(ty) and e[0] != 'call':
-                if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied")
+                if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)
@@ -1807,6 +1829,7 @@ static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.
 static LONG WINAPI ox_crash(EXCEPTION_POINTERS *e) { static int dying; if (e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) Sleep(INFINITE); fflush(stdout); fputs("panic: stack overflow\n", stderr); fflush(stderr); _Exit(101); }
 static void ox_guard(void) { static int on; ULONG room = 65536; SetThreadStackGuarantee(&room); if (!__atomic_exchange_n(&on, 1, __ATOMIC_SEQ_CST)) AddVectoredExceptionHandler(1, ox_crash); }
 static void ox_term(void) { static int on; if (on) return; on = 1; HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m; if (GetConsoleMode(h, &m)) SetConsoleMode(h, m | 4); }
+static inline int64_t ox_time_ms(void) { return (int64_t)GetTickCount64(); }
 #ifndef OX_UI
 static inline int64_t ox_key(void) { ox_term(); if (!_kbhit()) return 0; int c = _getch(); if (c == 0 || c == 224) { c = _getch(); return c == 72 ? 1 : c == 80 ? 2 : c == 75 ? 3 : c == 77 ? 4 : 0; } return c; }
 static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) Sleep((DWORD)ms); }
@@ -1826,6 +1849,7 @@ static void ox_guard(void) { stack_t st = { .ss_sp = ox_alt, .ss_size = sizeof o
 static int ox_byte(void) { fd_set f; FD_ZERO(&f); FD_SET(0, &f); struct timeval tv = {0, 0}; unsigned char c; if (select(1, &f, 0, 0, &tv) <= 0 || read(0, &c, 1) != 1) return 0; return c; }
 static inline int64_t ox_key(void) { ox_term(); int c = ox_byte(); if (c != 27) return c; if (ox_byte() != '[') return 27; c = ox_byte(); return c == 'A' ? 1 : c == 'B' ? 2 : c == 'D' ? 3 : c == 'C' ? 4 : 0; }
 static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000 }; nanosleep(&t, 0); } }
+static inline int64_t ox_time_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 #endif
 static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) { const char *e = getenv("OXY_SEED"); x = (e ? strtoull(e, 0, 10) : (uint64_t)time(0)) | 1; } x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
 '''

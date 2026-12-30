@@ -34,6 +34,9 @@ On Windows, without a C compiler:
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
+## Time
+`time_ms()` returns milliseconds from a clock that never goes backwards. Only differences mean anything: `let start = time_ms()`, then `time_ms() - start`.
+
 ## Math
 `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `exp`, `log` (natural), `log2` and `log10` take and return floats; angles are in radians. A value outside a function's range gives `nan` or `inf`, as in C. Your own function with one of these names is used instead.
 
@@ -148,6 +151,9 @@ Inside `for k in m` the values can be changed in place, as in `sort(m[k])`, but 
     var xs: [int] = [1, 2]
     push(xs, 3)
     let last = pop(xs)
+    insert(xs, 0, 5)                        // before position 0; len(xs) adds at the end
+    let gone = remove(xs, 1)                // takes the item out and returns it
+    var other: [int] = copy(xs)             // a separate list with the same items
     var grid: [int] = [0; width * height]   // n copies; n is worked out at run time
 
     fn add_one(var n: int) { n += 1 }   // the caller's variable changes
