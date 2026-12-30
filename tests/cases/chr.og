@@ -1,0 +1,16 @@
+fn caesar(s: str, k: int) -> str {
+    var out = ""
+    for i in 0..len(s) {
+        var c = s[i]
+        if c >= "a"[0] and c <= "z"[0] { c = (c - "a"[0] + k) % 26 + "a"[0] }
+        out += chr(c)
+    }
+    return out
+}
+
+fn main() {
+    print(chr(65), chr(65) == "A", len(chr(0)))
+    print(caesar("hello, world", 3))
+    print(caesar(caesar("oxygen", 13), 13))
+    print(chr(256))
+}

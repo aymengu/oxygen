@@ -1,0 +1,5 @@
+A true 1
+khoor, zruog
+oxygen
+panic: chr() needs a byte, 0 to 255 (line 15)
+exit 101
