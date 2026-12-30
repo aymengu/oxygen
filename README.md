@@ -23,7 +23,7 @@ On Windows, without a C compiler:
 - `let` is fixed, `var` can change; no shadowing
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `break`, `continue`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, int, float, sqrt, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, float, sqrt, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Lists and changeable parameters

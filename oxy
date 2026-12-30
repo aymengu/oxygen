@@ -181,7 +181,7 @@ class Parser:
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
-BUILTINS = {'push','pop','print','len','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show'}
+BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
 
@@ -548,6 +548,11 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if not isinstance(t, tuple): raise Err(line, "len() needs a string, array or list")
             if is_list(t): return s.temp('int', f"{c}.len", line), 'int'
             return f"INT64_C({t[2]})", 'int'
+        if name == 'str':
+            if t == 'str': return s.temp('str', c, line), 'str'
+            if t == 'bool': return s.temp('str', f'{c} ? (ox_str){{"true", 4, 0}} : (ox_str){{"false", 5, 0}}', line), 'str'
+            if t not in ('int', 'float'): raise Err(line, f"str() cannot convert {tname(t)}")
+            return s.temp('str', f"ox_str_{t}({c})", line, True), 'str'
         if name == 'float': s.want(t, 'int', line, "float()"); return s.temp('float', f"(double){c}", line), 'float'
         s.want(t, 'float', line, f"{name}()")
         if name == 'int': return s.temp('int', f"ox_int({c}, {line})", line), 'int'
@@ -742,6 +747,8 @@ static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
     return (ox_str){d, (int64_t)n, rc};
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
+static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
+static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", v)); }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #include <time.h>
 #ifdef _WIN32
