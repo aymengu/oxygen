@@ -92,7 +92,28 @@ fn more() {
     }
     Bag([1], 1)
 }
+fn make(n: int) -> Bag {
+    var b = Bag(range(n), n)
+    if n > 2 { return b }
+    if n == 2 { return Bag(pair(n), 0) }
+    return make(n + 2)
+}
+fn wrap(n: int) -> Outer {
+    var o = Outer(make(n), n)
+    return o
+}
+fn returns() {
+    var a = make(3)
+    let b = wrap(0)
+    print(size(a), size(b.bag), b.tag, make(2).items[1])
+    a = make(5)
+    var o = Outer(make(4), 1)
+    o.bag = make(1)
+    print(size(a), size(o.bag), size(make(0)))
+    for i in 0..4 { wrap(i) }
+}
 fn main() {
+    returns()
     bags()
     more()
     made()
@@ -111,7 +132,7 @@ fn main() {
     ps[0].y = 9
     print(ps[0].y, ps[1].x, scoped(10))
 }
-''', "14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
+''', "6 2 0 3\n10 6 2\n14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -129,7 +150,8 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn main() { var x: [int] = []\n let a = S(x) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { let a = S([1])\n let x = a.a }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn f(s: S) -> [int] { return s.a }\nfn main() { }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn f() -> S { return S([]) }\nfn main() { }', 'cannot return a struct', 1),
+    ('struct S { a: [int] }\nfn f(s: S) -> S { return s }\nfn main() { }', 'cannot return parameter', 1),
+    ('struct S { a: [int] }\nstruct T { s: S }\nfn f() -> S { let t = T(S([]))\n return t.s }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var x: [S] = [] }', 'cannot hold a struct', 1),
     ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a struct', 1),
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),

@@ -429,7 +429,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
             if ret is None: s.emit(f"fn_{name}({cs});"); return '', None
-            if is_list(ret):
+            if s.owns(ret):
                 s.n += 1; r = f"t{s.n}"
                 s.own(ret, r, f"fn_{name}({cs})", line)
                 return r, ret
@@ -599,13 +599,13 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             if s.par: raise Err(line, "cannot return from inside a parallel loop")
             if st[2] is None:
                 s.want(None, s.ret, line, "return"); s.emit("return;")
-            elif is_list(s.ret):
+            elif s.owns(s.ret):
                 e = st[2]
-                if e[0] == 'array': r = s.new_list(s.ret, e[2], line)   # a literal: build a new list
+                if is_list(s.ret) and e[0] == 'array': r = s.new_list(s.ret, e[2], line)   # a literal: build a new list
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call'): s.no_copy(t, line)
-                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': lists cannot be copied")
+                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': it cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
                 c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return"); s.emit(f"return {c};")
@@ -617,7 +617,6 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         protos = []
         for n, (params, ret, body, line) in s.fns.items():
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
-            if not is_list(ret) and s.owns(ret): raise Err(line, "a function cannot return a struct holding a list yet")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
