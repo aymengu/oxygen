@@ -1,0 +1,32 @@
+fn report(path: str) {
+    match try_read_file(path) {
+        FileText(text) { print("text", len(text), trim(text)) }
+        FileError(why) { print("error", why) }
+    }
+}
+
+fn load(path: str) -> FileRead { return try_read_file(path) }
+
+fn main() {
+    report("tests/cases/try_read.txt")
+    report("tests/cases/no_such_file")
+    report("")
+    var all: [FileRead] = []
+    for i in 0..100 { push(all, load("tests/cases/try_read.txt")) }
+    var total = 0
+    for r in all {
+        match r {
+            FileText(text) { total += len(text) }
+            FileError(why) { total += len(why) }
+        }
+    }
+    print(total)
+    var n = 0
+    parallel for i in 0..50 sum n {
+        match try_read_file("tests/cases/try_read.txt") {
+            FileText(text) { n += len(text) }
+            FileError(why) { n += 0 }
+        }
+    }
+    print(n)
+}

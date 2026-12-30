@@ -28,7 +28,7 @@ On Windows, without a C compiler:
 - Floats may use exponents: `1e9`, `2.5e-3`
 - String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Constants
@@ -103,6 +103,14 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 `exit(code)` ends the program with a status from 0 to 255; a path that ends in it needs no `return`. `eprint` works like `print` but writes to standard error. Neither can be used in a parallel loop.
 
 `input()` and `key()` both read the keyboard, so do not mix them.
+
+## Reading files without stopping
+    match try_read_file("notes.txt") {
+        FileText(text) { print(len(text)) }
+        FileError(why) { eprint(why) }
+    }
+
+`try_read_file(path)` returns a `FileRead`, which is `FileText(str)` with the whole file or `FileError(str)` with the reason: `no such file`, `permission denied`, `cannot open file` or `cannot read file`. `read_file` still panics on failure. The names `FileRead`, `FileText` and `FileError` are only taken in a program that calls `try_read_file`.
 
 ## Maps
     var count: {str: int} = {}

@@ -938,12 +938,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if len(vals) != 1: raise Err(line, "'chr' takes 1 value")
             c, t = vals[0]; s.want(t, 'int', line, "chr()")
             return s.temp('str', f"ox_chr({c}, {line})", line, True), 'str'
+        if name == 'try_read_file' and s.builtin(name):
+            if len(vals) != 1: raise Err(line, "'try_read_file' takes 1 value")
+            c, t = vals[0]; s.want(t, 'str', line, "try_read_file()")
+            return s.temp('FileRead', f"ox_try_read_file({c}, {line})", line, True), 'FileRead'
         if name in ('lower', 'upper') and s.builtin(name):
             if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr'})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1180,7 +1184,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if s.counted(t): s.retain(t, c, line)   # the caller's reference
                 s.emit(f"return {c};")
 
+    def std_types(s):
+        """Adds FileRead, only to a program that calls try_read_file, so others stay free to use these names."""
+        users = [line for n, (_, _, body, line) in s.fns.items() if ('.' in n or 'try_read_file' not in s.fns) and 'try_read_file' in called(body)]
+        if not users or 'try_read_file' in s.structs: return set()
+        names = ('FileRead', 'FileText', 'FileError')
+        taken = [(n, entry[-1]) for table in (s.fns, s.structs, s.enums, s.consts) for n, entry in table.items() if n in names]
+        taken += [(v, line) for variants, line in s.enums.values() for v, _ in variants if v in names]
+        if taken: raise Err(taken[0][1], f"'{taken[0][0]}' is used by try_read_file(); pick another name")
+        s.enums['FileRead'] = ([('FileText', ['str']), ('FileError', ['str'])], users[0])
+        return set(names)
+
     def program(s):
+        std = s.std_types()
         for n, (variants, line) in s.enums.items():
             if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
             for tag, (v, types) in enumerate(variants):
@@ -1193,6 +1209,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
         for n in s.enums: s.ctype(n, s.enums[n][1])
+        if std:
+            t = s.done['FileRead']
+            s.types.append(f'''static inline {t} ox_try_read_file(ox_str path, int l) {{
+    ox_str text = {{"", 0, 0}};
+    const char *why = ox_try_load(path, &text, l);
+    if (why) return ({t}){{ .tag = 1, .u.v_FileError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
+    return ({t}){{ .tag = 0, .u.v_FileText = {{ text }} }};
+}}''')
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
             s.ctype(n, line)
@@ -1209,7 +1233,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.ret, s.scopes = ret, [{}]
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k}, {k: v for k, v in s.enums.items() if '.' in k}, {k: v for k, v in s.variants.items() if '.' in k}, s.views[n.split('.')[0]]
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k}, {k: v for k, v in s.enums.items() if '.' in k or k in std}, {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
@@ -1265,7 +1289,7 @@ def load(path, files):
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in structs or t in parser.enums: return f"{module}.{t}"
-            if t in PRIM or '.' in t: return t
+            if t in PRIM or '.' in t or t == 'FileRead': return t
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
@@ -1334,6 +1358,7 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #ifndef _WIN32
 #define _DEFAULT_SOURCE
 #endif
+#include <errno.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -1437,25 +1462,37 @@ static inline ox_str ox_chr(int64_t v, int l) { if (v < 0 || v > 255) ox_die("ch
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
 static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", ox_show_float(v))); }
 static int ox_argc; static char **ox_argv;
-static ox_str ox_read(FILE *f, int stop, int l) {   /* up to the byte 'stop', or to the end if stop is EOF */
+static ox_str ox_read(FILE *f, int stop, int l, bool *bad) {   /* up to the byte 'stop', or to the end if stop is EOF; bad: report a failure there instead of stopping */
     size_t n = 0, cap = 64; char *p = malloc(cap); int c;
     if (!p) ox_die("out of memory", l);
     while ((c = getc(f)) != EOF && c != stop) {
         if (n == cap) { p = cap > SIZE_MAX / 2 ? 0 : realloc(p, cap *= 2); if (!p) ox_die("out of memory", l); }
         p[n++] = (char)c;
     }
-    if (ferror(f)) ox_die("cannot read", l);
+    if (ferror(f)) { if (!bad) ox_die("cannot read", l); *bad = true; free(p); return (ox_str){"", 0, 0}; }
     if (stop == '\n' && n && p[n - 1] == '\r') n--;
     ox_str s = ox_heap(p, (int64_t)n); free(p); return s;
 }
 static inline bool ox_eof(void) { fflush(stdout); int c = getc(stdin); if (c == EOF) return true; ungetc(c, stdin); return false; }
-static inline ox_str ox_input(int l) { fflush(stdout); return ox_read(stdin, '\n', l); }
-static inline ox_str ox_read_file(ox_str path, int l) {
+static inline ox_str ox_input(int l) { fflush(stdout); return ox_read(stdin, '\n', l, 0); }
+static inline FILE *ox_open_read(ox_str path, int l) {   /* 0 on failure, with errno saying why */
     char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
     memcpy(p, path.p, (size_t)path.len); p[path.len] = 0;
+    errno = 0;
     FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "rb"); free(p);
+    return f;
+}
+static inline ox_str ox_read_file(ox_str path, int l) {
+    FILE *f = ox_open_read(path, l);
     if (!f) ox_die("cannot open file", l);
-    ox_str s = ox_read(f, EOF, l); fclose(f); return s;
+    ox_str s = ox_read(f, EOF, l, 0); fclose(f); return s;
+}
+static inline const char *ox_try_load(ox_str path, ox_str *out, int l) {   /* 0, or why the file could not be read */
+    FILE *f = ox_open_read(path, l);
+    if (!f) return errno == ENOENT ? "no such file" : errno == EACCES ? "permission denied" : "cannot open file";
+    bool bad = false;
+    *out = ox_read(f, EOF, l, &bad); fclose(f);
+    return bad ? "cannot read file" : 0;
 }
 static inline void ox_write_file(ox_str path, ox_str text, int l) {
     char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
