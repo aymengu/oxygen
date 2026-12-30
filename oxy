@@ -108,7 +108,8 @@ class Parser:
                 n = s.name()
                 ty = s.type() if s.eat(':') else None
                 s.need('=')
-                value = s.fold(s.expr())
+                value = s.expr()
+                value = s.fold(as_float(value) if ty == 'float' else value)
                 if n in s.consts: raise Err(line, f"constant '{n}' is defined twice")
                 if ty is not None and ty != value[0]: raise Err(line, f"'{n}': expected {tname(ty)}, got {value[0]}")
                 if s.peek() != '}' and s.kind() not in ('nl', 'eof'): raise Err(s.line(), f"unexpected {s.peek()!r}")
@@ -174,6 +175,8 @@ class Parser:
             v = ~v
         elif k == 'bin':
             op, (t, a), (tb, b) = e[2], s.fold(e[3]), s.fold(e[4])
+            if t == 'float' and tb == 'int' and int_literal(e[4]): tb, b = 'float', float(b)
+            if tb == 'float' and t == 'int' and int_literal(e[3]): t, a = 'float', float(a)
             if t != tb: raise Err(line, f"'{op}' needs matching types, got {t} and {tb}")
             if t == 'int' and op in BITS:
                 if op in ('<<', '>>') and not 0 <= b <= 63: raise Err(line, "shift must be 0 to 63 in a constant")
@@ -420,6 +423,9 @@ DOTTED = set()   # (line, x) for each x.f(...), to suggest a missing import
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
+# enums that come with a built-in call
+STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
+       'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
 # float functions from the C library, and how many values each takes
 MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
 MAX_BYTES = 1_000_000
@@ -448,6 +454,15 @@ CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(
 def did_you_mean(name, known):
     close = difflib.get_close_matches(name, list(known), 1)
     return f" (did you mean '{close[0]}'?)" if close else ""
+
+def int_literal(e):
+    return e[0] == 'int' or (e[0] == 'neg' and e[2][0] == 'int')
+
+def as_float(e):
+    """A whole number written where a float is expected is a float. Only literals: variables need float(x)."""
+    if e[0] == 'int': return ('float', e[1], f"{e[2]}.0")
+    if e[0] == 'neg' and e[2][0] == 'int': return ('neg', e[1], as_float(e[2]))
+    return e
 
 def root_name(e):
     while e[0] in ('field', 'index'): e = e[2]
@@ -630,7 +645,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
-        if got != exp: raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}")
+        if got != exp:
+            hint = {('int', 'float'): ': write float(x)', ('float', 'int'): ': write int(x)'}
+            fix = hint.get((got, exp), '') if isinstance(got, str) and isinstance(exp, str) else ''
+            raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}{fix}")
 
     def changed_by(s, e, name):
         """True if evaluating e can change the variable 'name' (push, pop or a var parameter)."""
@@ -676,6 +694,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     # returns (C expression, type); side effects are emitted in left-to-right order
     # look: the caller only reads a part of the result, so an array or struct element need not be copied
     def expr(s, e, hint=None, look=False):
+        if hint == 'float': e = as_float(e)
         k, line = e[0], e[1]
         if k == 'int':
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
@@ -748,7 +767,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return r, 'bool'
             if op in ('==', '!=') and is_list(ta) and e[4][0] in ('array', 'repeat'):
                 b, tb = s.new_list(ta, e[4], line), ta   # xs == []
-            else: b, tb = s.expr(e[4])
+            else: b, tb = s.expr(e[4], 'float' if ta == 'float' else None)
+            if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
@@ -773,6 +793,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k in ('array', 'repeat'):
             eh = hint[1] if isinstance(hint, tuple) else None
             exprs = e[2] if k == 'array' else [e[2]]
+            if eh is None and any(x[0] == 'float' for x in exprs): eh = 'float'   # [1, 2.5]
             items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
             if not items: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             et = items[0][1]
@@ -836,7 +857,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
         if is_list(t[1]) and item[0] in ('array', 'repeat'):
             s.push_c(t, l, s.new_list(t[1], item, item[1]), item[1]); return
-        c, vt = s.value(item, later)
+        c, vt = s.value(item, later, t[1])
         s.want(vt, t[1], item[1], "list item")
         if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
         s.push_c(t, l, c, item[1])
@@ -944,6 +965,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
         hints = [p[1] for p in params] if params else []
+        if params is None and name in (*MATH, 'sqrt', 'floor', 'ceil', 'round') and s.builtin(name): hints = ['float'] * len(args)
         if name == 'copy' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'copy' takes 1 value")
             c, t = s.expr(args[0])
@@ -964,7 +986,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 at, it = s.value(args[1], args[2:]); s.want(it, 'int', line, f"{name}() position")
             if adds:
                 new = s.literal_for(args[0], args[-1], element=True)
-                v, vt = new or s.expr(args[-1])
+                hint = None
+                if int_literal(args[-1]):
+                    held = s.place_type(args[0])
+                    if is_list(held): hint = held[1]
+                v, vt = new or s.expr(args[-1], hint)
                 if s.owns(vt) and not new and not s.fresh(args[-1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt):
@@ -1025,6 +1051,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
                 vals.append((s.new_list(hints[i], a, line), hints[i]))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
+        if params is None and name in ('min', 'max', 'pow') and s.builtin(name) and any(t == 'float' for _, t in vals):
+            vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
@@ -1160,6 +1188,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
             if not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool'):
                 raise Err(line, f"contains() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
+            if ct[1] == 'float' and int_literal(args[1]): d, dt = s.expr(args[1], 'float')
             s.want(dt, ct[1], line, "contains()")
             data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
             found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
@@ -1233,6 +1262,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if len(vals) != 1: raise Err(line, "'chr' takes 1 value")
             c, t = vals[0]; s.want(t, 'int', line, "chr()")
             return s.temp('str', f"ox_chr({c}, {line})", line, True), 'str'
+        if name == 'try_write_file' and s.builtin(name):
+            if s.par: raise Err(line, "try_write_file() is not allowed inside a parallel loop")
+            if len(vals) != 2: raise Err(line, "'try_write_file' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, "try_write_file()"); s.want(dt, 'str', line, "try_write_file()")
+            return s.temp('FileWrite', f"ox_try_write_file({c}, {d}, {line})", line, True), 'FileWrite'
         if name == 'try_read_file' and s.builtin(name):
             if len(vals) != 1: raise Err(line, "'try_read_file' takes 1 value")
             c, t = vals[0]; s.want(t, 'str', line, "try_read_file()")
@@ -1243,7 +1278,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
+        if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1383,8 +1419,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             _, _, target, op, e = st
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
                 if op != '+': raise Err(line, f"use += with sum variable '{target[2]}'")
-                c, t = s.expr(e)
                 vt, _, v = s.lookup(target[2], line)
+                c, t = s.expr(e, vt)
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
@@ -1412,7 +1448,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.map_call('set', line, [target[2], target[3], e])
                 return
             new = s.literal_for(target, e)
-            c, t = new or s.expr(e)
+            c, t = new or s.expr(e, s.place_type(target) if int_literal(e) else None)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
@@ -1580,15 +1616,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"return {c};")
 
     def std_types(s):
-        """Adds FileRead, only to a program that calls try_read_file, so others stay free to use these names."""
-        users = [line for n, (_, _, body, line) in s.fns.items() if ('.' in n or 'try_read_file' not in s.fns) and 'try_read_file' in called(body)]
-        if not users or 'try_read_file' in s.structs: return set()
-        names = ('FileRead', 'FileText', 'FileError')
-        taken = [(n, entry[-1]) for table in (s.fns, s.structs, s.enums, s.consts) for n, entry in table.items() if n in names]
-        taken += [(v, line) for variants, line in s.enums.values() for v, _ in variants if v in names]
-        if taken: raise Err(taken[0][1], f"'{taken[0][0]}' is used by try_read_file(); pick another name")
-        s.enums['FileRead'] = ([('FileText', ['str']), ('FileError', ['str'])], users[0])
-        return set(names)
+        """Adds FileRead or FileWrite, only to a program that calls try_read_file or try_write_file, so others stay free to use these names."""
+        added = set()
+        for call, (enum, variants) in STD.items():
+            users = [line for n, (_, _, body, line) in s.fns.items() if ('.' in n or call not in s.fns) and call in called(body)]
+            if not users or call in s.structs: continue
+            names = (enum, *(v for v, _ in variants))
+            taken = [(n, entry[-1]) for table in (s.fns, s.structs, s.enums, s.consts) for n, entry in table.items() if n in names]
+            taken += [(v, line) for vs, line in s.enums.values() for v, _ in vs if v in names]
+            if taken: raise Err(taken[0][1], f"'{taken[0][0]}' is used by {call}(); pick another name")
+            s.enums[enum] = (variants, users[0])
+            added.update(names)
+        return added
 
     def program(s):
         std = s.std_types()
@@ -1604,13 +1643,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
         for n in s.enums: s.ctype(n, s.enums[n][1])
-        if std:
+        if 'FileRead' in std:
             t = s.done['FileRead']
             s.types.append(f'''static inline {t} ox_try_read_file(ox_str path, int l) {{
     ox_str text = {{"", 0, 0}};
     const char *why = ox_try_load(path, &text, l);
     if (why) return ({t}){{ .tag = 1, .u.v_FileError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
     return ({t}){{ .tag = 0, .u.v_FileText = {{ text }} }};
+}}''')
+        if 'FileWrite' in std:
+            t = s.done['FileWrite']
+            s.types.append(f'''static inline {t} ox_try_write_file(ox_str path, ox_str text, int l) {{
+    const char *why = ox_try_save(path, text, l);
+    if (why) return ({t}){{ .tag = 1, .u.v_WriteError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
+    return ({t}){{ .tag = 0 }};
 }}''')
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
@@ -1684,7 +1730,7 @@ def load(path, files):
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in structs or t in parser.enums: return f"{module}.{t}"
-            if t in PRIM or '.' in t or t == 'FileRead': return t
+            if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
@@ -1721,7 +1767,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','exit','eprint', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','exit','eprint', *UI}
 
 def called(node):
     """Names of everything called anywhere inside an AST node."""
@@ -1934,13 +1980,17 @@ static inline const char *ox_try_load(ox_str path, ox_str *out, int l) {   /* 0,
     *out = ox_read(f, EOF, l, &bad); fclose(f);
     return bad ? "cannot read file" : 0;
 }
-static inline void ox_write_file(ox_str path, ox_str text, int l) {
+static inline const char *ox_try_save(ox_str path, ox_str text, int l) {   /* 0, or why the file could not be written */
     char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
     memcpy(p, path.p, (size_t)path.len); p[path.len] = 0;
+    errno = 0;
     FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "wb"); free(p);
-    if (!f) ox_die("cannot write file", l);
+    if (!f) return errno == ENOENT ? "no such file" : errno == EACCES ? "permission denied" : "cannot open file";
     bool bad = fwrite(text.p, 1, (size_t)text.len, f) != (size_t)text.len;
-    if (fclose(f) || bad) ox_die("cannot write file", l);
+    return fclose(f) || bad ? "cannot write file" : 0;
+}
+static inline void ox_write_file(ox_str path, ox_str text, int l) {
+    if (ox_try_save(path, text, l)) ox_die("cannot write file", l);
 }
 static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional '-' and digits, nothing else; returns what is wrong, or 0 */
     int64_t i = s.len && s.p[0] == '-', neg = i, r = 0; bool big = false;

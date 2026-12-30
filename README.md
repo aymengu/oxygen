@@ -23,6 +23,7 @@ On Windows, without a C compiler:
 ## Language
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
+- A whole number written where a float is expected is a float: `let x: float = 1`, `p.x += 1`, `x > 0`, `sqrt(16)`. This is only for numbers written in the code; an int variable needs `float(x)`, and `1 / 2` on its own is still int division
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
 - `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
@@ -32,7 +33,7 @@ On Windows, without a C compiler:
 - `if` can give a value: `let sign = if x < 0 { -1 } else if x > 0 { 1 } else { 0 }`. Each branch is one expression, `else` is required, and the value cannot be a list or map
 - Comments are `// to the end of the line` or `/* over several lines */` (they do not nest)
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Method calls
@@ -160,6 +161,13 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     }
 
 `try_read_file(path)` returns a `FileRead`, which is `FileText(str)` with the whole file or `FileError(str)` with the reason: `no such file`, `permission denied`, `cannot open file` or `cannot read file`. `read_file` still panics on failure. The names `FileRead`, `FileText` and `FileError` are only taken in a program that calls `try_read_file`.
+
+    match try_write_file("notes.txt", "hello") {
+        Written { }
+        WriteError(why) { eprint(why) }
+    }
+
+`try_write_file(path, text)` returns a `FileWrite`, which is `Written` or `WriteError(str)` with the reason: `no such file` (a folder in the path is missing), `permission denied`, `cannot open file` or `cannot write file`. A failed write can leave a partial file. `write_file` still panics on failure. The names `FileWrite`, `Written` and `WriteError` are only taken in a program that calls `try_write_file`. It cannot be used in a parallel loop.
 
 ## Maps
     var count: {str: int} = {}

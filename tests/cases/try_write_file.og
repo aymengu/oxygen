@@ -1,0 +1,22 @@
+fn save(path: str, text: str) -> FileWrite { return try_write_file(path, text) }
+
+fn report(r: FileWrite) {
+    match r {
+        Written { print("written") }
+        WriteError(why) { print("error:", why) }
+    }
+}
+
+fn main() {
+    let path = "try_write_file.tmp"
+    report(save(path, "hello"))
+    print(read_file(path))
+    report(save(path, ""))
+    print(len(read_file(path)))
+    report(save("no_such_folder/x.txt", "a"))
+    report(save("", "a"))
+    match try_read_file(path) {
+        FileText(t) { print("read", len(t)) }
+        FileError(why) { print(why) }
+    }
+}
