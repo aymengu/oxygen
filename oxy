@@ -300,8 +300,9 @@ class Parser:
                         s.i = at; n = s.expr()
                         try:
                             t, v = s.fold(n)
-                            if t == 'int' and v >= 0: n = v
+                            if t == 'int': n = v
                         except Err: pass
+                        if isinstance(n, int) and n < 0: raise Err(line, "a repeat count cannot be negative")
                     e = ('repeat', line, first, n)
                 else:
                     items = [first]
