@@ -1,0 +1,16 @@
+// a 'while true' with no break never falls through, so no return is needed after it
+fn first_over(limit: int) -> int {
+    var n = 1
+    while true {
+        for i in 0..10 {
+            if i == 3 { break }   // leaves only the inner loop
+        }
+        if n > limit { return n }
+        n = n * 2
+    }
+}
+
+fn main() {
+    print(first_over(100))
+    print(1e3, 2.5e-1)
+}

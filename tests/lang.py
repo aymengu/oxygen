@@ -511,6 +511,13 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn f() -> int { while true { break } }\nfn main() { print(f()) }', "does not return a value", 1),
+    ('fn f() -> int { while true { if true { break } } }\nfn main() { print(f()) }', "does not return a value", 1),
+    ('struct P { x: int, x: int }\nfn main() { }', "has the field 'x' twice", 1),
+    ('fn main() { if true && false { } }', "write 'and'", 1),
+    ('fn main() { let count = 1\nprint(cont) }', "did you mean 'count'", 1),
+    ('fn main() { for x in [1] { } }', "needs a range", 1),
+    ('fn main() { print(%s) }' % "+".join(["1"] * 5000), "nested too deeply", 1),
     ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
     ('enum E { A([int; 2]) }\nfn main() { }', 'can only hold', 1),
     ('enum E { A([int]), B }\nfn main() { let a = B\n let b = a }', 'cannot be copied', 1),

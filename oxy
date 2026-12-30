@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
-import os, re, shutil, subprocess, sys, tempfile
+import difflib, os, re, shutil, subprocess, sys, tempfile
 
 class Err(Exception):
     def __init__(self, line, msg): self.line, self.msg = line, msg
 
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
- |(?P<float>\d[\d_]*\.\d[\d_]*)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
+ |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
@@ -17,7 +17,12 @@ def lex(src):
     out, pos, line, depth = [], 0, 1, []
     while pos < len(src):
         m = TOKEN.match(src, pos)
-        if not m: raise Err(line, f"unexpected character {src[pos]!r}")
+        if not m:
+            c = src[pos]
+            hint = {'&': "write 'and', not '&&'", '|': "write 'or', not '||'", '!': "write 'not', not '!'",
+                    "'": 'strings use double quotes', '#': 'comments start with //',
+                    '"': 'the string is not closed, or has an escape other than \\n \\t \\" \\\\'}.get(c)
+            raise Err(line, f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
         pos, k, v = m.end(), m.lastgroup, m.group()
         if k == 'ws': continue
         if k == 'nl':
@@ -63,6 +68,9 @@ class Parser:
                 while not s.eat('}'):
                     f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
                 if n in structs or not fields: raise Err(line, f"struct '{n}' is empty or defined twice")
+                names = [f for f, _ in fields]
+                for f in names:
+                    if names.count(f) > 1: raise Err(line, f"struct '{n}' has the field '{f}' twice")
                 structs[n] = (fields, line)
             elif s.eat('enum'):
                 n = s.name(); s.need('{'); s.skip(); variants = []
@@ -126,7 +134,9 @@ class Parser:
             return ('match', line, value, arms)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
-            n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr()
+            n = s.name(); s.need('in'); a = s.expr()
+            if not s.eat('..'): raise Err(line, "'for' needs a range: for i in 0..len(xs)")
+            b = s.expr()
             return ('for', line, n, a, b, s.block())
         if s.eat('parallel'):
             s.need('for'); n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr(); sums = []
@@ -140,6 +150,7 @@ class Parser:
         e = s.expr()
         if s.peek() in ('=','+=','-=','*=','/=','%='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
+        if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
         if e[0] != 'call': raise Err(line, "this expression does nothing")
         return ('expr', line, e)
 
@@ -218,6 +229,10 @@ def mentions(e, name):
         if len(e) > 2 and e[0] == 'var' and e[2] == name: return True
         return any(mentions(x, name) for x in e)
     return isinstance(e, list) and any(mentions(x, name) for x in e)
+
+def did_you_mean(name, known):
+    close = difflib.get_close_matches(name, list(known), 1)
+    return f" (did you mean '{close[0]}'?)" if close else ""
 
 def root_name(e):
     while e[0] in ('field', 'index'): e = e[2]
@@ -323,7 +338,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
-        raise Err(line, f"unknown variable '{n}'")
+        raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [v for sc in s.scopes for v in sc]))
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64
     def byref(s, t, line): return s.owns(t) or s.big(t, line)
@@ -628,7 +643,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 elif t == 'str': s.emit(f'ox_print({c});')
                 else: raise Err(line, f"cannot print {tname(t)}")
             s.emit("putchar('\\n');"); return '', None
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'")
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS)]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -849,8 +864,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); fn_main(); return 0; }", ''])
 
+def breaks(body):
+    """True if a 'break' in body leaves the loop around it. Inner loops keep their own."""
+    return any(st[0] == 'break' or (st[0] == 'if' and (breaks(st[3]) or breaks(st[4])))
+               or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
+
 def returns(body):
+    """True if execution cannot reach the end of body."""
     return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4]))
+               or (st[0] == 'while' and st[2][0] == 'bool' and st[2][2] == 'true' and not breaks(st[3]))
                or (st[0] == 'match' and all(returns(arm[3]) for arm in st[3])) for st in body)
 
 RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
@@ -1023,7 +1045,11 @@ def main():
         code = Gen(*parser.program(), parser.var_params, parser.enums).program()
     except OSError as x: sys.exit(f"oxy: {x}")
     except UnicodeDecodeError: sys.exit(f"oxy: {path}: not a UTF-8 text file")
-    except Err as x: sys.exit(f"{path}:{x.line}: error: {x.msg}")
+    except Err as x:
+        lines = src.split('\n')
+        shown = f"\n    {lines[x.line - 1].strip()}" if 0 < x.line <= len(lines) else ""
+        sys.exit(f"{path}:{x.line}: error: {x.msg}{shown}")
+    except RecursionError: sys.exit(f"oxy: {path}: an expression or block is nested too deeply; split it up")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)
     exe = out if out else os.path.splitext(path)[0] + ('.exe' if os.name == 'nt' else '')

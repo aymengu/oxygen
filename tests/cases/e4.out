@@ -1,2 +1,3 @@
 tests/cases/e4.og:1: error: type A contains itself
+    struct A { a: A }
 exit 1
