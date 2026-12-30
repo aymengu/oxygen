@@ -475,6 +475,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = s.expr(e[2]); s.want(t, 'bool', line, "'not'")
             return s.temp('bool', f"!{c}", line), 'bool'
         if k == 'neg':
+            if e[2][0] == 'int' and e[2][2] == 2**63: return "INT64_MIN", 'int'   # the one int with no positive form
             c, t = s.expr(e[2])
             if t == 'float': return s.temp(t, f"-{c}", line), t
             s.want(t, 'int', line, "'-'")
@@ -691,7 +692,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name == 'home': s.emit('fputs("\\033[H", stdout);')
             if name == 'write':
                 for c, t in vals:
-                    f = {'int': f'printf("%" PRId64, {c});', 'float': f'printf("%.15g", {c});',
+                    f = {'int': f'printf("%" PRId64, {c});', 'float': f'printf("%.15g", ox_show_float({c}));',
                          'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'ox_print({c});'}.get(t)
                     if not f: raise Err(line, f"cannot write {tname(t)}")
                     s.emit(f)
@@ -746,7 +747,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for i, (c, t) in enumerate(vals):
                 if i: s.emit('putchar(\' \');')
                 if t == 'int': s.emit(f'printf("%" PRId64, {c});')
-                elif t == 'float': s.emit(f'printf("%.15g", {c});')
+                elif t == 'float': s.emit(f'printf("%.15g", ox_show_float({c}));')
                 elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stdout);')
                 elif t == 'str': s.emit(f'ox_print({c});')
                 else: raise Err(line, f"cannot print {tname(t)}")
@@ -806,7 +807,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for i, (c, t) in enumerate(vals):
                 if i: s.emit("fputc(' ', stderr);")
                 if t == 'int': s.emit(f'fprintf(stderr, "%" PRId64, {c});')
-                elif t == 'float': s.emit(f'fprintf(stderr, "%.15g", {c});')
+                elif t == 'float': s.emit(f'fprintf(stderr, "%.15g", ox_show_float({c}));')
                 elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stderr);')
                 elif t == 'str': s.emit(f'fwrite({c}.p, 1, (size_t){c}.len, stderr);')
                 else: raise Err(line, f"cannot print {tname(t)}")
@@ -1210,8 +1211,9 @@ static inline ox_str ox_join(const ox_str *v, int64_t n, ox_str sep, int l) {
     return s;
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
+static inline double ox_show_float(double v) { return isnan(v) ? __builtin_nan("") : v; }
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
-static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", v)); }
+static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", ox_show_float(v))); }
 static int ox_argc; static char **ox_argv;
 static ox_str ox_read(FILE *f, int stop, int l) {   /* up to the byte 'stop', or to the end if stop is EOF */
     size_t n = 0, cap = 64; char *p = malloc(cap); int c;

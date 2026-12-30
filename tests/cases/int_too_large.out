@@ -1,0 +1,3 @@
+tests/cases/int_too_large.og:2: error: integer is too large
+    print(9223372036854775808)
+exit 1
