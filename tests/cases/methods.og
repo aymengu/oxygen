@@ -1,0 +1,25 @@
+struct C { n: int, log: [int] }
+fn bump(var c: C, by: int) { c.n += by
+    c.log.push(by) }
+fn total(c: C) -> int { return c.log.sum() }
+fn main() {
+    var cs: [C] = [C(0, [])]
+    cs[0].bump(2)
+    cs[0].bump(3)
+    print(cs[0].total(), cs[0].n, cs[0].log.len())
+    var xs: [int] = [3, 1, 2]
+    xs.push(0)
+    xs.sort()
+    let last = xs.pop()
+    print(xs, last, xs.contains(1), xs.max())
+    print("  a,b ".trim().upper().split(","))
+    var m: {str: int} = {}
+    m.set("a", m.get("a", 0) + 1)
+    print(m.has("a"), m)
+    var grid: [[int]] = [[0; 2]; 2]
+    grid[1].push(5)
+    print(grid, 2.0.sqrt().floor())
+    var t = 0
+    parallel for i in 0..100 sum t { t += i.abs() }
+    print(t)
+}

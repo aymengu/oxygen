@@ -406,11 +406,18 @@ class Parser:
                 e = ('slice', l, e, i, s.expr()) if s.eat('..') else ('index', l, e, i)
                 s.need(']')
             elif s.eat('.'):
-                e = ('field', s.line(), e, s.name())
-                if s.peek() == '(':
-                    hint = f', or add import "{e[2][2]}" at the top' if e[2][0] == 'var' else ''
-                    raise Err(s.line(), f"there are no methods: write {e[3]}(x, ...){hint}")
+                l, n = s.line(), s.name()
+                if not s.eat('('): e = ('field', l, e, n); continue
+                # x.f(a) is f(x, a): the same call, so it costs nothing extra
+                if e[0] == 'var': DOTTED.add((l, e[2]))
+                args = [e]
+                while not s.eat(')'):
+                    args.append(s.expr())
+                    if s.peek() != ')': s.need(',')
+                e = ('call', l, n, args)
             else: return e
+
+DOTTED = set()   # (line, x) for each x.f(...), to suggest a missing import
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
@@ -438,6 +445,11 @@ def mentions(e, name):
         if len(e) > 2 and e[0] == 'var' and e[2] == name: return True
         return any(mentions(x, name) for x in e)
     return isinstance(e, list) and any(mentions(x, name) for x in e)
+
+# function and method names from other languages
+CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(['length', 'size'], 'len'), **dict.fromkeys(['to_string', 'toString'], 'str'),
+              **dict.fromkeys(['to_upper', 'toUpperCase'], 'upper'), **dict.fromkeys(['to_lower', 'toLowerCase'], 'lower'), 'strip': 'trim',
+              **dict.fromkeys(['includes', 'has_key', 'contains_key'], 'contains or has'), 'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print'}
 
 def did_you_mean(name, known):
     close = difflib.get_close_matches(name, list(known), 1)
@@ -609,6 +621,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in s.views: raise Err(line, f"'{n}' is an imported file and has no such constant (to call a function, add '()')")
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
+        if (line, n) in DOTTED: raise Err(line, f"unknown variable '{n}' (if it is a file, add import \"{n}\" at the top)")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
     def folded(s, e):
         """The value of a constant int expression; raises Err if it is not one."""
@@ -980,7 +993,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 v, vt = new or s.expr(args[-1], hint)
                 if s.owns(vt) and not new and not s.fresh(args[-1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
-            if not is_list(lt): raise Err(line, f"{name}() needs a list")
+            if not is_list(lt):
+                array = isinstance(lt, tuple)   # [1, 2] is a fixed-size array unless the type says list
+                raise Err(line, f"{name}() needs a list" + (f", but this is a fixed-size array: declare it as a list, like  var xs: [{tname(lt[1])}] = [...]" if array else ""))
             cl = s.ctype(lt, line)
             if not adds:
                 out = f"ox_pop_{cl}(&{l}, {line})" if name == 'pop' else f"ox_remove_{cl}(&{l}, {at}, {line})"
@@ -1262,6 +1277,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
+        if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")

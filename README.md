@@ -36,6 +36,17 @@ On Windows, without a C compiler:
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
+## Method calls
+`x.f(a, b)` is the same as `f(x, a, b)`, for your own functions and for built-ins, so calls can be chained:
+
+    fn area(r: Rect) -> int { return r.w * r.h }
+
+    print(r.area())
+    xs.push(4)
+    print(line.trim().upper().split(" "))
+
+There is nothing to declare and no cost at run time. The value before the dot is the first argument, so a function that changes it takes `var` there. A function from an imported file is still called with the file's name, `geometry.area(r)`.
+
 ## Checks
 `assert(x > 0)` or `assert(x > 0, f"bad x: {x}")` stops with `panic: assertion failed: bad x: -1 (line 3)` when the condition is false. The message is worked out only when the check fails (messages are cut at 400 bytes). Checks are always on, also in `build`. A program that defines its own `assert` uses its own.
 
