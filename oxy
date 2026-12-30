@@ -468,6 +468,11 @@ def tname(t):
 
 def is_list(t): return isinstance(t, tuple) and t[0] == 'list'
 
+def uses(e, name):
+    """How many times the variable 'name' appears anywhere inside e."""
+    if isinstance(e, tuple) and len(e) > 2 and e[0] == 'var' and e[2] == name: return 1
+    return sum(uses(x, name) for x in e) if isinstance(e, (tuple, list)) else 0
+
 def mentions(e, name):
     if isinstance(e, tuple):
         if len(e) > 2 and e[0] == 'var' and e[2] == name: return True
@@ -772,7 +777,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
             return f"INT64_C({e[2]})", 'int'
         if k == 'float': return e[2], 'float'
-        if k == 'done': return e[2], e[3]
+        if k in ('done', 'moved'): return e[2], e[3]
         if k == 'str':
             lit = e[2].replace('?', '\\?')
             if os.environ.get('OXY_HEAP_STRINGS'):   # for tests: make literals counted, so sanitizers check the counting
@@ -934,9 +939,25 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if n == f: return t
         raise Err(line, f"{tname(ta)} has no field '{f}'")
 
+    def move_in(s, e, movable, line):
+        """In a new value such as Node(name, [left, right]), a variable that owns memory, is used once and is about
+        to be replaced or go away (movable says which) is moved in instead of copied."""
+        def walk(x):
+            if x[0] == 'var' and movable(x[2]) and uses(e, x[2]) == 1:
+                c, t = s.lookup(x[2], x[1])[2], s.lookup(x[2], x[1])[0]
+                s.n += 1; held = f"t{s.n}"
+                s.own(t, held, s.take(t, c, line), line)
+                return ('moved', x[1], held, t)
+            return build(x)
+        def build(x):
+            if x[0] == 'array': return ('array', x[1], [walk(a) for a in x[2]])
+            if x[0] == 'call' and (x[2] in s.structs or x[2] in s.variants): return ('call', x[1], x[2], [walk(a) for a in x[3]])
+            return x
+        return build(e)
+
     def fresh(s, e):
         """True if e builds a new value, which can be moved into place."""
-        return e[0] == 'call' or (e[0] == 'var' and e[2] in s.variants)
+        return e[0] == 'moved' or e[0] == 'call' or (e[0] == 'var' and e[2] in s.variants)
 
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
@@ -1530,6 +1551,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)
                 return
+            if ty is None and e[0] == 'array' and e[2] and e[2][0][0] not in ('array', 'repeat', 'map'):
+                item = s.peek_type(e[2][0])
+                if s.owns(item):   # an array cannot hold these, so it is a list
+                    ty = ('list', item)
+                    s.own(ty, f"o_{n}", "{0}", line)
+                    s.fill(ty, f"o_{n}", e, line)
+                    s.declare(n, ty, mut, line)
+                    return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
             if s.owns(t) and not s.fresh(e): s.no_copy(t, line)
@@ -1571,6 +1600,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     and s.reading.get(target[2][2]) != 'keys'):
                 s.map_call('set', line, [target[2], target[3], e])
                 return
+            # left = Bin(op, [left, right]): the old value moves into the new one that replaces it
+            if not op and target[0] == 'var' and s.owns(s.lookup(target[2], line)[0]):
+                if uses(e, target[2]) == 1:
+                    s.lvalue(target)   # it must be changeable before anything is taken out of it
+                    e = s.move_in(e, lambda n: n == target[2], line)
             new = s.literal_for(target, e)
             c, t = new or s.expr(e, s.place_type(target) if int_literal(e) else None)
             v = s.temp(t, c, line) if t is not None else None
@@ -1726,7 +1760,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if st[2] is None:
                 s.want(None, s.ret, line, "return"); s.emit("return;")
             elif s.owns(s.ret):
-                e = st[2]
+                def local(n):   # a variable of this function, not a parameter or a borrowed item
+                    found = next((sc[n] for sc in s.scopes if n in sc), None)
+                    return bool(found) and s.owns(found[0]) and found[2].startswith('o_') and n not in s.reading
+                e = s.move_in(st[2], local, line)
                 if is_list(s.ret) and e[0] in ('array', 'repeat'): r = s.new_list(s.ret, e, line)   # a literal: build a new list
                 elif is_map(s.ret) and e[0] == 'map':
                     s.n += 1; r = f"t{s.n}"

@@ -1,0 +1,8 @@
+Bag([1, 2], ["ab"])
+Node("level2", [Node("level1", [Node("level0", [Node("leaf3", [])])])])
+2 [Node("ann", []), Node("bo", [])]
+[[0], [2]]
+1 + 2 * 3 = 7
+(4 - 1) / 2 = 1.5
+2*(3+4)*5 = 70
+exit 0

@@ -126,6 +126,12 @@ A struct or enum can hold itself through a list, which is enough for trees and s
     let tree = Node("root", [Node("leaf", [])])
     let sum = Add([Num(2), Num(3)])
 
+These values are never copied, but a variable can move into the value that replaces it, or into a returned one, when it is used there once:
+
+    var left = Num(1)
+    left = Add([left, Num(2)])     // wraps the old tree in a new one
+    return Node("root", [child])      // child is a local variable
+
 Holding itself directly (`next: Node`) is an error, since the value would have no end. These values are move-only like other values with lists, and `print` and `==` work on them. Freeing, printing and comparing them is recursive, so a chain hundreds of thousands of levels deep can stop with `panic: stack overflow`.
 
 ## Formatting text
@@ -234,6 +240,8 @@ A value can be a list, or hold one. Such a value is never copied, so `get` does 
 Inside `for k in m` the values can be changed in place, as in `sort(m[k])`, and `m[k] = v` replaces one, but `set`, `del` and assigning `m` are errors there.
 
 ## Lists and changeable parameters
+A `let` or `var` without a type, such as `var xs = [Bag([])]`, is a list when its items hold lists, since a fixed array cannot.
+
     var xs: [int] = [1, 2]
     push(xs, 3)
     let last = pop(xs)
