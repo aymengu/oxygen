@@ -8,6 +8,7 @@ fn grow(var s: str) -> str {
 }
 
 fn main() {
+    plain()
     var a = ""
     for i in 0..10 { a += str(i) }
     let kept = a
@@ -42,4 +43,16 @@ fn main() {
     var none = "" + ""
     none += ""
     print(len(none))
+}
+
+fn plain() {
+    var s = "a" + ""
+    let old = s
+    s = s + "b" + "c"
+    s = s + s + "-" + s
+    s = s + (s[0..2] + "!")
+    s = "<" + s + ">"
+    var n = 1
+    n = n + 2 + 3
+    print(s, old, n)
 }
