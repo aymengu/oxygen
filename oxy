@@ -416,6 +416,9 @@ class Parser:
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
+# enums that come with a built-in call
+STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
+       'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
 # float functions from the C library, and how many values each takes
 MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
 MAX_BYTES = 1_000_000
@@ -1244,6 +1247,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if len(vals) != 1: raise Err(line, "'chr' takes 1 value")
             c, t = vals[0]; s.want(t, 'int', line, "chr()")
             return s.temp('str', f"ox_chr({c}, {line})", line, True), 'str'
+        if name == 'try_write_file' and s.builtin(name):
+            if s.par: raise Err(line, "try_write_file() is not allowed inside a parallel loop")
+            if len(vals) != 2: raise Err(line, "'try_write_file' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, "try_write_file()"); s.want(dt, 'str', line, "try_write_file()")
+            return s.temp('FileWrite', f"ox_try_write_file({c}, {d}, {line})", line, True), 'FileWrite'
         if name == 'try_read_file' and s.builtin(name):
             if len(vals) != 1: raise Err(line, "'try_read_file' takes 1 value")
             c, t = vals[0]; s.want(t, 'str', line, "try_read_file()")
@@ -1254,7 +1263,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1591,15 +1600,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"return {c};")
 
     def std_types(s):
-        """Adds FileRead, only to a program that calls try_read_file, so others stay free to use these names."""
-        users = [line for n, (_, _, body, line) in s.fns.items() if ('.' in n or 'try_read_file' not in s.fns) and 'try_read_file' in called(body)]
-        if not users or 'try_read_file' in s.structs: return set()
-        names = ('FileRead', 'FileText', 'FileError')
-        taken = [(n, entry[-1]) for table in (s.fns, s.structs, s.enums, s.consts) for n, entry in table.items() if n in names]
-        taken += [(v, line) for variants, line in s.enums.values() for v, _ in variants if v in names]
-        if taken: raise Err(taken[0][1], f"'{taken[0][0]}' is used by try_read_file(); pick another name")
-        s.enums['FileRead'] = ([('FileText', ['str']), ('FileError', ['str'])], users[0])
-        return set(names)
+        """Adds FileRead or FileWrite, only to a program that calls try_read_file or try_write_file, so others stay free to use these names."""
+        added = set()
+        for call, (enum, variants) in STD.items():
+            users = [line for n, (_, _, body, line) in s.fns.items() if ('.' in n or call not in s.fns) and call in called(body)]
+            if not users or call in s.structs: continue
+            names = (enum, *(v for v, _ in variants))
+            taken = [(n, entry[-1]) for table in (s.fns, s.structs, s.enums, s.consts) for n, entry in table.items() if n in names]
+            taken += [(v, line) for vs, line in s.enums.values() for v, _ in vs if v in names]
+            if taken: raise Err(taken[0][1], f"'{taken[0][0]}' is used by {call}(); pick another name")
+            s.enums[enum] = (variants, users[0])
+            added.update(names)
+        return added
 
     def program(s):
         std = s.std_types()
@@ -1615,13 +1627,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
         for n in s.enums: s.ctype(n, s.enums[n][1])
-        if std:
+        if 'FileRead' in std:
             t = s.done['FileRead']
             s.types.append(f'''static inline {t} ox_try_read_file(ox_str path, int l) {{
     ox_str text = {{"", 0, 0}};
     const char *why = ox_try_load(path, &text, l);
     if (why) return ({t}){{ .tag = 1, .u.v_FileError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
     return ({t}){{ .tag = 0, .u.v_FileText = {{ text }} }};
+}}''')
+        if 'FileWrite' in std:
+            t = s.done['FileWrite']
+            s.types.append(f'''static inline {t} ox_try_write_file(ox_str path, ox_str text, int l) {{
+    const char *why = ox_try_save(path, text, l);
+    if (why) return ({t}){{ .tag = 1, .u.v_WriteError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
+    return ({t}){{ .tag = 0 }};
 }}''')
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
@@ -1695,7 +1714,7 @@ def load(path, files):
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in structs or t in parser.enums: return f"{module}.{t}"
-            if t in PRIM or '.' in t or t == 'FileRead': return t
+            if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
@@ -1732,7 +1751,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','exit','eprint', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','exit','eprint', *UI}
 
 def called(node):
     """Names of everything called anywhere inside an AST node."""
@@ -1945,13 +1964,17 @@ static inline const char *ox_try_load(ox_str path, ox_str *out, int l) {   /* 0,
     *out = ox_read(f, EOF, l, &bad); fclose(f);
     return bad ? "cannot read file" : 0;
 }
-static inline void ox_write_file(ox_str path, ox_str text, int l) {
+static inline const char *ox_try_save(ox_str path, ox_str text, int l) {   /* 0, or why the file could not be written */
     char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
     memcpy(p, path.p, (size_t)path.len); p[path.len] = 0;
+    errno = 0;
     FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "wb"); free(p);
-    if (!f) ox_die("cannot write file", l);
+    if (!f) return errno == ENOENT ? "no such file" : errno == EACCES ? "permission denied" : "cannot open file";
     bool bad = fwrite(text.p, 1, (size_t)text.len, f) != (size_t)text.len;
-    if (fclose(f) || bad) ox_die("cannot write file", l);
+    return fclose(f) || bad ? "cannot write file" : 0;
+}
+static inline void ox_write_file(ox_str path, ox_str text, int l) {
+    if (ox_try_save(path, text, l)) ox_die("cannot write file", l);
 }
 static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional '-' and digits, nothing else; returns what is wrong, or 0 */
     int64_t i = s.len && s.p[0] == '-', neg = i, r = 0; bool big = false;

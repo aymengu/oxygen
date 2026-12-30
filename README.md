@@ -33,7 +33,7 @@ On Windows, without a C compiler:
 - `if` can give a value: `let sign = if x < 0 { -1 } else if x > 0 { 1 } else { 0 }`. Each branch is one expression, `else` is required, and the value cannot be a list or map
 - Comments are `// to the end of the line` or `/* over several lines */` (they do not nest)
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Checks
@@ -150,6 +150,13 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     }
 
 `try_read_file(path)` returns a `FileRead`, which is `FileText(str)` with the whole file or `FileError(str)` with the reason: `no such file`, `permission denied`, `cannot open file` or `cannot read file`. `read_file` still panics on failure. The names `FileRead`, `FileText` and `FileError` are only taken in a program that calls `try_read_file`.
+
+    match try_write_file("notes.txt", "hello") {
+        Written { }
+        WriteError(why) { eprint(why) }
+    }
+
+`try_write_file(path, text)` returns a `FileWrite`, which is `Written` or `WriteError(str)` with the reason: `no such file` (a folder in the path is missing), `permission denied`, `cannot open file` or `cannot write file`. A failed write can leave a partial file. `write_file` still panics on failure. The names `FileWrite`, `Written` and `WriteError` are only taken in a program that calls `try_write_file`. It cannot be used in a parallel loop.
 
 ## Maps
     var count: {str: int} = {}
