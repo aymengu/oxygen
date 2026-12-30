@@ -230,6 +230,7 @@ class Gen:
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
         s.ui = False
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
+        s.reading = set()   # variables a match is borrowing from: they cannot change
 
     def ctype(s, t, line):
         if t is None: return 'void'
@@ -636,6 +637,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             t, mut, c = s.lookup(e[2], line)
             if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
                 raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
+            if e[2] in s.reading: raise Err(line, f"'{e[2]}' cannot change while 'match' is reading it")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
@@ -718,8 +720,11 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         elif k == 'match':
             c, t = s.expr(st[2])
             if not (isinstance(t, str) and t in s.enums): raise Err(line, f"match needs an enum, not {tname(t)}")
-            if s.owns(t): raise Err(line, "match cannot read an enum with a list yet")
-            r = s.temp(t, c, line)   # a copy, so an arm can change the matched variable
+            # An enum without lists is copied, so an arm can change the matched variable.
+            # One with a list cannot be copied: this is a borrow, and the variable is locked until the match ends.
+            r = s.temp(t, c, line)
+            was = s.reading
+            if s.owns(t) and root_name(st[2]): s.reading = was | {root_name(st[2])}
             left = [v for v, _ in s.enums[t][0]]
             for n, (l, v, binds, body) in enumerate(st[3]):
                 if v not in left:
@@ -732,9 +737,12 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.emit(("} else " if n else "") + test + "{")
                 s.scopes.append({})
                 for i, (b, bt) in enumerate(zip(binds, types)):
-                    s.declare(b, bt, False, l)
-                    s.emit(f"__attribute__((unused)) {s.ctype(bt, l)} o_{b} = {r}.u.v_{v}.a{i};")
+                    ref = s.owns(bt)   # a list stays where it is: the name points at it
+                    s.declare(b, bt, False, l, ref)
+                    star, amp = ('*', '&') if ref else ('', '')
+                    s.emit(f"__attribute__((unused)) {s.ctype(bt, l)} {star}o_{b} = {amp}{r}.u.v_{v}.a{i};")
                 s.block(body); s.scopes.pop()
+            s.reading = was
             if left: raise Err(line, f"match is missing {', '.join(left)}")
             s.emit("}")
         elif k == 'while':
@@ -784,7 +792,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call'): s.no_copy(t, line)
-                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': it cannot be copied")
+                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}': it cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
                 c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return")
