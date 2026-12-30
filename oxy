@@ -795,7 +795,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.want(ct, 'str', line, "write_file()"); s.want(dt, 'str', line, "write_file()")
             s.emit(f"ox_write_file({c}, {d}, {line});")
             return '', None
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file'})]))
+        if name in ('exit', 'eprint') and s.builtin(name):
+            if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
+            if name == 'exit':
+                if len(vals) != 1: raise Err(line, "'exit' takes 1 value")
+                c, t = vals[0]; s.want(t, 'int', line, "exit()")
+                s.emit(f"ox_exit({c}, {line});")
+                return '', None
+            s.emit('fflush(stdout);')   # keeps the two streams in order
+            for i, (c, t) in enumerate(vals):
+                if i: s.emit("fputc(' ', stderr);")
+                if t == 'int': s.emit(f'fprintf(stderr, "%" PRId64, {c});')
+                elif t == 'float': s.emit(f'fprintf(stderr, "%.15g", {c});')
+                elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stderr);')
+                elif t == 'str': s.emit(f'fwrite({c}.p, 1, (size_t){c}.len, stderr);')
+                else: raise Err(line, f"cannot print {tname(t)}")
+            s.emit("fputc('\\n', stderr);")
+            return '', None
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1053,7 +1070,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
-                if not returns(body): raise Err(line, f"'{n}' does not return a value on every path")
+                if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
                 s.emit("ox_die(\"unreachable\", 0);")
             s.emit("}")
         runtime = RUNTIME
@@ -1072,7 +1089,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','exit','eprint', *UI}
 
 def called(node):
     """Names of everything called anywhere inside an AST node."""
@@ -1093,11 +1110,11 @@ def serial_functions(fns):
                 if why: found[n], more = why, True; break
     return found
 
-def returns(body):
-    """True if execution cannot reach the end of body."""
-    return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4]))
+def returns(body, exits):
+    """True if execution cannot reach the end of body. exits: exit() is the built-in one."""
+    return any(st[0] == 'return' or (exits and st[0] == 'expr' and st[2][0] == 'call' and st[2][2] == 'exit') or (st[0] == 'if' and returns(st[3], exits) and returns(st[4], exits))
                or (st[0] == 'while' and st[2][0] == 'bool' and st[2][2] == 'true' and not breaks(st[3]))
-               or (st[0] == 'match' and all(returns(arm[3]) for arm in st[3])) for st in body)
+               or (st[0] == 'match' and all(returns(arm[3], exits) for arm in st[3])) for st in body)
 
 RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #ifndef _WIN32
@@ -1137,6 +1154,7 @@ static inline int64_t ox_pow(int64_t b, int64_t e, int l) {
     }
     return r;
 }
+static _Noreturn void ox_exit(int64_t code, int l) { if (code < 0 || code > 255) ox_die("exit code must be 0 to 255", l); exit((int)code); }
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
 static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
 static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or line ends at either side */
