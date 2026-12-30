@@ -374,6 +374,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 raise Err(line, f"'{op}' does not work on {tname(ta)}")
             if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
             if ta == 'float': return s.temp(ta, f"{a} {op} {b}", line), ta
+            # a positive constant divisor cannot fail, and plain C lets the compiler replace the division
+            if op in ('/', '%') and b.startswith('INT64_C(') and b != 'INT64_C(0)': return s.temp(ta, f"{a} {op} {b}", line), ta
             f = {'+':'ox_add','-':'ox_sub','*':'ox_mul','/':'ox_div','%':'ox_mod'}[op]
             return s.temp(ta, f"{f}({a}, {b}, {line})", line), ta
         if k in ('array', 'repeat'):

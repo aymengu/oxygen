@@ -1,0 +1,20 @@
+fn check(a: int) {
+    print(a / 7)
+    print(a % 7)
+    print(a / 1)
+    print(a % 1)
+    var x = a
+    x = x / 1000003
+    print(x)
+    var y = a
+    y = y % 4294967296
+    print(y)
+}
+
+fn main() {
+    let z = random(1)
+    check(100 + z)
+    check(0 - 100 + z)
+    check(9223372036854775807 + z)
+    check(0 - 9223372036854775807 - 1 + z)
+}
