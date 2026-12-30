@@ -368,6 +368,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if ta == 'str': return s.temp('bool', f"{'!' if op == '!=' else ''}ox_str_eq({a}, {b})", line), 'bool'
                 if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
                 return s.temp('bool', f"{a} {op} {b}", line), 'bool'
+            if ta == 'str' and op == '+': return s.temp('str', f"ox_concat({a}, {b}, {line})", line, True), 'str'
             if ta not in ('int','float') or (op == '%' and ta != 'int'):
                 raise Err(line, f"'{op}' does not work on {tname(ta)}")
             if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
@@ -720,8 +721,8 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <math.h>
 #include <string.h>
 typedef struct { const char *p; int64_t len; int64_t *rc; } ox_str;   /* rc is 0 for literals */
-static inline void ox_retain_ox_str(const ox_str *s) { if (s->rc) ++*s->rc; }
-static inline void ox_free_ox_str(ox_str *s) { if (s->rc && !--*s->rc) free(s->rc); }
+static inline void ox_retain_ox_str(const ox_str *s) { if (s->rc) __atomic_add_fetch(s->rc, 1, __ATOMIC_RELAXED); }
+static inline void ox_free_ox_str(ox_str *s) { if (s->rc && !__atomic_sub_fetch(s->rc, 1, __ATOMIC_ACQ_REL)) free(s->rc); }
 static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
 static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
@@ -734,6 +735,12 @@ static inline int64_t ox_div(int64_t a, int64_t b, int l) { if (b == 0) ox_die("
 static inline int64_t ox_mod(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a % (uint32_t)b; return b == -1 ? 0 : a % b; }
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
 static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
+static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
+    if ((uint64_t)a.len + (uint64_t)b.len > SIZE_MAX / 2) ox_die("out of memory", l);
+    size_t n = (size_t)(a.len + b.len); int64_t *rc = malloc(sizeof *rc + n); if (!rc) ox_die("out of memory", l);
+    *rc = 1; char *d = (char *)(rc + 1); memcpy(d, a.p, (size_t)a.len); memcpy(d + a.len, b.p, (size_t)b.len);
+    return (ox_str){d, (int64_t)n, rc};
+}
 static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #include <time.h>

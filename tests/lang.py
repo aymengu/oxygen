@@ -232,7 +232,34 @@ fn main() {
 }
 ''', "ann bob bob t bb 2 ann z\nann ann 2\nbb 2 box bb\nwo ello left igh le true\ni it\n")
 
+# joined strings are real heap strings, also shared between threads
+JOIN = ('''
+struct P { name: str }
+fn greet(n: str) -> str { return "hi " + n }
+fn main() {
+    let base = "ab" + "cd"
+    var s = ""
+    for i in 0..5 { s += base[i % 4..i % 4 + 1] }
+    s += s
+    var names = [base + "!", greet(base)]
+    var xs: [str] = []
+    push(xs, s + "?")
+    var p = P(greet("x" + "y"))
+    p.name += "z"
+    var total = 0
+    parallel for i in 0..20000 sum total {
+        let a = base
+        let b = a + names[i % 2]
+        let q = P(b)
+        total += len(q.name) + len(p.name)
+    }
+    print(s, names[1], pop(xs), p.name, total, (base + "e")[4], greet(base) == "hi abcd")
+}
+''', "abcdaabcda hi abcd abcdaabcda? hi xyz 320000 101 true\n")
+
 BAD = [  # source, expected message, exit code
+    ('fn main() { let a = "x" + 1 }', 'matching types', 1),
+    ('fn main() { let a = "x" - "y" }', 'does not work on str', 1),
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
     ('fn main() { var a: [int] = []\n var b: [int] = []\n a = b }', 'cannot be copied', 1),
     ('fn f(a: [int]) { push(a, 1) }\nfn main() { }', "cannot change", 1),
@@ -280,8 +307,10 @@ with tempfile.TemporaryDirectory() as d:
     if (r.returncode, r.stdout) != (0, GOOD[1]): failed += 1; print("FAIL good", r.returncode, r.stdout, r.stderr[:1500])
     r = run(STRINGS[0], d, {"OXY_HEAP_STRINGS": "1"})
     if (r.returncode, r.stdout) != (0, STRINGS[1]): failed += 1; print("FAIL strings", r.returncode, r.stdout, r.stderr[:1500])
+    r = run(JOIN[0], d, {"OMP_NUM_THREADS": "4"})
+    if (r.returncode, r.stdout) != (0, JOIN[1]): failed += 1; print("FAIL join", r.returncode, r.stdout, r.stderr[:1500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 2 - failed} of {len(BAD) + 2} language tests passed")
+print(f"{len(BAD) + 3 - failed} of {len(BAD) + 3} language tests passed")
 sys.exit(bool(failed))
