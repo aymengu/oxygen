@@ -9,9 +9,9 @@ class Err(Exception):
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
- |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
+ |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel'}
-CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=',',','and','or','not','(','[','{','.','->'}
+CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=',',','and','or','not','(','[','{','.','->'}
 
 def lex(src):
     out, pos, line, depth = [], 0, 1, []
@@ -117,7 +117,7 @@ class Parser:
             return ('return', line, None if s.kind() == 'nl' or s.peek() == '}' else s.expr())
         if s.peek() in ('break', 'continue'): return (s.next(), line)
         e = s.expr()
-        if s.peek() in ('=','+=','-=','*=','/='):
+        if s.peek() in ('=','+=','-=','*=','/=','%='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] != 'call': raise Err(line, "this expression does nothing")
         return ('expr', line, e)
