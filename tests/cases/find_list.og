@@ -1,0 +1,9 @@
+fn main() {
+    let xs = [3, 1, 4, 1]
+    print(find(xs, 1), xs.find(4), find(xs, 9))
+    var words: [str] = ["a", "bé", "c"]
+    print(words.find("bé"), find(words, "z"), find("hello", "ll"))
+    print(find([1.5, 2.0], 2), find([true], false))
+    var none: [int] = []
+    print(find(none, 0))
+}

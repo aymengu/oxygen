@@ -720,18 +720,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """sort, reverse, replace, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
-    def search(s, c, ct, d, dt, item, line, what):
-        """Whether d (written as item) is in c, a str or a list or array of plain values."""
+    def search(s, c, ct, d, dt, item, line, what, position=False):
+        """Whether d (written as item) is in c, a str or a list or array of plain values. position: where it is first, or -1."""
         if ct == 'str':
             s.want(dt, 'str', line, what)
             return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
         if ct[1] == 'float' and int_literal(item): d, dt = s.expr(item, 'float')
         s.want(dt, ct[1], line, what)
         data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
-        found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
+        found = s.temp('int', '-1', line) if position else s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
         same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
-        s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = true; break; }}")
-        return found, 'bool'
+        s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = {i if position else 'true'}; break; }}")
+        return found, 'int' if position else 'bool'
 
     def check_index(s, e):
         """In a[i][j] or a[i].f[j], j must not change a: element i has already been looked up."""
@@ -1282,7 +1282,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'find' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'find' takes 2 values")
             (c, ct), (d, dt) = vals
-            s.want(ct, 'str', line, "find()"); s.want(dt, 'str', line, "find()")
+            if isinstance(ct, tuple) and ct[1] in ('int', 'float', 'str', 'bool'): return s.search(c, ct, d, dt, args[1], line, "find()", True)
+            if ct != 'str': raise Err(line, f"find() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}")
+            s.want(dt, 'str', line, "find()")
             return s.temp('int', f"ox_find({c}, {d})", line), 'int'
         if name == 'join' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'join' takes 2 values")
