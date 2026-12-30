@@ -11,7 +11,7 @@ TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<fstr>f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
-CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','(','[','{','.','->'}
+CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','in','(','[','{','.','->'}
 
 SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is the one being compiled
 
@@ -51,7 +51,7 @@ def lex(src, start=1):
 
 # ---------- parser ----------
 # bit operators bind tighter than comparisons, so  x & 1 == 0  means  (x & 1) == 0
-PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
+PREC = {'or':1,'and':2,'in':4,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
 BITS = ('&', '|', '^', '<<', '>>')
 
 class Map(str):
@@ -228,7 +228,9 @@ class Parser:
         while not s.eat('}'):
             if s.kind() == 'eof': raise Err(opened, "this '{' is never closed: add '}'")
             body.append(s.stmt())
-            if s.peek() != '}' and s.kind() != 'nl':
+            # after the '}' of an if, a loop or a match, the next statement may follow on the same line
+            closed = s.t[s.i-1][1] == '}' and s.peek() not in ('elif', 'elsif') and body[-1][0] in ('if', 'match', 'while', 'for', 'each', 'step', 'parallel')
+            if s.peek() != '}' and s.kind() != 'nl' and not closed:
                 hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
                 if s.peek() == '{' and [x[1] for x in s.t[s.i+2:s.i+3]] == [':']: hint = ': a struct is built with its values in order, like  Point(1, 2)'
                 raise Err(s.line(), f"unexpected {s.peek()!r}" + hint)
@@ -282,6 +284,7 @@ class Parser:
         if s.eat('return'):
             return ('return', line, None if s.kind() == 'nl' or s.peek() == '}' else s.expr())
         if s.peek() in ('break', 'continue'): return (s.next(), line)
+        if s.peek() == 'else': raise Err(line, "this 'else' has no 'if': write it right after the '}' of an 'if'")
         e = s.expr()
         if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
@@ -352,9 +355,13 @@ class Parser:
         elif s.eat('-'): left = ('neg', line, s.expr(11))
         elif s.eat('~'): left = ('flip', line, s.expr(11))
         else: left = s.postfix()
-        while s.peek() in PREC and PREC[s.peek()] >= minp:
-            line = s.line(); op = s.next()
+        while True:
+            absent = s.peek() == 'not' and s.t[s.i+1][1] == 'in'   # x not in xs
+            op = 'in' if absent else s.peek()
+            if op not in PREC or PREC[op] < minp: break
+            line = s.line(); s.i += 2 if absent else 1
             left = ('bin', line, op, left, s.expr(PREC[op] + 1))
+            if absent: left = ('not', line, left)
         return left
 
     def postfix(s):
@@ -664,6 +671,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """sort, reverse, replace, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
+    def search(s, c, ct, d, dt, item, line, what):
+        """Whether d (written as item) is in c, a str or a list or array of plain values."""
+        if ct == 'str':
+            s.want(dt, 'str', line, what)
+            return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
+        if ct[1] == 'float' and int_literal(item): d, dt = s.expr(item, 'float')
+        s.want(dt, ct[1], line, what)
+        data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
+        found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
+        same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
+        s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = true; break; }}")
+        return found, 'bool'
+
     def check_index(s, e):
         """In a[i][j] or a[i].f[j], j must not change a: element i has already been looked up."""
         base = e[2]
@@ -757,6 +777,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp(t, f"~{c}", line), t
         if k == 'bin':
             op = e[2]
+            if op == 'in':
+                a, ta = s.value(e[3], [e[4]])
+                b, tb = s.expr(e[4], look=True)
+                if is_map(tb):
+                    s.want(ta, tb.key, line, "key before 'in'")
+                    return s.temp('bool', f"ox_find_{s.ctype(tb, line)}(&{b}, {a}) >= 0", line), 'bool'
+                if tb != 'str' and (not isinstance(tb, tuple) or tb[1] not in ('int', 'float', 'str', 'bool')):
+                    raise Err(line, f"'in' needs a str, a map, or a list or array of int, float, str or bool, not {tname(tb)}")
+                return s.search(b, tb, a, ta, e[3], line, "value before 'in'")
             # for == the left value must stay as it was while the right one is worked out
             a, ta = s.value(e[3], [e[4]]) if op in ('==', '!=') else s.expr(e[3])
             if op in ('and', 'or'):
@@ -1187,18 +1216,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'contains' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'contains' takes 2 values")
             (c, ct), (d, dt) = vals
-            if ct == 'str':
-                s.want(dt, 'str', line, "contains()")
-                return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
-            if not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool'):
+            if ct != 'str' and (not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool')):
                 raise Err(line, f"contains() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
-            if ct[1] == 'float' and int_literal(args[1]): d, dt = s.expr(args[1], 'float')
-            s.want(dt, ct[1], line, "contains()")
-            data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
-            found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
-            same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
-            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = true; break; }}")
-            return found, 'bool'
+            return s.search(c, ct, d, dt, args[1], line, "contains()")
         if name == 'find' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'find' takes 2 values")
             (c, ct), (d, dt) = vals
