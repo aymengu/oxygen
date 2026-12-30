@@ -1,0 +1,28 @@
+struct Bag { items: [int] }
+
+fn dump(xs: [str]) {
+    for x in xs { write("[", x, "]") }
+    print()
+}
+
+fn main() {
+    var a = [5, -1, 3, -1, 9223372036854775807, 0]
+    sort(a)
+    for x in a { write(x, " ") }
+    print()
+
+    var f: [float] = [2.5, 0.0 / 0.0, -1.0, 1e9]
+    sort(f)
+    for x in f { write(x > 0.0, " ") }
+    print(f[0], f[1], f[2])
+
+    var w = split("pear apple Zed app apple " + "fig", " ")
+    sort(w)
+    dump(w)
+
+    var empty: [int] = []
+    sort(empty)
+    var bags: [Bag] = [Bag([3, 1, 2])]
+    sort(bags[0].items)
+    print(len(empty), bags[0].items[0], bags[0].items[2])
+}
