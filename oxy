@@ -223,7 +223,7 @@ class Gen:
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
 static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
-static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.owns(t[1]) else ""}free(l->data); }}''')
+static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.drops(t[1]) else ""}free(l->data); }}''')
             s.done[t], s.sizes[t] = name, 24
             return name
         if isinstance(t, tuple):
@@ -240,29 +240,42 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         else: raise Err(line, f"unknown type '{t}'")
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
         s.types.append(f"typedef struct {{ {body} }} {name};")
-        if s.owns(t):
-            frees = ''.join(f"ox_free_{s.ctype(ft, line)}(&p->f_{f}); " for f, ft in s.structs[t][0] if s.owns(ft))
-            s.types.append(f"static inline void ox_free_{name}({name} *p) {{ {frees}}}")
+        if s.drops(t):
+            if isinstance(t, tuple): parts = [(f"p->v[i]", t[1])]
+            else: parts = [(f"p->f_{f}", ft) for f, ft in s.structs[t][0] if s.drops(ft)]
+            loop = f"for (int64_t i = 0; i < {t[2]}; i++) " if isinstance(t, tuple) else ""
+            for fn, arg in (('free', ''), ('retain', 'const ')):
+                if fn == 'retain' and s.owns(t): continue
+                body = ''.join(f"{loop}ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&{c}); " for c, pt in parts)
+                s.types.append(f"static inline void ox_{fn}_{name}({arg}{name} *p) {{ {body}}}")
         s.done[t], s.sizes[t] = name, size
         return name
 
     def owns(s, t):
         """True for types that own memory: lists, and structs holding one. They move and are never copied."""
         return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
+    def has_str(s, t):
+        if isinstance(t, tuple): return s.has_str(t[1])
+        return t == 'str' or (t in s.structs and any(s.has_str(ft) for _, ft in s.structs[t][0]))
+    def counted(s, t):
+        """Copyable values holding strings: each copy retains them and releases them when it goes away."""
+        return t is not None and s.has_str(t) and not s.owns(t)
+    def drops(s, t): return s.owns(t) or s.has_str(t)
+    def retain(s, t, c, line): s.emit(f"ox_retain_{s.ctype(t, line)}(&{c});")
     def no_copy(s, t, line):
         raise Err(line, "lists cannot be copied" if is_list(t) else f"{t} holds a list and cannot be copied")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line, owned=False):
         s.n += 1; n = f"t{s.n}"
-        if t == 'str': s.hold(n, val, line, owned)
+        if s.counted(t): s.hold(t, n, val, line, owned)
         else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} {n} = {val};")
         return n
-    def hold(s, name, val, line, owned=False):
-        """A str variable holds one reference and releases it at the end of its scope.
-        owned: val already carries the reference (a new string or a function result)."""
-        s.emit(f"__attribute__((unused, cleanup(ox_release))) {s.ctype('str', line)} {name} = {val};")
-        if not owned: s.emit(f"ox_retain({name});")
+    def hold(s, t, name, val, line, owned=False):
+        """A variable holding strings keeps one reference to each and releases them at the end of its scope.
+        owned: val already carries the references (a new string, a function result or a popped value)."""
+        s.own(t, name, val, line)
+        if not owned: s.retain(t, name, line)
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
@@ -372,8 +385,12 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             t = ('arr', et, count)
             r = s.temp(t, "{0}", line)
             if k == 'array':
-                for i, (c, _) in enumerate(items): s.emit(f"{r}.v[{i}] = {c};")
-            else: s.emit(f"for (int64_t i = 0; i < {count}; i++) {r}.v[i] = {items[0][0]};")
+                for i, (c, _) in enumerate(items):
+                    s.emit(f"{r}.v[{i}] = {c};")
+                    if s.counted(et): s.retain(et, f"{r}.v[{i}]", line)
+            else:
+                keep = f" ox_retain_{s.ctype(et, line)}(&{r}.v[i]);" if s.counted(et) else ""
+                s.emit(f"for (int64_t i = 0; i < {count}; i++) {{ {r}.v[i] = {items[0][0]};{keep} }}")
             return r, t
         if k == 'index':
             a, ta = s.expr(e[2])
@@ -411,6 +428,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
 
     def push_c(s, t, l, c, line):
         cl = s.ctype(t, line)
+        if s.counted(t[1]): s.retain(t[1], c, line)
         s.emit(f"ox_push_{cl}(&{l}, {c});")
         if s.owns(t[1]): s.emit(f"{c} = ({s.ctype(t[1], line)}){{0}};")
 
@@ -437,7 +455,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
             cl = s.ctype(lt, line)
             if name == 'pop':
-                if not s.owns(lt[1]): return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line), lt[1]
+                if not s.owns(lt[1]): return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line, True), lt[1]
                 s.n += 1; r = f"t{s.n}"
                 s.own(lt[1], r, f"ox_pop_{cl}(&{l}, {line})", line)
                 return r, lt[1]
@@ -468,6 +486,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.own(name, r, "{0}", line)
                 for (c, t), (f, ft) in zip(vals, params):
                     s.emit(f"{r}.f_{f} = {s.take(ft, c, line) if s.owns(ft) else c};")
+                    if s.counted(ft): s.retain(ft, f"{r}.f_{f}", line)
                 return r, name
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
@@ -477,7 +496,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.n += 1; r = f"t{s.n}"
                 s.own(ret, r, f"fn_{name}({cs})", line)
                 return r, ret
-            return s.temp(ret, f"fn_{name}({cs})", line, ret == 'str'), ret
+            return s.temp(ret, f"fn_{name}({cs})", line, True), ret
         if name in ('write', 'key', 'sleep', 'random', 'clear', 'home'):
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
             count = 0 if name in ('key', 'clear', 'home') else 1
@@ -579,7 +598,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
             if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
-            elif t == 'str': s.hold(f"o_{n}", c, line)
+            elif s.counted(t): s.hold(t, f"o_{n}", c, line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
         elif k == 'assign':
             _, _, target, op, e = st
@@ -599,7 +618,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if e[0] != 'call': s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
                 s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
-            elif lt == 'str': s.emit(f"ox_retain({v}); ox_release(&{l}); {l} = {v};")
+            elif s.counted(lt):
+                s.retain(lt, v, line)   # before the release, in case both are the same string
+                s.emit(f"ox_free_{s.ctype(lt, line)}(&{l}); {l} = {v};")
             else: s.emit(f"{l} = {v};")
         elif k == 'expr': s.expr(st[2])
         elif k == 'if':
@@ -656,7 +677,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
                 c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return")
-                s.emit(f"return ox_keep({c});" if t == 'str' else f"return {c};")
+                if s.counted(t): s.retain(t, c, line)   # the caller's reference
+                s.emit(f"return {c};")
 
     def program(s):
         for n, (_, line) in s.structs.items():
@@ -698,9 +720,8 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <math.h>
 #include <string.h>
 typedef struct { const char *p; int64_t len; int64_t *rc; } ox_str;   /* rc is 0 for literals */
-static inline void ox_retain(ox_str s) { if (s.rc) ++*s.rc; }
-static inline void ox_release(ox_str *s) { if (s->rc && !--*s->rc) free(s->rc); }
-static inline ox_str ox_keep(ox_str s) { ox_retain(s); return s; }
+static inline void ox_retain_ox_str(const ox_str *s) { if (s->rc) ++*s->rc; }
+static inline void ox_free_ox_str(ox_str *s) { if (s->rc && !--*s->rc) free(s->rc); }
 static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
 static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }

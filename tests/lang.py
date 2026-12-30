@@ -163,7 +163,7 @@ fn main() {
 }
 ''', "38 3 5 10 78 3\n1 1 2 5 4 8 39\n6 2 0 3\n10 6 2\n14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
-# local variables, temporaries and returns only: strings in structs, arrays and lists are not counted yet
+# run with counted literals, so a missing retain or release shows up in the sanitizers
 STRINGS = ('''
 fn pick(a: bool) -> str {
     let x = "left"
@@ -177,7 +177,44 @@ fn swap(var a: str, var b: str) {
     b = t
 }
 fn head(s: str) -> str { return s[0..2] }
+struct N { name: str
+  tags: [str; 2] }
+struct Box { items: [str]
+  label: str }
+fn make(n: str) -> N { return N(n, [n, "t"]) }
+fn words() -> [str] { return ["a", "bb"] }
+fn containers() {
+    var n = make("ann")
+    var m = n
+    m.name = "bob"
+    m.tags[0] = m.name
+    n = n
+    var arr = [n, m]
+    arr[0] = arr[1]
+    let rep = [n; 3]
+    var xs = words()
+    push(xs, xs[0])
+    push(xs, n.name)
+    xs[0] = xs[1]
+    let last = pop(xs)
+    pop(xs)
+    print(n.name, m.tags[0], arr[0].name, rep[2].tags[1], xs[0], len(xs), last, make("z").name)
+    var people: [N] = [n]
+    push(people, make("cy"))
+    push(people, people[0])
+    people[1] = people[0]
+    print(pop(people).name, people[1].name, len(people))
+    var b = Box(words(), "box")
+    push(b.items, b.label)
+    b.label = b.items[1]
+    var boxes: [Box] = [Box(words(), "q")]
+    push(boxes, Box([b.label], "r"))
+    boxes[0] = Box(words(), pop(b.items))
+    let gone = pop(boxes)
+    print(b.label, len(b.items), boxes[0].label, gone.items[0])
+}
 fn main() {
+    containers()
     var s = "hello"
     s = s
     s = s[1..len(s)]
@@ -193,7 +230,7 @@ fn main() {
     head("unused")
     print(u, "lit"[1..3])
 }
-''', "wo ello left igh le true\ni it\n")
+''', "ann bob bob t bb 2 ann z\nann ann 2\nbb 2 box bb\nwo ello left igh le true\ni it\n")
 
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
