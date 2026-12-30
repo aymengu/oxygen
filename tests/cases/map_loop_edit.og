@@ -1,0 +1,26 @@
+struct Bag { n: int, items: [int] }
+fn add(var xs: [int]) { push(xs, 7) }
+
+fn main() {
+    var m: {str: [int]} = {}
+    set(m, "a" + str(1), [3, 1, 2])
+    set(m, "b", [9, 8])
+    for k in m {
+        sort(m[k])
+        push(m[k], len(m[k]))
+        m[k][0] += 100
+        add(m[k])
+        print(k, pop(m[k]), m[k])
+        for j in m { push(m[j], 0) }
+        push(m[k], 1)
+    }
+    print(m)
+    var bags: {int: Bag} = {}
+    set(bags, 1, Bag(0, []))
+    set(bags, 2, Bag(0, [5]))
+    for id in bags {
+        bags[id].n = id * 10
+        push(bags[id].items, id)
+    }
+    print(bags)
+}

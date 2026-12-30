@@ -124,7 +124,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str. `set(m, key, value)` adds or replaces, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. `del(m, key)` removes a key and does nothing if it is missing. `for k in m` gives the keys in the order they were added (a removed key that is set again goes to the end); the map cannot change inside that loop. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions, and a function can return one (a local map, `{}` or another function's result, but not a parameter); it is moved to the caller, not copied. For now it cannot be stored inside other values, and a map cannot hold maps. A program that defines its own `set`, `get`, `has` or `del` uses its own.
+Keys are int or str. `set(m, key, value)` adds or replaces, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. `del(m, key)` removes a key and does nothing if it is missing. `for k in m` gives the keys in the order they were added (a removed key that is set again goes to the end); keys cannot be added or removed inside that loop. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions, and a function can return one (a local map, `{}` or another function's result, but not a parameter); it is moved to the caller, not copied. For now it cannot be stored inside other values, and a map cannot hold maps. A program that defines its own `set`, `get`, `has` or `del` uses its own.
 
 A value can be a list, or hold one. Such a value is never copied, so `get` does not work on it: `m[key]` uses it where it is, and panics with `missing key` if the key is not there. `set` moves a new value in.
 
@@ -134,7 +134,7 @@ A value can be a list, or hold one. Such a value is never copied, so `get` does 
         push(groups[len(w)], w)
     }
 
-Inside `for k in m` the map is locked, so `m[k]` can be read there but not changed.
+Inside `for k in m` the values can be changed in place, as in `sort(m[k])`, but `set`, `del` and assigning `m` are errors there.
 
 ## Lists and changeable parameters
     var xs: [int] = [1, 2]
