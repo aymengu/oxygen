@@ -108,7 +108,8 @@ class Parser:
                 n = s.name()
                 ty = s.type() if s.eat(':') else None
                 s.need('=')
-                value = s.fold(s.expr())
+                value = s.expr()
+                value = s.fold(as_float(value) if ty == 'float' else value)
                 if n in s.consts: raise Err(line, f"constant '{n}' is defined twice")
                 if ty is not None and ty != value[0]: raise Err(line, f"'{n}': expected {tname(ty)}, got {value[0]}")
                 if s.peek() != '}' and s.kind() not in ('nl', 'eof'): raise Err(s.line(), f"unexpected {s.peek()!r}")
@@ -174,6 +175,8 @@ class Parser:
             v = ~v
         elif k == 'bin':
             op, (t, a), (tb, b) = e[2], s.fold(e[3]), s.fold(e[4])
+            if t == 'float' and tb == 'int' and int_literal(e[4]): tb, b = 'float', float(b)
+            if tb == 'float' and t == 'int' and int_literal(e[3]): t, a = 'float', float(a)
             if t != tb: raise Err(line, f"'{op}' needs matching types, got {t} and {tb}")
             if t == 'int' and op in BITS:
                 if op in ('<<', '>>') and not 0 <= b <= 63: raise Err(line, "shift must be 0 to 63 in a constant")
@@ -437,6 +440,15 @@ def did_you_mean(name, known):
     close = difflib.get_close_matches(name, list(known), 1)
     return f" (did you mean '{close[0]}'?)" if close else ""
 
+def int_literal(e):
+    return e[0] == 'int' or (e[0] == 'neg' and e[2][0] == 'int')
+
+def as_float(e):
+    """A whole number written where a float is expected is a float. Only literals: variables need float(x)."""
+    if e[0] == 'int': return ('float', e[1], f"{e[2]}.0")
+    if e[0] == 'neg' and e[2][0] == 'int': return ('neg', e[1], as_float(e[2]))
+    return e
+
 def root_name(e):
     while e[0] in ('field', 'index'): e = e[2]
     return e[2] if e[0] == 'var' else None
@@ -617,7 +629,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
-        if got != exp: raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}")
+        if got != exp:
+            hint = {('int', 'float'): ': write float(x)', ('float', 'int'): ': write int(x)'}
+            fix = hint.get((got, exp), '') if isinstance(got, str) and isinstance(exp, str) else ''
+            raise Err(line, f"{what}: expected {tname(exp)}, got {tname(got)}{fix}")
 
     def changed_by(s, e, name):
         """True if evaluating e can change the variable 'name' (push, pop or a var parameter)."""
@@ -663,6 +678,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     # returns (C expression, type); side effects are emitted in left-to-right order
     # look: the caller only reads a part of the result, so an array or struct element need not be copied
     def expr(s, e, hint=None, look=False):
+        if hint == 'float': e = as_float(e)
         k, line = e[0], e[1]
         if k == 'int':
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
@@ -735,7 +751,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return r, 'bool'
             if op in ('==', '!=') and is_list(ta) and e[4][0] in ('array', 'repeat'):
                 b, tb = s.new_list(ta, e[4], line), ta   # xs == []
-            else: b, tb = s.expr(e[4])
+            else: b, tb = s.expr(e[4], 'float' if ta == 'float' else None)
+            if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
@@ -760,6 +777,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k in ('array', 'repeat'):
             eh = hint[1] if isinstance(hint, tuple) else None
             exprs = e[2] if k == 'array' else [e[2]]
+            if eh is None and any(x[0] == 'float' for x in exprs): eh = 'float'   # [1, 2.5]
             items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
             if not items: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             et = items[0][1]
@@ -823,7 +841,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
         if is_list(t[1]) and item[0] in ('array', 'repeat'):
             s.push_c(t, l, s.new_list(t[1], item, item[1]), item[1]); return
-        c, vt = s.value(item, later)
+        c, vt = s.value(item, later, t[1])
         s.want(vt, t[1], item[1], "list item")
         if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
         s.push_c(t, l, c, item[1])
@@ -931,6 +949,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
         hints = [p[1] for p in params] if params else []
+        if params is None and name in (*MATH, 'sqrt', 'floor', 'ceil', 'round') and s.builtin(name): hints = ['float'] * len(args)
         if name == 'copy' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'copy' takes 1 value")
             c, t = s.expr(args[0])
@@ -951,7 +970,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 at, it = s.value(args[1], args[2:]); s.want(it, 'int', line, f"{name}() position")
             if adds:
                 new = s.literal_for(args[0], args[-1], element=True)
-                v, vt = new or s.expr(args[-1])
+                hint = None
+                if int_literal(args[-1]):
+                    held = s.place_type(args[0])
+                    if is_list(held): hint = held[1]
+                v, vt = new or s.expr(args[-1], hint)
                 if s.owns(vt) and not new and not s.fresh(args[-1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
@@ -1010,6 +1033,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
                 vals.append((s.new_list(hints[i], a, line), hints[i]))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
+        if params is None and name in ('min', 'max', 'pow') and s.builtin(name) and any(t == 'float' for _, t in vals):
+            vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
@@ -1145,6 +1170,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
             if not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool'):
                 raise Err(line, f"contains() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
+            if ct[1] == 'float' and int_literal(args[1]): d, dt = s.expr(args[1], 'float')
             s.want(dt, ct[1], line, "contains()")
             data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
             found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
@@ -1227,6 +1253,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
+        if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
@@ -1367,8 +1394,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             _, _, target, op, e = st
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
                 if op != '+': raise Err(line, f"use += with sum variable '{target[2]}'")
-                c, t = s.expr(e)
                 vt, _, v = s.lookup(target[2], line)
+                c, t = s.expr(e, vt)
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
@@ -1396,7 +1423,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.map_call('set', line, [target[2], target[3], e])
                 return
             new = s.literal_for(target, e)
-            c, t = new or s.expr(e)
+            c, t = new or s.expr(e, s.place_type(target) if int_literal(e) else None)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
