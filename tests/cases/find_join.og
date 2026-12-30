@@ -1,0 +1,12 @@
+fn main() {
+    let s = "hello world"
+    print(find(s, "o"), find(s, "world"), find(s, "hello world"), find(s, "z"), find(s, "ld!"), find(s, ""), find("", "a"))
+    print(find("aaab", "aab"), find("ab", "abc"))
+    var words = split("a,b,,c", ",")
+    print(join(words, "-"), join(words, ""), len(join(words, ", ")))
+    let empty: [str] = []
+    print(len(join(empty, ",")), join(["one"], ","), join(["x", "y" + "z"], " and "))
+    for i in 0..3 { push(words, str(i)) }
+    let line = join(words, ",")
+    print(line, line == join(split(line, ","), ","))
+}
