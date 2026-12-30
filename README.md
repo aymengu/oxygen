@@ -20,6 +20,8 @@ On Windows, without a C compiler:
 
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
+For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
+
 ## Language
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing

@@ -1,0 +1,154 @@
+{
+  "name": "Oxygen",
+  "scopeName": "source.oxygen",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#block"
+    },
+    {
+      "include": "#fstring"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#word"
+    },
+    {
+      "include": "#operator"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.double-slash.oxygen",
+      "match": "//.*$"
+    },
+    "block": {
+      "name": "comment.block.oxygen",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    "escape": {
+      "name": "constant.character.escape.oxygen",
+      "match": "\\\\[ntr\"\\\\]"
+    },
+    "string": {
+      "name": "string.quoted.double.oxygen",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "include": "#escape"
+        }
+      ]
+    },
+    "fstring": {
+      "name": "string.interpolated.oxygen",
+      "begin": "\\bf\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "name": "constant.character.escape.oxygen",
+          "match": "\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.embedded.oxygen",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.oxygen"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.oxygen"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#number"
+            },
+            {
+              "include": "#word"
+            },
+            {
+              "include": "#operator"
+            }
+          ]
+        }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.oxygen",
+      "match": "\\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?)\\b"
+    },
+    "declaration": {
+      "match": "\\b(fn|struct|enum)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.oxygen"
+        },
+        "2": {
+          "name": "entity.name.function.oxygen"
+        }
+      }
+    },
+    "word": {
+      "patterns": [
+        {
+          "name": "keyword.control.oxygen",
+          "match": "\\b(if|else|while|for|in|return|break|continue|match|parallel|import|step|sum(?=\\s+[A-Za-z_]))\\b"
+        },
+        {
+          "name": "keyword.declaration.oxygen",
+          "match": "\\b(fn|let|var|struct|enum)\\b"
+        },
+        {
+          "name": "keyword.operator.word.oxygen",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.oxygen",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "support.type.oxygen",
+          "match": "\\b(int|float|bool|str)\\b(?!\\s*\\()"
+        },
+        {
+          "name": "support.function.builtin.oxygen",
+          "match": "\\b(push|pop|print|len|str|int|float|sqrt|write|key|sleep|random|clear|home|window|running|rect|text|show|input|eof|read_file|args|is_int|is_float|split|sort|sort_by|set|get|has|del|abs|min|max|find|join|floor|ceil|round|pow|trim|write_file|try_write_file|try_read_file|exit|eprint|starts_with|ends_with|lower|upper|chr|assert|copy|insert|remove|time_ms|contains|replace|reverse|sum|sin|cos|tan|asin|acos|atan|atan2|exp|log|log2|log10)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.type.oxygen",
+          "match": "\\b[A-Z][a-z0-9]\\w*\\b"
+        },
+        {
+          "name": "constant.other.oxygen",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "name": "entity.name.function.oxygen",
+          "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operator": {
+      "name": "keyword.operator.oxygen",
+      "match": "->|\\.\\.|<<=|>>=|<<|>>|==|!=|<=|>=|[-+*/%&|^]=|[-+*/%<>=&|^~]"
+    }
+  }
+}
