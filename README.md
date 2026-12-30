@@ -180,6 +180,13 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 Keys are int or str.
 
+A small table can be written where a map is declared or returned:
+
+    var ages = {"ann": 31, "bo": 7}          // the first pair gives the type
+    var groups: {str: [int]} = {"odd": [1, 3], "even": []}
+
+Pairs are added in the written order, and writing the same constant key twice is a compile error.
+
     m["fig"] = 1              // adds or replaces
     m["fig"] += 1             // panics with `missing key` if it is not there
     print(m["fig"])           // so does reading
