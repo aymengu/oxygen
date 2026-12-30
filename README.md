@@ -25,7 +25,7 @@ On Windows, without a C compiler:
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -53,6 +53,8 @@ On Windows, without a C compiler:
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
 
 `find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
+
+`trim(s)` removes spaces, tabs and line ends from both sides without copying. `floor`, `ceil` and `round` take a float and return a float (`round` takes halves away from zero); use `int()` on the result for an int. `pow(a, b)` takes two ints or two floats. An int `pow` panics on overflow or a negative exponent. Your own function with one of these names is used instead.
 
 `split(line, " ")` returns the parts of a string as a `[str]`. Empty parts are kept, so two spaces in a row give a "" between them. The separator can be longer than one byte but not empty.
 

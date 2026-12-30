@@ -415,7 +415,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
-        """sort, set, get, has, del, abs, min, max, find and join are built in unless the program defines that name itself."""
+        """sort, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
@@ -768,7 +768,21 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.want(dt, 'str', line, "join()")
             data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
             return s.temp('str', f"ox_join({data}, {count}, {d}, {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join'})]))
+        if name in ('floor', 'ceil', 'round', 'trim') and s.builtin(name):
+            if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
+            c, t = vals[0]
+            if name == 'trim':
+                s.want(t, 'str', line, "trim()")
+                return s.temp('str', f"ox_trim({c})", line), 'str'
+            s.want(t, 'float', line, f"{name}()")
+            return s.temp('float', f"{name}({c})", line), 'float'
+        if name == 'pow' and s.builtin(name):
+            if len(vals) != 2: raise Err(line, "'pow' takes 2 values")
+            (c, t), (d, dt) = vals
+            if t not in ('int', 'float'): raise Err(line, f"pow() needs int or float, not {tname(t)}")
+            if dt != t: raise Err(line, f"'pow' needs matching types, got {tname(t)} and {tname(dt)}")
+            return s.temp(t, f"ox_pow({c}, {d}, {line})" if t == 'int' else f"pow({c}, {d})", line), t
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1081,8 +1095,23 @@ OX_OP(ox_mul, __builtin_mul_overflow)
 #pragma omp declare reduction(oxadd: int64_t: omp_out = ox_add(omp_out, omp_in, -1)) initializer(omp_priv = 0)
 static inline int64_t ox_div(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a / (uint32_t)b; if (a == INT64_MIN && b == -1) ox_die("integer overflow", l); return a / b; }
 static inline int64_t ox_mod(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a % (uint32_t)b; return b == -1 ? 0 : a % b; }
+static inline int64_t ox_pow(int64_t b, int64_t e, int l) {
+    if (e < 0) ox_die("negative exponent", l);
+    int64_t r = 1;
+    while (e) {
+        if (e & 1) r = ox_mul(r, b, l);
+        if ((e >>= 1)) b = ox_mul(b, b, l);   /* no squaring after the last bit, so it cannot overflow early */
+    }
+    return r;
+}
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
 static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
+static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or line ends at either side */
+    int64_t a = 0, b = s.len;
+    while (a < b && s.p[a] && strchr(" \t\r\n", s.p[a])) a++;
+    while (b > a && s.p[b - 1] && strchr(" \t\r\n", s.p[b - 1])) b--;
+    return (ox_str){s.p + a, b - a, s.rc};
+}
 static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
     if ((uint64_t)a.len + (uint64_t)b.len > SIZE_MAX / 2) ox_die("out of memory", l);
     size_t n = (size_t)(a.len + b.len); int64_t *rc = malloc(sizeof *rc + n); if (!rc) ox_die("out of memory", l);

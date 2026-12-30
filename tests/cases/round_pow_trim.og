@@ -1,0 +1,10 @@
+fn main() {
+    print(floor(2.7), floor(-2.5), ceil(2.1), ceil(-2.5), round(2.5), round(-2.5), int(round(7.4)))
+    print(pow(2, 10), pow(-3, 3), pow(0, 0), pow(2, 62), pow(-2, 63), pow(1, 9223372036854775807))
+    print(pow(2.0, 0.5), pow(4.0, -1.0))
+    print("[" + trim("  a b \t") + "]", "[" + trim("   ") + "]", "[" + trim("") + "]", "[" + trim("x") + "]")
+    print(trim("turn"), trim("\n\t x \n"), len(trim("\t\n ")))
+    var line = " 42 " + ""
+    line = trim(line)
+    print(int(line) + 1)
+}
