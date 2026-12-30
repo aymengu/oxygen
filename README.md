@@ -124,6 +124,7 @@ Keys are int or str. `set(m, key, value)` adds or replaces, `get(m, key, fallbac
     var xs: [int] = [1, 2]
     push(xs, 3)
     let last = pop(xs)
+    var grid: [int] = [0; width * height]   // n copies; n is worked out at run time
 
     fn add_one(var n: int) { n += 1 }   // the caller's variable changes
 
