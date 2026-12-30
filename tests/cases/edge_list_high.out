@@ -1,2 +1,2 @@
-panic: index out of bounds (line 4)
+panic: index out of bounds: index 2, length 2 (line 4)
 exit 101

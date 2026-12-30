@@ -1,5 +1,5 @@
 world hello 0 true 111
 o w
 he e
-panic: slice out of bounds (line 9)
+panic: slice out of bounds: [5..12], length 11 (line 9)
 exit 101
