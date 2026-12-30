@@ -8,6 +8,7 @@ let HEIGHT = 100
 
 struct Row { cells: [int; limits.WIDTH] }
 struct Point { name: str }
+enum Kind { Circle, Nothing }
 struct Scene { main: shapes.Path, at: shapes.Point }
 
 fn draw(var s: Scene, p: shapes.Point) { s.at = p }
@@ -37,5 +38,18 @@ fn main() {
     var seen: {str: shapes.Point} = {}
     set(seen, "a", scene.at)
     print(get(seen, "a", shapes.Point(0, 0)).y, len(scene.main.corner))
+    var all = shapes.samples()
+    push(all, shapes.Nothing)
+    var areas = 0
+    for s in all { areas += shapes.area(s) }
+    let c: shapes.Shape = shapes.Circle(1)
+    match c {
+        shapes.Circle(r) { print("circle", r, areas) }
+        shapes.Box(a, b) { print("box", a.x + b.x) }
+        shapes.Many(ns) { print(len(ns)) }
+        shapes.Label(label) { print(label) }
+        shapes.Nothing { print("nothing") }
+    }
+    match Nothing { Circle { print("c") } Nothing { print("main's own") } }
     print(util.at(7))
 }

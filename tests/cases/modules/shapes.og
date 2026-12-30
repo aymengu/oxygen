@@ -15,3 +15,23 @@ fn total(ps: [Point]) -> int {
     for p in ps { t += p.x + p.y }
     return t
 }
+
+enum Shape { Circle(int), Box(Point, Point), Many([int]), Label(str), Nothing }
+
+fn area(s: Shape) -> int {
+    match s {
+        Circle(r) { return 3 * r * r }
+        Box(a, b) { return (b.x - a.x) * (b.y - a.y) }
+        Many(xs) { return len(xs) }
+        Label(t) { return len(t) }
+        Nothing { return 0 }
+    }
+}
+
+fn samples() -> [Shape] {
+    var out: [Shape] = [Nothing, Circle(deep.UNIT)]
+    push(out, Box(Point(0, 0), Point(3, 4)))
+    push(out, Many([1, 2, 3]))
+    push(out, Label("ab" + "c"))
+    return out
+}

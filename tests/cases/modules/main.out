@@ -5,5 +5,7 @@
 limits 5 2
 tri! 2 26 11 local
 6 2
+circle 1 30
+main's own
 panic: index out of bounds (util.og line 19)
 exit 101
