@@ -8,7 +8,7 @@ class Err(Exception):
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
- |(?P<name>[A-Za-z_]\w*)
+ |(?P<fstr>f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','(','[','{','.','->'}
@@ -294,6 +294,34 @@ class Parser:
         l = s.line()
         return ('choice', line, c, a, s.choice(l) if s.eat('if') else branch())
 
+    def fstring(s, raw, line):
+        """f"a{x}b" is "a" + str(x) + "b"; {{ and }} are plain braces."""
+        parts, text, i, body = [], '', 0, raw[2:-1]
+        while i < len(body):
+            c = body[i]
+            if c == '\\' or body[i:i+2] in ('{{', '}}'):
+                text += body[i:i+2] if c == '\\' else c; i += 2
+            elif c == '{':
+                depth, j = 1, i + 1
+                while j < len(body) and depth:
+                    depth += {'{': 1, '}': -1}.get(body[j], 0); j += 1
+                inner = body[i+1:j-1]
+                if depth or '\\' in inner: raise Err(line, "in f\"...\" close each { with } and use no quotes inside: put the text in a variable first")
+                if not inner.strip(): raise Err(line, "empty {} in f\"...\": write {{}} for plain braces")
+                if text: parts.append(('str', line, f'"{text}"')); text = ''
+                saved = s.t, s.i
+                s.t, s.i = lex(inner, line), 0
+                value = s.expr()
+                if s.kind() not in ('nl', 'eof'): raise Err(line, f"unexpected {s.peek()!r} inside {{}} in f\"...\"")
+                s.t, s.i = saved
+                parts.append(('call', line, 'str', [value])); i = j
+            elif c == '}': raise Err(line, "write }} for a plain } in f\"...\"")
+            else: text += c; i += 1
+        if text or not parts: parts.append(('str', line, f'"{text}"'))
+        e = parts[0]
+        for part in parts[1:]: e = ('bin', line, '+', e, part)
+        return e
+
     def expr(s, minp=1):
         line = s.line()
         if s.eat('not'): left = ('not', line, s.expr(3))
@@ -310,6 +338,7 @@ class Parser:
         if k == 'int': s.next(); e = ('int', line, int(v.replace('_', ''), 16 if v[:2] in ('0x', '0X') else 10))
         elif k == 'float': s.next(); e = ('float', line, v.replace('_', ''))
         elif k == 'str': s.next(); e = ('str', line, v)
+        elif k == 'fstr': s.next(); e = s.fstring(v, line)
         elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
         elif s.eat('('): e = s.expr(); s.need(')')
         elif s.eat('if'): e = s.choice(line)
