@@ -1,0 +1,14 @@
+4 c
+Node("root", [Node("a", []), Node("b", [Node("c", [])])])
+true false
+Node("b", [Node("c", [])])
+Node("root", [Node("z", [Node("new", [])])])
+Node("z", [Node("new", [])])
+2047 true
+5 Add([Num(2), Neg([Add([Num(3), Num(4)])]), Num(10)])
+false true
+Ping([Pong([Ping([]), Ping([])], 7)]) true
+Outer([[Outer([], Wrap([]))]], Wrap([Outer([], Wrap([]))]))
+Tree(Branch([Tree(Leaf(1)), Tree(Branch([]))])) true
+{"x": [Node("d1", [Node("d0", []), Node("d0", [])])]}
+exit 0

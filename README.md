@@ -114,6 +114,17 @@ Leaving out `else` is safer when you want the compiler to point at every `match`
         else { print(f"unknown: {command}") }
     }
 
+## Trees and other recursive types
+A struct or enum can hold itself through a list, which is enough for trees and syntax trees:
+
+    struct Node { name: str, kids: [Node] }
+    enum Expr { Num(int), Add([Expr]) }
+
+    let tree = Node("root", [Node("leaf", [])])
+    let sum = Add([Num(2), Num(3)])
+
+Holding itself directly (`next: Node`) is an error, since the value would have no end. These values are move-only like other values with lists, and `print` and `==` work on them. Freeing, printing and comparing them is recursive, so a chain hundreds of thousands of levels deep can stop with `panic: stack overflow`.
+
 ## Formatting text
 `f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). There are no quotes inside `{}` and no other format options.
 

@@ -1,0 +1,68 @@
+struct Node { name: str, kids: [Node] }
+struct Ping { pongs: [Pong] }
+struct Pong { pings: [Ping], n: int }
+struct Outer { rows: [[Outer]], wrap: Wrap }
+struct Wrap { more: [Outer] }
+struct Tree { kind: Kind }
+enum Kind { Leaf(int), Branch([Tree]) }
+enum Expr { Num(int), Add([Expr]), Neg([Expr]) }
+
+fn size(n: Node) -> int {
+    var total = 1
+    for kid in n.kids { total += size(kid) }
+    return total
+}
+
+fn eval(e: Expr) -> int {
+    match e {
+        Num(v) { return v }
+        Add(xs) {
+            var total = 0
+            for x in xs { total += eval(x) }
+            return total
+        }
+        Neg(xs) { return -eval(xs[0]) }
+    }
+}
+
+fn build(depth: int) -> Node {
+    var n = Node(f"d{depth}", [])
+    if depth > 0 {
+        push(n.kids, build(depth - 1))
+        push(n.kids, build(depth - 1))
+    }
+    return n
+}
+
+fn main() {
+    var root = Node("root", [Node("a", []), Node("b", [Node("c", [])])])
+    print(size(root), root.kids[1].kids[0].name)
+    print(root)
+    print(root == root, root.kids[0] == root.kids[1])
+    root.kids[0].name = "z"
+    push(root.kids[0].kids, Node("new", []))
+    let last = pop(root.kids)
+    print(last)
+    print(root)
+    root = pop(root.kids)
+    print(root)
+    print(size(build(10)), build(3) == build(3))
+
+    let e = Add([Num(2), Neg([Add([Num(3), Num(4)])]), Num(10)])
+    print(eval(e), e)
+    print(e == Num(1), e == e)
+
+    var p = Ping([Pong([Ping([])], 7)])
+    push(p.pongs[0].pings, Ping([]))
+    print(p, p == p)
+
+    let o = Outer([[Outer([], Wrap([]))]], Wrap([Outer([], Wrap([]))]))
+    print(o)
+    let t = Tree(Branch([Tree(Leaf(1)), Tree(Branch([]))]))
+    print(t, t == t)
+
+    var forest: {str: [Node]} = {}
+    set(forest, "x", [])
+    push(forest["x"], build(1))
+    print(forest)
+}
