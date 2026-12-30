@@ -1,0 +1,41 @@
+struct P { name: str, n: int }
+
+fn count_words(var m: {str: int}, line: str) {
+    for w in split(line, " ") { set(m, w, get(m, w, 0) + 1) }
+}
+
+fn total(m: {str: int}) -> int {
+    return get(m, "a", 0) + get(m, "b", 0)
+}
+
+fn main() {
+    var count: {str: int} = {}
+    print(len(count), has(count, "a"), get(count, "a", -1))
+    count_words(count, "a b a c " + "a")
+    print(len(count), get(count, "a", 0), get(count, "b", 0), get(count, "zz", 0), total(count))
+
+    var squares: {int: int} = {}
+    for i in 0..10000 { set(squares, i * 7 - 500, i) }
+    var ok = 0
+    for i in 0..10000 {
+        if get(squares, i * 7 - 500, -1) == i and not has(squares, i * 7 - 499) { ok += 1 }
+    }
+    print(len(squares), ok)
+
+    var names: {int: str} = {}
+    for i in 0..100 { set(names, i % 10, "v" + str(i)) }
+    let kept = get(names, 3, "")
+    set(names, 3, kept)
+    set(names, 3, "new" + "!")
+    print(kept, get(names, 3, ""), get(names, 42, "none" + "?"))
+
+    var people: {str: P} = {}
+    set(people, "k" + "1", P("Ann" + "a", 1))
+    set(people, "k1", P("Bob" + "by", 2))
+    let p = get(people, "k1", P("", 0))
+    print(p.name, p.n, len(people))
+
+    var sum = 0
+    parallel for i in 0..1000 sum sum { sum += get(squares, i * 7 - 500, 0) }
+    print(sum)
+}
