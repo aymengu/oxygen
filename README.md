@@ -27,6 +27,7 @@ On Windows, without a C compiler:
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
+- Bit operators on ints: `& | ^ ~ << >>` (and `&= |= ^= <<= >>=`). They bind tighter than comparisons, so `x & 1 == 0` means `(x & 1) == 0`. `<<` drops the bits that fall off, `>>` keeps the sign, and a shift outside 0 to 63 panics
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
