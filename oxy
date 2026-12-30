@@ -429,6 +429,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             eh = hint[1] if isinstance(hint, tuple) else None
             exprs = e[2] if k == 'array' else [e[2]]
             items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
+            if not items: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             et = items[0][1]
             for _, t in items: s.want(t, et, line, "array item")
             if et is None: raise Err(line, "array item has no value")
