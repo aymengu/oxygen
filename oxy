@@ -364,6 +364,16 @@ class Parser:
             if absent: left = ('not', line, left)
         return left
 
+    def map_literal(s, line):
+        """{} or {k: v, ...}, after the '{'."""
+        pairs = []; s.skip()
+        while not s.eat('}'):
+            key = s.expr(); s.need(':'); s.skip()
+            pairs.append((key, s.expr())); s.skip()
+            if not s.eat(','): s.need('}'); break
+            s.skip()
+        return ('map', line, pairs)
+
     def postfix(s):
         line, k, v = s.line(), s.kind(), s.peek()
         if k == 'int': s.next(); e = ('int', line, int(v.replace('_', ''), 16 if v[:2] in ('0x', '0X') else 10))
@@ -373,7 +383,7 @@ class Parser:
         elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
         elif s.eat('('): e = s.expr(); s.need(')')
         elif s.eat('if'): e = s.choice(line)
-        elif s.eat('{'): s.need('}'); e = ('map', line)
+        elif s.eat('{'): e = s.map_literal(line)
         elif s.eat('['):
             if s.eat(']'): e = ('array', line, [])
             else:
@@ -732,7 +742,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = s.expr(e[2])
             if t != 'float': raise Err(line, f"decimal places need a float, not {tname(t)}" + (": write float(x)" if t == 'int' else ''))
             return s.temp('str', f"ox_str_fixed({c}, {e[3]})", line, True), 'str'
-        if k == 'map': raise Err(line, "{} only starts a new map with a type, like  var m: {str: int} = {}")
+        if k == 'map' and not e[2]: raise Err(line, "{} only starts a new map with a type, like  var m: {str: int} = {}")
+        if k == 'map': raise Err(line, "a map can only be written where one is stored or returned: put it in a variable first, like  var m = {\"a\": 1}")
         if k == 'var':
             if e[2] in s.variants:
                 enum, tag, types = s.variants[e[2]]
@@ -1336,17 +1347,44 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
         if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
         if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
-        new = name == 'set' and is_list(mt.val) and args[2][0] in ('array', 'repeat')
-        v, vt = (s.new_list(mt.val, args[2], line), mt.val) if new else s.value(args[2], [], mt.val)
+        if name == 'set': s.map_set(mt, m, key, args[2], line); return '', None
+        v, vt = s.value(args[2], [], mt.val)
         s.want(vt, mt.val, line, f"value of {name}()")
-        if name == 'set':
-            if s.owns(vt) and not new and not s.fresh(args[2]): s.no_copy(vt, line)
-            s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});")
-            if s.owns(vt): s.emit(f"{v} = ({s.ctype(vt, line)}){{0}};")   # moved into the map
-            return '', None
         s.n += 1; at = f"t{s.n}"
         s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
         return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
+
+    def map_set(s, mt, m, key, e, line, what='value of set()'):
+        cl = s.ctype(mt, line)
+        new = is_list(mt.val) and e[0] in ('array', 'repeat')
+        v, vt = (s.new_list(mt.val, e, line), mt.val) if new else s.value(e, [], mt.val)
+        s.want(vt, mt.val, line, what)
+        if s.owns(vt) and not new and not s.fresh(e): s.no_copy(vt, line)
+        s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});")
+        if s.owns(vt): s.emit(f"{v} = ({s.ctype(vt, line)}){{0}};")   # moved into the map
+
+    def fill_map(s, mt, m, e):
+        """Adds the pairs of a {k: v, ...} literal to the new, empty map m, in written order."""
+        seen = set()
+        for k, v in e[2]:
+            line = k[1]
+            p = Parser([]); p.consts = s.consts
+            try: const = p.fold(k)
+            except Err: const = None
+            if const is not None:
+                if const in seen: raise Err(line, "this key is already in the map literal")
+                seen.add(const)
+            key, kt = s.value(k, [v]); s.want(kt, mt.key, line, 'key in the map')
+            s.map_set(mt, m, key, v, line, 'value in the map')
+
+    def peek_type(s, e):
+        """The type a map literal's first key or value has, without keeping any code for it."""
+        if e[0] in ('array', 'repeat', 'map'): raise Err(e[1], "write the map's type for this value, like  var m: {str: [int]} = {...}")
+        mark, n = len(s.out), s.n
+        t = s.expr(e)[1]
+        del s.out[mark:]; s.n = n
+        if t is None: raise Err(e[1], "nothing to store: that function returns no value")
+        return t
 
     def lvalue(s, e, inside=False):
         """inside: only something within one of e's entries changes, not which entries it has."""
@@ -1422,7 +1460,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if is_map(ty) and e[0] != 'call':
                 if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
+                s.fill_map(ty, f"o_{n}", e)
                 s.declare(n, ty, mut, line)
+                return
+            if ty is None and e[0] == 'map' and e[2]:   # the first pair gives the type
+                key, val = e[2][0]
+                mt = Map(s.peek_type(key), s.peek_type(val))
+                s.ctype(mt, line)
+                s.own(mt, f"o_{n}", "{0}", line)
+                s.fill_map(mt, f"o_{n}", e)
+                s.declare(n, mt, mut, line)
                 return
             if is_list(ty) and e[0] != 'call':
                 if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
@@ -1629,6 +1676,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 elif is_map(s.ret) and e[0] == 'map':
                     s.n += 1; r = f"t{s.n}"
                     s.own(s.ret, r, "{0}", line)
+                    s.fill_map(s.ret, r, e)
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call'): s.no_copy(t, line)
