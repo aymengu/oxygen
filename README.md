@@ -25,7 +25,7 @@ On Windows, without a C compiler:
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, float, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -45,6 +45,12 @@ On Windows, without a C compiler:
     var total = 0
     while not eof() { total += int(input()) }
     print(total)
+
+`split(line, " ")` returns the parts of a string as a `[str]`. Empty parts are kept, so two spaces in a row give a "" between them. The separator can be longer than one byte but not empty.
+
+    for word in split(input(), " ") {
+        if is_int(word) { total += int(word) }
+    }
 
 `args()` returns the command-line arguments as a `[str]`, without the program name: `oxy run sum.og data.txt`, or `sum data.txt` once built. Put `--` before an argument that looks like an `oxy` option.
 

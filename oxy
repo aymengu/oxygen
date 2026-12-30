@@ -213,7 +213,7 @@ class Parser:
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
-BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int'}
+BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','split'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
 
@@ -612,6 +612,20 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             s.own(t, r, "{0}", line)
             # the strings point at the program's own arguments, so there is nothing to count or free
             s.emit(f"for (int i = 1; i < ox_argc; i++) ox_push_{cl}(&{r}, (ox_str){{ox_argv[i], (int64_t)strlen(ox_argv[i]), 0}});")
+            return r, t
+        if name == 'split':
+            if len(vals) != 2: raise Err(line, "'split' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, "split()"); s.want(dt, 'str', line, "split()")
+            t = ('list', 'str'); cl = s.ctype(t, line)
+            s.n += 1; r = f"t{s.n}"
+            s.own(t, r, "{0}", line)
+            # every part points into the original string and holds its own reference to it
+            s.emit(f"{{ ox_str a = {c}, sep = {d}; if (!sep.len) ox_die(\"split() needs a separator\", {line});")
+            s.emit("for (int64_t i = 0, from = 0;;) { bool hit = sep.len <= a.len - i && !memcmp(a.p + i, sep.p, (size_t)sep.len);")
+            s.emit("if (!hit && i < a.len) { i++; continue; }")
+            s.emit(f"ox_str part = {{a.p + from, i - from, a.rc}}; ox_retain_ox_str(&part); ox_push_{cl}(&{r}, part);")
+            s.emit("if (!hit) break; i += sep.len; from = i; } }")
             return r, t
         if name in ('input', 'eof', 'read_file'):
             if s.par and name != 'read_file': raise Err(line, f"{name}() is not allowed inside a parallel loop")
