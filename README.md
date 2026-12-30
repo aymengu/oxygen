@@ -38,6 +38,18 @@ On Windows, without a C compiler:
 
 A `let` outside any function is a constant. It can be an int, float, bool or str, built from literals and the constants above it (`+ - * / %`, `-`, `not`, and `+` to join strings). It is worked out while compiling, so it costs nothing at run time, and mistakes such as overflow or division by zero are compile errors. An int constant can be an array size or repeat count: `[0; CELLS]`. There are no global variables.
 
+## Modules
+    // geometry.og
+    fn area(w: int, h: int) -> int { return w * h }
+
+    // main.og
+    import "geometry"
+    fn main() { print(geometry.area(3, 4)) }
+
+`import "name"` loads `name.og` from the same folder, and its functions are called as `name.thing(...)`, so two files cannot clash. Imports go at the top of a file. A file is loaded once however often it is imported, and files cannot import each other in a circle. Everything compiles into one program, so calls between files cost nothing extra. A compile error or panic in an imported file names that file.
+
+For now an imported file can only hold functions (and its own imports): no structs, enums or constants. Its functions see the built-ins, each other and what it imports, not the main file.
+
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }
 
