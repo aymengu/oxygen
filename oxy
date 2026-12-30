@@ -245,6 +245,9 @@ class Parser:
             n = s.name(); s.need('in'); a = s.expr()
             if not s.eat('..'): return ('each', line, n, a, s.block())
             b = s.expr()
+            if s.peek() == 'step':
+                s.next(); step = s.expr()
+                return ('step', line, n, a, b, step, s.block())
             return ('for', line, n, a, b, s.block())
         if s.eat('parallel'):
             s.need('for'); n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr(); sums = []
@@ -518,6 +521,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
+    def folded(s, e):
+        """The value of a constant int expression; raises Err if it is not one."""
+        p = Parser([]); p.consts = s.consts
+        return p.fold(e)[1]
     def constant(s, n):
         t, v, _ = s.consts[n]
         if t == 'str':
@@ -1237,6 +1244,23 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             hi = s.temp('int', cb, line)
             s.scopes.append({}); s.declare(n, 'int', False, line)
             s.emit(f"for (int64_t o_{n} = {lo}; o_{n} < {hi}; o_{n}++) {{")
+            s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
+        elif k == 'step':
+            _, _, n, a, b, step, body = st
+            ca, ta = s.expr(a); s.want(ta, 'int', line, "range start")
+            lo = s.temp('int', ca, line)
+            cb, tb = s.expr(b); s.want(tb, 'int', line, "range end")
+            hi = s.temp('int', cb, line)
+            cs, ts = s.expr(step); s.want(ts, 'int', line, "step")
+            by = s.temp('int', cs, line)
+            try: zero = s.folded(step) == 0
+            except Err: zero = False
+            if zero: raise Err(line, "a step cannot be 0")
+            s.emit(f"if (!{by}) ox_die(\"step is 0\", {line});")
+            s.n += 1; end = f"t{s.n}"
+            s.scopes.append({}); s.declare(n, 'int', False, line)
+            # the next value may not fit in an int, which also ends the loop
+            s.emit(f"for (int64_t o_{n} = {lo}, {end} = 0; !{end} && ({by} > 0 ? o_{n} < {hi} : o_{n} > {hi}); {end} = __builtin_add_overflow(o_{n}, {by}, &o_{n})) {{")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
         elif k == 'each':
             _, _, n, seq, body = st
