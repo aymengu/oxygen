@@ -448,6 +448,8 @@ DOTTED = set()   # (line, x) for each x.f(...), to suggest a missing import
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
+# the only built-in names a program cannot define itself; its own definition of any other one is used instead
+RESERVED = {'push', 'pop', 'print', 'len', 'str', 'int', 'float'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 # enums that come with a built-in call
 STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
@@ -502,7 +504,7 @@ class Gen:
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
         s.pending, s.helpers, s.lists = {}, {}, 0   # list functions waiting for their item type; print and == functions
         s.ui = False
-        s.serial = serial_functions(fns)
+        s.serial = serial_functions(fns, {*structs, *(v for vs, _ in enums.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
 
@@ -1105,7 +1107,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 msg, mt = s.expr(args[1]); s.want(mt, 'str', line, "assert() message")
             s.emit(f"ox_assert_fail({msg}, {line});"); s.emit("}")
             return '', None
-        if s.par and name in s.serial:
+        if s.par and name in s.fns and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
         if name == 'sort' and s.builtin('sort'):
@@ -1812,15 +1814,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def program(s):
         std = s.std_types()
         for n, (variants, line) in s.enums.items():
-            if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
+            if n in PRIM or n in RESERVED or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
             for tag, (v, types) in enumerate(variants):
-                if v in PRIM or v in BUILTINS or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
+                if v in PRIM or v in RESERVED or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
                     raise Err(line, f"'{v}' is already taken")
                 if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
                     raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
         for n, (_, _, line) in s.consts.items():
-            if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
+            if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
         for n in s.enums: s.ctype(n, s.enums[n][1])
         if 'FileRead' in std:
@@ -1839,11 +1841,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     return ({t}){{ .tag = 0 }};
 }}''')
         for n, (_, line) in s.structs.items():
-            if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
+            if n in PRIM or n in RESERVED or n in s.fns: raise Err(line, f"'{n}' is already taken")
             s.ctype(n, line)
         protos = []
         for n, (params, ret, body, line) in s.fns.items():
-            if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
+            if n in RESERVED: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n.replace('.', '$')}({ps})")
@@ -1916,21 +1918,21 @@ def load(path, files):
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
-            if name in PRIM or name in BUILTINS or name in parser.consts: raise Err(line, f"'{name}' is already taken")
+            if name in PRIM or name in RESERVED or name in parser.consts: raise Err(line, f"'{name}' is already taken")
             types[f"{module}.{name}"] = ([(f, kind(t, line)) for f, t in fields], line)
         variants, unit = [], set()
         for name, (found, line) in parser.enums.items():
             for n in (name, *(v for v, _ in found)):
-                if n in PRIM or n in BUILTINS or n in parser.consts or n in own or n in structs: raise Err(line, f"'{n}' is already taken")
+                if n in PRIM or n in RESERVED or n in parser.consts or n in own or n in structs: raise Err(line, f"'{n}' is already taken")
             variants += [v for v, _ in found]
             unit.update(v for v, payload in found if not payload)
             enums[f"{module}.{name}"] = ([(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
         local = {*own, *structs, *variants}, unit
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
         for name, (_, _, line) in public.items():
-            if name in PRIM or name in BUILTINS or name in own: raise Err(line, f"'{name}' is already taken")
+            if name in PRIM or name in RESERVED or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
-            if name in BUILTINS: raise Err(line, f"'{name}' is a built-in")
+            if name in RESERVED: raise Err(line, f"'{name}' is a built-in")
             fns[f"{module}.{name}"] = ([(p, kind(t, line)) for p, t in params], kind(ret, line), qualify(body, module + '.', local, kind), line)
             var_params[f"{module}.{name}"] = parser.var_params[name]
         views[module] = parser.consts   # what the functions of this file can see
@@ -1964,7 +1966,7 @@ def called(node):
     if isinstance(node, (tuple, list)):
         for x in node: yield from called(x)
 
-def serial_functions(fns):
+def serial_functions(fns, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
     calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
     found, more = {}, True
@@ -1974,7 +1976,7 @@ def serial_functions(fns):
             if n in found: continue
             for c in names:
                 if '.' in n and '.' not in c: why = c if c in SERIAL else None   # an imported file sees only built-ins and imports
-                else: why = c if c in SERIAL and c not in fns else found.get(c)   # write_file may be the program's own
+                else: why = c if c in SERIAL and c not in fns and c not in types else found.get(c)   # write_file may be the program's own
                 if why: found[n], more = why, True; break
     return found
 

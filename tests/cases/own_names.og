@@ -1,0 +1,27 @@
+struct rect { w: int, h: int }
+struct P { n: int }
+let home = "/home"
+
+fn key(p: P) -> int { return p.n }
+fn show(xs: [P]) { print(xs) }
+fn text(n: int) -> str { return f"#{n}" }
+fn clear(var xs: [int]) { while len(xs) > 0 { pop(xs) } }
+fn random(n: int) -> int { return n }
+fn split(n: int) -> int { return n / 2 }
+fn sqrt(n: int) -> int { return n * n }
+fn area(n: int) -> int { let r = rect(n, 2)
+    return r.w * r.h }
+
+fn main() {
+    var ps = [P(2), P(1)]
+    sort_by(ps, key)
+    var list: [P] = [P(3)]
+    show(list)
+    var xs = [0; 3]
+    var ys: [int] = [1, 2]
+    clear(ys)
+    print(ps, text(7), len(ys), random(5), split(8), sqrt(3), home)
+    var total = 0
+    parallel for i in 0..10 sum total { total += random(i) + area(i) }
+    print(total)
+}
