@@ -3,7 +3,7 @@
 import os, statistics, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); os.chdir(here)
 oxy = os.path.join(here, "..", "oxy")
-names = sys.argv[1:] or ["primes", "loop", "calls", "arrays"]
+names = sys.argv[1:] or ["primes", "loop", "calls", "arrays", "structs", "lists"]
 langs = ["Oxygen", "Rust", "C++", "C", "Python"]
 ext = {"Oxygen": "og", "Rust": "rs", "C++": "cpp", "C": "c", "Python": "py"}
 env = {**os.environ, "OXY_CC": "gcc"}

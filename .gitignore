@@ -9,3 +9,5 @@ bench/*/loop
 bench/*/calls
 bench/*/arrays
 __pycache__/
+bench/structs/structs
+bench/lists/lists

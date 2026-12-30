@@ -1,0 +1,25 @@
+struct P {
+    x: int
+    y: int
+    vx: int
+    vy: int
+}
+
+fn main() {
+    var ps = [P(0, 0, 1, 1); 1000]
+    for i in 0..1000 {
+        ps[i].vx = i % 7
+        ps[i].vy = i % 5
+    }
+    for step in 0..20000 {
+        for i in 0..1000 {
+            ps[i].x += ps[i].vx
+            ps[i].y += ps[i].vy
+        }
+    }
+    var total = 0
+    for i in 0..1000 {
+        total += ps[i].x + ps[i].y
+    }
+    print(total)
+}

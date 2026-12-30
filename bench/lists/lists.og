@@ -1,0 +1,13 @@
+fn main() {
+    var total = 0
+    for r in 0..100 {
+        var xs: [int] = []
+        for i in 0..100000 {
+            push(xs, i)
+        }
+        while len(xs) > 0 {
+            total += pop(xs)
+        }
+    }
+    print(total)
+}

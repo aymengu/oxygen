@@ -1,0 +1,1 @@
+fn main() { let mut t = 0i64; for _ in 0..std::hint::black_box(100) { let mut a: Vec<i64> = Vec::new(); for i in 0..100000i64 { a.push(i); } while let Some(v) = a.pop() { t += v; } } println!("{}", t); }
