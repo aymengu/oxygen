@@ -3,4 +3,9 @@
 examples/*.exe
 /oxyc
 __pycache__/
-bench/*/
+*.bin
+bench/*/primes
+bench/*/loop
+bench/*/calls
+bench/*/arrays
+__pycache__/

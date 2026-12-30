@@ -1,0 +1,1 @@
+fn main() { let mut total = 0i64; for _ in 0..std::hint::black_box(200) { let mut comp = [false; 100000]; for i in 2..100000usize { if !comp[i] { total += 1; let mut j = i * i; while j < 100000 { comp[j] = true; j += i; } } } std::hint::black_box(&comp); } println!("{}", total); }

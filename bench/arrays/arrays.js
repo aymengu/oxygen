@@ -1,0 +1,1 @@
+function main(){ let total=0; for(let r=0;r<200;r++){ const comp=new Array(100000).fill(false); for(let i=2;i<100000;i++) if(!comp[i]){ total++; for(let j=i*i;j<100000;j+=i) comp[j]=true; } } console.log(total); } main();

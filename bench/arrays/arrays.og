@@ -1,0 +1,17 @@
+fn main() {
+    var total = 0
+    for r in 0..200 {
+        var comp = [false; 100000]
+        for i in 2..100000 {
+            if not comp[i] {
+                total += 1
+                var j = i * i
+                while j < 100000 {
+                    comp[j] = true
+                    j += i
+                }
+            }
+        }
+    }
+    print(total)
+}

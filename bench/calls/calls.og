@@ -1,0 +1,10 @@
+fn walk(n: int, path: int) -> int {
+    if n < 2 {
+        return n + path % 7
+    }
+    return walk(n - 1, path * 2) + walk(n - 2, path * 2 + 1)
+}
+
+fn main() {
+    print(walk(35, random(1)))
+}
