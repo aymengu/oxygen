@@ -224,8 +224,9 @@ class Parser:
         return n
 
     def block(s):
-        s.need('{'); s.skip(); body = []
+        opened = s.line(); s.need('{'); s.skip(); body = []
         while not s.eat('}'):
+            if s.kind() == 'eof': raise Err(opened, "this '{' is never closed: add '}'")
             body.append(s.stmt())
             if s.peek() != '}' and s.kind() != 'nl':
                 hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
@@ -525,7 +526,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         else:
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
-        if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
+        if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]")
         s.types.append(f"typedef struct {{ {body} }} {name};")
         if s.drops(t) and t in s.enums:
             for fn, arg in (('free', ''), ('retain', 'const ')):
@@ -769,6 +770,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 b, tb = s.new_list(ta, e[4], line), ta   # xs == []
             else: b, tb = s.expr(e[4], 'float' if ta == 'float' else None)
             if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
+            if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
+                raise Err(line, "comparisons cannot be chained: write  a < b and b < c")
+            if op == '*' and {ta, tb} == {'str', 'int'}: raise Err(line, "a str cannot be multiplied: build it in a loop with +=")
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
