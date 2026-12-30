@@ -1,0 +1,3 @@
+tests/cases/hint_elif.og:2: error: unexpected 'elif': write 'else if'
+    if x == 1 { } elif x == 2 { } }
+exit 1

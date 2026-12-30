@@ -59,9 +59,16 @@ class Parser:
         if s.peek() == v: s.i += 1; return True
         return False
     def need(s, v):
-        if not s.eat(v): raise Err(s.line(), f"expected '{v}', found {s.peek()!r}")
+        if not s.eat(v):
+            hint = ": use '==' to compare; '=' assigns" if v == '{' and s.peek() == '=' else ''
+            raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
     def name(s):
-        if s.kind() != 'name': raise Err(s.line(), f"expected a name, found {s.peek()!r}")
+        if s.kind() != 'name':
+            twice = [t[1] for t in s.t[max(s.i - 2, 0):s.i + 1]]
+            hint = ''
+            if twice[1:] == ['+', '+']: hint = ": there is no '++'; write x += 1"
+            if twice[:2] == ['-', '-']: hint = ": there is no '--'; write x -= 1"
+            raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
     def skip(s):
         while s.kind() == 'nl': s.i += 1
@@ -100,7 +107,9 @@ class Parser:
                 ret = s.type() if s.eat('->') else None
                 if n in fns: raise Err(line, f"function '{n}' is defined twice")
                 fns[n] = (params, ret, s.block(), line); s.var_params[n] = changes
-            else: raise Err(line, "only 'fn', 'struct' and 'enum' are allowed at top level")
+            else:
+                hint = ": a function starts with 'fn'" if s.peek() in ('def', 'func', 'function') else ''
+                raise Err(line, "only 'fn', 'struct' and 'enum' are allowed at top level" + hint)
             s.skip()
         return structs, fns
 
@@ -121,7 +130,9 @@ class Parser:
         s.need('{'); s.skip(); body = []
         while not s.eat('}'):
             body.append(s.stmt())
-            if s.peek() != '}' and s.kind() != 'nl': raise Err(s.line(), f"unexpected {s.peek()!r}")
+            if s.peek() != '}' and s.kind() != 'nl':
+                hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
+                raise Err(s.line(), f"unexpected {s.peek()!r}" + hint)
             s.skip()
         return body
 
@@ -228,6 +239,9 @@ PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
+# type names from other languages
+TYPE_HINTS = {**dict.fromkeys(['string', 'String', 'char'], 'str'), **dict.fromkeys(['i8', 'i16', 'i32', 'i64', 'u8', 'u32', 'u64', 'usize', 'long', 'Int'], 'int'),
+              **dict.fromkeys(['f32', 'f64', 'double'], 'float'), 'boolean': 'bool'}
 
 def tname(t):
     if t is None: return 'nothing'
@@ -302,7 +316,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 size = max(size, total)
             body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
             size += 8
-        else: raise Err(line, f"unknown type '{t}'")
+        else:
+            use = TYPE_HINTS.get(t)
+            raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
         s.types.append(f"typedef struct {{ {body} }} {name};")
         if s.drops(t) and t in s.enums:
@@ -394,6 +410,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
+        if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
+        if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [v for sc in s.scopes for v in sc]))
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64

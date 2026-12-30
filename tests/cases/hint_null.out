@@ -1,0 +1,3 @@
+tests/cases/hint_null.og:1: error: there is no 'null': every variable holds a value
+    fn main() { let x = null }
+exit 1
