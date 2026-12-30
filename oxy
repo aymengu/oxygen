@@ -41,6 +41,14 @@ def lex(src):
 # ---------- parser ----------
 PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6}
 
+class Map(str):
+    """The type {key: value}. It is a str (its own name), so it is never mistaken for an array or list tuple."""
+    def __new__(cls, key, val):
+        m = super().__new__(cls, f"{{{tname(key)}: {tname(val)}}}"); m.key, m.val = key, val
+        return m
+
+def is_map(t): return isinstance(t, Map)
+
 class Parser:
     def __init__(s, toks): s.t, s.i, s.var_params, s.enums = toks, 0, {}, {}
     def peek(s): return s.t[s.i][1]
@@ -97,6 +105,9 @@ class Parser:
         return structs, fns
 
     def type(s):
+        if s.eat('{'):
+            k = s.type(); s.need(':'); v = s.type(); s.need('}')
+            return Map(k, v)
         if s.eat('['):
             e = s.type()
             if s.eat(']'): return ('list', e)
@@ -180,6 +191,7 @@ class Parser:
         elif k == 'str': s.next(); e = ('str', line, v)
         elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
         elif s.eat('('): e = s.expr(); s.need(')')
+        elif s.eat('{'): s.need('}'); e = ('map', line)
         elif s.eat('['):
             if s.eat(']'): e = ('array', line, [])
             else:
@@ -255,6 +267,8 @@ class Gen:
             if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself")
             return s.done[t]
         s.done[t] = None
+        if is_map(t): return s.map_type(t, line)
+        if isinstance(t, tuple) and is_map(t[1]): raise Err(line, "a map cannot be stored in a list or array yet")
         if is_list(t):
             if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
@@ -275,6 +289,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         elif t in s.structs:
             fields, l = s.structs[t]; name = 's_' + t; body, size = '', 0
             for f, ft in fields:
+                if is_map(ft): raise Err(l, "a map cannot be a struct field yet")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         elif t in s.enums:
             variants, l = s.enums[t]; name = 'e_' + t
@@ -309,10 +324,43 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         s.done[t], s.sizes[t] = name, size
         return name
 
+    def map_type(s, t, line):
+        """Entries are kept in insertion order; 'slots' is a hash table of entry number + 1."""
+        if t.key not in ('int', 'str'): raise Err(line, f"map keys must be int or str, not {tname(t.key)}")
+        k, v = s.ctype(t.key, line), s.ctype(t.val, line)
+        if s.owns(t.val): raise Err(line, "map values cannot hold lists or maps yet")
+        n = f"M{len(s.types)}"
+        keep_k = f"ox_retain_{k}(&key); " if t.key == 'str' else ""
+        keep_v = f"ox_retain_{v}(&val); " if s.counted(t.val) else ""
+        drop_v = f"ox_free_{v}(&m->vals[at]); " if s.counted(t.val) else ""
+        drops = (f"ox_free_{k}(&m->keys[i]); " if t.key == 'str' else "") + (f"ox_free_{v}(&m->vals[i]); " if s.counted(t.val) else "")
+        loop = f"for (int64_t i = 0; i < m->len; i++) {{ {drops}}} " if drops else ""
+        s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; int64_t *slots; int64_t len, cap; }} {n};   /* 2 * cap slots */
+static inline int64_t *ox_slot_{n}(const {n} *m, {k} key) {{ uint64_t mask = (uint64_t)m->cap * 2 - 1, i = ox_hash_{k}(key) & mask; while (m->slots[i] && !ox_eq_{k}(m->keys[m->slots[i] - 1], key)) i = (i + 1) & mask; return &m->slots[i]; }}
+static inline int64_t ox_find_{n}(const {n} *m, {k} key) {{ return m->len ? *ox_slot_{n}(m, key) - 1 : -1; }}
+static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
+    int64_t at = ox_find_{n}(m, key);
+    if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
+    if (m->len == m->cap) {{
+        int64_t c = m->cap ? m->cap * 2 : 8;
+        if ((uint64_t)c > SIZE_MAX / 2 / (sizeof key + sizeof val + 16)) ox_die("out of memory", line);
+        {k} *ks = realloc(m->keys, (size_t)c * sizeof key); if (!ks) ox_die("out of memory", line); m->keys = ks;
+        {v} *vs = realloc(m->vals, (size_t)c * sizeof val); if (!vs) ox_die("out of memory", line); m->vals = vs;
+        free(m->slots); m->slots = calloc((size_t)c * 2, sizeof *m->slots); if (!m->slots) ox_die("out of memory", line);
+        m->cap = c;
+        for (int64_t i = 0; i < m->len; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
+    }}
+    int64_t *slot = ox_slot_{n}(m, key);
+    {keep_k}{keep_v}m->keys[m->len] = key; m->vals[m->len] = val; *slot = ++m->len;
+}}
+static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); free(m->slots); }}''')
+        s.done[t], s.sizes[t] = n, 40
+        return n
+
     def owns(s, t):
         """True for types that own memory: lists, and structs holding one. They move and are never copied."""
         if isinstance(t, str) and t in s.enums: return any(s.owns(pt) for _, types in s.enums[t][0] for pt in types)
-        return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
+        return is_list(t) or is_map(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
     def has_str(s, t):
         if isinstance(t, tuple): return s.has_str(t[1])
         if t in s.enums: return any(s.has_str(pt) for _, types in s.enums[t][0] for pt in types)
@@ -323,7 +371,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
     def drops(s, t): return s.owns(t) or s.has_str(t)
     def retain(s, t, c, line): s.emit(f"ox_retain_{s.ctype(t, line)}(&{c});")
     def no_copy(s, t, line):
-        raise Err(line, "lists cannot be copied" if is_list(t) else f"{t} holds a list and cannot be copied")
+        raise Err(line, "lists cannot be copied" if is_list(t) else "maps cannot be copied" if is_map(t) else f"{t} holds a list and cannot be copied")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line, owned=False):
@@ -355,13 +403,13 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] == 'sort' and s.builtin_sort()) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
-    def builtin_sort(s):
-        """sort() is built in unless the program defines that name itself."""
-        return not any('sort' in names for names in (s.fns, s.structs, s.variants))
+    def builtin(s, name):
+        """sort, set, get and has are built in unless the program defines that name itself."""
+        return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
         """In a[i][j] or a[i].f[j], j must not change a: element i has already been looked up."""
@@ -405,6 +453,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 return s.temp('str', f"ox_heap({lit}, sizeof {lit} - 1)", line, True), 'str'
             return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
+        if k == 'map': raise Err(line, "{} only starts a new map with a type, like  var m: {str: int} = {}")
         if k == 'var':
             if e[2] in s.variants:
                 enum, tag, types = s.variants[e[2]]
@@ -468,6 +517,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             return r, t
         if k == 'index':
             a, ta = s.expr(e[2])
+            if is_map(ta): raise Err(line, "use get(m, key, fallback) to read a map")
             if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
@@ -543,7 +593,21 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
-        if name == 'sort' and s.builtin_sort():
+        if name in ('set', 'get', 'has') and s.builtin(name):
+            n = 2 if name == 'has' else 3
+            if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
+            if name == 'set': m, mt = s.lvalue(args[0])
+            else: m, mt = s.value(args[0], args[1:])
+            if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
+            cl = s.ctype(mt, line)
+            key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
+            if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
+            v, vt = s.value(args[2], [], mt.val); s.want(vt, mt.val, line, f"value of {name}()")
+            if name == 'set': s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});"); return '', None
+            s.n += 1; at = f"t{s.n}"
+            s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
+            return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
+        if name == 'sort' and s.builtin('sort'):
             if len(args) != 1: raise Err(line, "'sort' takes 1 value")
             l, t = s.lvalue(args[0])
             if not isinstance(t, tuple) or t[1] not in ('int', 'float', 'str'):
@@ -676,7 +740,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
-            if t == 'str': return s.temp('int', f"{c}.len", line), 'int'
+            if t == 'str' or is_map(t): return s.temp('int', f"{c}.len", line), 'int'
             if not isinstance(t, tuple): raise Err(line, "len() needs a string, array or list")
             if is_list(t): return s.temp('int', f"{c}.len", line), 'int'
             return f"INT64_C({t[2]})", 'int'
@@ -708,6 +772,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if k == 'index':
             a, ta = s.lvalue(e[2])
             if ta == 'str': raise Err(line, "a string cannot be changed")
+            if is_map(ta): raise Err(line, "use set(m, key, value) to change a map")
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
@@ -737,6 +802,11 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if k == 'let':
             _, _, n, mut, ty, e = st
             if ty is not None: s.ctype(ty, line)
+            if is_map(ty):
+                if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
+                s.own(ty, f"o_{n}", "{0}", line)
+                s.declare(n, ty, mut, line)
+                return
             if is_list(ty) and e[0] != 'call':
                 if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
@@ -897,6 +967,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         for n, (params, ret, body, line) in s.fns.items():
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
+            if is_map(ret): raise Err(line, "a function cannot return a map yet; pass it as a var parameter")
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
@@ -912,7 +983,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
-                          "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); fn_main(); return 0; }", ''])
+                          "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
 
 def breaks(body):
     """True if a 'break' in body leaves the loop around it. Inner loops keep their own."""
@@ -958,6 +1029,7 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 typedef struct { const char *p; int64_t len; int64_t *rc; } ox_str;   /* rc is 0 for literals */
 static inline void ox_retain_ox_str(const ox_str *s) { if (s->rc) __atomic_add_fetch(s->rc, 1, __ATOMIC_RELAXED); }
 static inline void ox_free_ox_str(ox_str *s) { if (s->rc && !__atomic_sub_fetch(s->rc, 1, __ATOMIC_ACQ_REL)) free(s->rc); }
@@ -1021,6 +1093,24 @@ static int ox_cmp_ox_str(const void *a, const void *b) {   /* by bytes; a prefix
     const ox_str *x = a, *y = b; int c = memcmp(x->p, y->p, (size_t)(x->len < y->len ? x->len : y->len));
     return c ? c : (x->len > y->len) - (x->len < y->len);
 }
+static uint64_t ox_seed[2];
+static void ox_seed_init(void) {   /* a new seed each run, so outside input cannot be chosen to collide */
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (!f || fread(ox_seed, 1, sizeof ox_seed, f) != sizeof ox_seed) { ox_seed[0] = (uint64_t)time(0); ox_seed[1] = (uint64_t)(uintptr_t)&f ^ (uint64_t)clock(); }
+    if (f) fclose(f);
+}
+static inline uint64_t ox_hash_int64_t(int64_t k) { uint64_t x = (uint64_t)k ^ ox_seed[0]; x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u; x = (x ^ (x >> 27)) * 0x94d049bb133111ebu; return x ^ (x >> 31); }
+#define OX_ROT(x, b) (((x) << (b)) | ((x) >> (64 - (b))))
+#define OX_ROUND do { v0 += v1; v1 = OX_ROT(v1, 13) ^ v0; v0 = OX_ROT(v0, 32); v2 += v3; v3 = OX_ROT(v3, 16) ^ v2; v0 += v3; v3 = OX_ROT(v3, 21) ^ v0; v2 += v1; v1 = OX_ROT(v1, 17) ^ v2; v2 = OX_ROT(v2, 32); } while (0)
+static inline uint64_t ox_hash_ox_str(ox_str s) {   /* SipHash-1-3 */
+    uint64_t v0 = ox_seed[0] ^ 0x736f6d6570736575u, v1 = ox_seed[1] ^ 0x646f72616e646f6du, v2 = ox_seed[0] ^ 0x6c7967656e657261u, v3 = ox_seed[1] ^ 0x7465646279746573u, m;
+    int64_t i = 0;
+    for (; s.len - i >= 8; i += 8) { memcpy(&m, s.p + i, 8); v3 ^= m; OX_ROUND; v0 ^= m; }
+    m = 0; memcpy(&m, s.p + i, (size_t)(s.len - i)); m ^= (uint64_t)s.len << 56;
+    v3 ^= m; OX_ROUND; v0 ^= m; v2 ^= 0xff; OX_ROUND; OX_ROUND; OX_ROUND; return v0 ^ v1 ^ v2 ^ v3;
+}
+static inline bool ox_eq_int64_t(int64_t a, int64_t b) { return a == b; }
+static inline bool ox_eq_ox_str(ox_str a, ox_str b) { return ox_str_eq(a, b); }
 static inline int64_t ox_digits(ox_str s, int64_t i) { while (i < s.len && s.p[i] >= '0' && s.p[i] <= '9') i++; return i; }
 static inline const char *ox_scan_float(ox_str s, double *out, int l) {   /* -12, 3.5, 1e9, -2.5e-3; returns what is wrong, or 0 */
     int64_t i = s.len && s.p[0] == '-', j = ox_digits(s, i);
@@ -1035,7 +1125,6 @@ static inline const char *ox_scan_float(ox_str s, double *out, int l) {   /* -12
 static inline double ox_parse_float(ox_str s, int l) { double v; const char *e = ox_scan_float(s, &v, l); if (e) ox_die(e, l); return v; }
 static inline bool ox_is_float(ox_str s) { double v; return !ox_scan_float(s, &v, 0); }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
-#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <conio.h>

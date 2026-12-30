@@ -511,6 +511,19 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn main() { var m: {str: int} = {}\\nlet n = m }'.replace(chr(92)+'n', chr(10)), 'cannot be copied', 1),
+    ('fn main() { let m: {str: int} = {}\\nset(m, "a", 1) }'.replace(chr(92)+'n', chr(10)), 'cannot change', 1),
+    ('fn main() { var m: {str: int} = {}\\nset(m, 1, 1) }'.replace(chr(92)+'n', chr(10)), 'expected str', 1),
+    ('fn main() { var m: {str: int} = {}\\nset(m, "a", "b") }'.replace(chr(92)+'n', chr(10)), 'expected int', 1),
+    ('fn main() { var m: {float: int} = {} }'.replace(chr(92)+'n', chr(10)), 'keys must be int or str', 1),
+    ('fn main() { var m: {int: [int]} = {} }'.replace(chr(92)+'n', chr(10)), 'cannot hold lists or maps', 1),
+    ('struct S { m: {int: int} }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot be a struct field', 1),
+    ('fn main() { var a: [{int: int}] = [] }'.replace(chr(92)+'n', chr(10)), 'cannot be stored in a list', 1),
+    ('fn f() -> {int: int} { }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot return a map', 1),
+    ('fn main() { var m: {str: int} = {}\\nprint(m["a"]) }'.replace(chr(92)+'n', chr(10)), 'use get(', 1),
+    ('fn main() { let m = {} }'.replace(chr(92)+'n', chr(10)), 'with a type', 1),
+    ('fn f(m: {str: int}) { set(m, "a", 1) }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot change', 1),
+    ('fn main() { var m: {str: int} = {}\\nparallel for i in 0..2 { set(m, "a", i) } }'.replace(chr(92)+'n', chr(10)), 'cannot change outer variable', 1),
     ('fn main() { let a = [2, 1]\nsort(a) }', "cannot change", 1),
     ('fn main() { var a: [bool] = [true]\nsort(a) }', "needs a list or array of int, float or str", 1),
     ('fn main() { var a = [2, 1]\nfor x in a { sort(a) } }', "cannot change while 'for'", 1),
