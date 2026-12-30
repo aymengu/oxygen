@@ -614,6 +614,10 @@ BAD = [  # source, expected message, exit code
     ('fn main() { print([][0]) }', 'needs a type', 1),
     ('fn main() { var x: [int] = []\n print(pop(x)) }', 'empty list', 101),
     ('fn main() { var x: [int] = [1]\n print(x[1]) }', 'out of bounds', 101),
+    ('fn main() { var xs = [1]\n xs.push(2) }', 'declare it as a list', 1),
+    ('fn main() { var xs: [int] = []\n xs.append(2) }', "use 'push'", 1),
+    ('fn main() { let xs: [int] = []\n xs.push(2) }', 'cannot change', 1),
+    ('fn main() { print(geo.area(1)) }', 'add import "geo"', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
