@@ -241,6 +241,7 @@ class Gen:
         if is_list(t):
             if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
+            if t[1] in s.enums and s.owns(t[1]): raise Err(line, "a list cannot hold an enum with a list yet")
             name = f"L{len(s.types)}"
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
@@ -251,7 +252,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if isinstance(t, tuple):
             if is_list(t[1]): raise Err(line, "an array cannot hold lists yet")
             e = s.ctype(t[1], line)
-            if s.owns(t[1]): raise Err(line, "an array cannot hold a struct with a list")
+            if s.owns(t[1]): raise Err(line, "an array cannot hold a value with a list")
             if t[2] < 1: raise Err(line, "array size must be at least 1")
             name, size = f"A{len(s.types)}_{t[2]}", s.sizes[t[1]] * t[2]
             body = f"{e} v[{t[2]}];"
@@ -266,7 +267,6 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 fields, total = '', 0
                 for i, pt in enumerate(types):
                     fields += f"{s.ctype(pt, l)} a{i}; "; total += s.sizes[pt]
-                    if s.owns(pt): raise Err(l, f"'{v}': a variant cannot hold a list yet")
                 if types: union += f"struct {{ {fields}}} v_{v}; "
                 size = max(size, total)
             body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
@@ -276,6 +276,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         s.types.append(f"typedef struct {{ {body} }} {name};")
         if s.drops(t) and t in s.enums:
             for fn, arg in (('free', ''), ('retain', 'const ')):
+                if fn == 'retain' and s.owns(t): continue
                 body = ''
                 for tag, (v, types) in enumerate(s.enums[t][0]):
                     calls = ''.join(f"ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&p->u.v_{v}.a{i}); " for i, pt in enumerate(types) if s.drops(pt))
@@ -294,6 +295,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
 
     def owns(s, t):
         """True for types that own memory: lists, and structs holding one. They move and are never copied."""
+        if isinstance(t, str) and t in s.enums: return any(s.owns(pt) for _, types in s.enums[t][0] for pt in types)
         return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
     def has_str(s, t):
         if isinstance(t, tuple): return s.has_str(t[1])
@@ -471,6 +473,10 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if n == f: return t
         raise Err(line, f"{tname(ta)} has no field '{f}'")
 
+    def fresh(s, e):
+        """True if e builds a new value, which can be moved into place."""
+        return e[0] == 'call' or (e[0] == 'var' and e[2] in s.variants)
+
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
         c, vt = s.value(item, later)
@@ -525,11 +531,11 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
-            elif name in s.structs and i < len(hints) and s.owns(hints[i]):
+            elif (name in s.structs or name in s.variants) and i < len(hints) and s.owns(hints[i]):
                 if is_list(hints[i]) and a[0] == 'array': vals.append((s.new_list(hints[i], a[2], line), hints[i]))
                 else:
                     c, t = s.expr(a)
-                    if a[0] != 'call' and s.owns(t): s.no_copy(t, line)
+                    if not s.fresh(a) and s.owns(t): s.no_copy(t, line)
                     vals.append((c, t))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
         if params is not None:
@@ -543,6 +549,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                     s.emit(f"{r}.f_{f} = {s.take(ft, c, line) if s.owns(ft) else c};")
                     if s.counted(ft): s.retain(ft, f"{r}.f_{f}", line)
                 return r, name
+            if name in s.variants and s.owns(s.variants[name][0]):
+                enum, tag, _ = s.variants[name]
+                s.n += 1; r = f"t{s.n}"
+                s.own(enum, r, f"{{ .tag = {tag} }}", line)
+                for i, ((c, t), (_, pt)) in enumerate(zip(vals, params)):
+                    slot = f"{r}.u.v_{name}.a{i}"
+                    s.emit(f"{slot} = {s.take(pt, c, line) if s.owns(pt) else c};")
+                    if s.counted(pt): s.retain(pt, slot, line)
+                return r, enum
             if name in s.variants:
                 enum, tag, _ = s.variants[name]
                 return s.temp(enum, f"{{ .tag = {tag}, .u.v_{name} = {{ {cs} }} }}", line), enum
@@ -665,7 +680,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
-            if s.owns(t) and e[0] != 'call': s.no_copy(t, line)
+            if s.owns(t) and not s.fresh(e): s.no_copy(t, line)
             if t is None: raise Err(line, "nothing to store: that function returns no value")
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
@@ -689,7 +704,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
             if s.owns(lt):
-                if e[0] != 'call': s.no_copy(lt, line)
+                if not s.fresh(e): s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
                 s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
             elif s.counted(lt):
@@ -703,6 +718,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         elif k == 'match':
             c, t = s.expr(st[2])
             if not (isinstance(t, str) and t in s.enums): raise Err(line, f"match needs an enum, not {tname(t)}")
+            if s.owns(t): raise Err(line, "match cannot read an enum with a list yet")
             r = s.temp(t, c, line)   # a copy, so an arm can change the matched variable
             left = [v for v, _ in s.enums[t][0]]
             for n, (l, v, binds, body) in enumerate(st[3]):
@@ -781,8 +797,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             for tag, (v, types) in enumerate(variants):
                 if v in PRIM or v in BUILTINS or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
                     raise Err(line, f"'{v}' is already taken")
-                if any(t not in PRIM and t not in s.structs for t in types):
-                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str or a struct for now")
+                if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
+                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
         for n in s.enums: s.ctype(n, s.enums[n][1])
         for n, (_, line) in s.structs.items():
@@ -793,6 +809,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
+            if ret in s.enums and s.owns(ret): raise Err(line, "a function cannot return an enum with a list yet")
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
         if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
