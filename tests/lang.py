@@ -511,6 +511,9 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn main() { print(float("abc")) }', "not a number", 101),
+    ('fn main() { print(float("1e999")) }', "does not fit in float", 101),
+    ('fn main() { print(is_float(1)) }', "expected str", 1),
     ('fn main() { let a = split("a", "") }', "needs a separator", 101),
     ('fn main() { let a = split("a") }', "takes 2 values", 1),
     ('fn main() { let a = split(1, "a") }', "expected str", 1),

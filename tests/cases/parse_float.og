@@ -1,0 +1,13 @@
+fn main() {
+    for s in ["0", "-12", "3.5", "1e9", "2.5E-3", "1e+2", "1e-999", "11111111111111111111111111111111111111111111111111111111111111111111111111111111.5"] {
+        if is_float(s) { print(float(s)) } else { print("no", s) }
+    }
+    for s in ["", "-", "+5", ".5", "5.", "1e", "1e+", " 1", "1 ", "inf", "nan", "0x10", "1_000", "1.2.3", "1e999"] {
+        if is_float(s) { print("accepted", s) }
+    }
+    var total = 0.0
+    for w in split("1.5 2.25 x", " ") {
+        if is_float(w) { total += float(w) }
+    }
+    print(total)
+}
