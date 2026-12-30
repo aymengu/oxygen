@@ -524,7 +524,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { m: {int: int} }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot be a struct field', 1),
     ('fn main() { var a: [{int: int}] = [] }'.replace(chr(92)+'n', chr(10)), 'cannot be stored in a list', 1),
     ('fn f(m: {int: int}) -> {int: int} { return m }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot return parameter', 1),
-    ('fn main() { var m: {str: int} = {}\\nprint(m["a"]) }'.replace(chr(92)+'n', chr(10)), 'use get(', 1),
+    ('fn main() { var m: {str: int} = {}\\nprint(m["a"]) }'.replace(chr(92)+'n', chr(10)), 'missing key', 101),
     ('fn main() { let m = {} }'.replace(chr(92)+'n', chr(10)), 'with a type', 1),
     ('fn f(m: {str: int}) { set(m, "a", 1) }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot change', 1),
     ('fn main() { var m: {str: int} = {}\\nparallel for i in 0..2 { set(m, "a", i) } }'.replace(chr(92)+'n', chr(10)), 'cannot change outer variable', 1),

@@ -1,0 +1,6 @@
+{"a": 10, "b": 11} 21
+{1: "ANN!", 2: "ANNA"} 65
+42 one two
+{"g": [9], "h": [1, 2]}
+panic: missing key (line 37)
+exit 101
