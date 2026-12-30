@@ -266,7 +266,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 fields, total = '', 0
                 for i, pt in enumerate(types):
                     fields += f"{s.ctype(pt, l)} a{i}; "; total += s.sizes[pt]
-                    if s.drops(pt): raise Err(l, f"'{v}': a variant cannot hold a str or a list yet")
+                    if s.owns(pt): raise Err(l, f"'{v}': a variant cannot hold a list yet")
                 if types: union += f"struct {{ {fields}}} v_{v}; "
                 size = max(size, total)
             body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
@@ -274,7 +274,14 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         else: raise Err(line, f"unknown type '{t}'")
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
         s.types.append(f"typedef struct {{ {body} }} {name};")
-        if s.drops(t):
+        if s.drops(t) and t in s.enums:
+            for fn, arg in (('free', ''), ('retain', 'const ')):
+                body = ''
+                for tag, (v, types) in enumerate(s.enums[t][0]):
+                    calls = ''.join(f"ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&p->u.v_{v}.a{i}); " for i, pt in enumerate(types) if s.drops(pt))
+                    if calls: body += f"if (p->tag == {tag}) {{ {calls}}} "
+                s.types.append(f"static inline void ox_{fn}_{name}({arg}{name} *p) {{ {body}}}")
+        elif s.drops(t):
             if isinstance(t, tuple): parts = [(f"p->v[i]", t[1])]
             else: parts = [(f"p->f_{f}", ft) for f, ft in s.structs[t][0] if s.drops(ft)]
             loop = f"for (int64_t i = 0; i < {t[2]}; i++) " if isinstance(t, tuple) else ""
@@ -290,6 +297,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
     def has_str(s, t):
         if isinstance(t, tuple): return s.has_str(t[1])
+        if t in s.enums: return any(s.has_str(pt) for _, types in s.enums[t][0] for pt in types)
         return t == 'str' or (t in s.structs and any(s.has_str(ft) for _, ft in s.structs[t][0]))
     def counted(s, t):
         """Copyable values holding strings: each copy retains them and releases them when it goes away."""
@@ -758,8 +766,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             for tag, (v, types) in enumerate(variants):
                 if v in PRIM or v in BUILTINS or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
                     raise Err(line, f"'{v}' is already taken")
-                if any(t not in ('int', 'float', 'bool') and t not in s.structs for t in types):
-                    raise Err(line, f"'{v}': a variant can only hold int, float, bool or a struct for now")
+                if any(t not in PRIM and t not in s.structs for t in types):
+                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str or a struct for now")
                 s.variants[v] = (n, tag, types)
         for n in s.enums: s.ctype(n, s.enums[n][1])
         for n, (_, line) in s.structs.items():
