@@ -626,7 +626,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp(t, f"~{c}", line), t
         if k == 'bin':
             op = e[2]
-            a, ta = s.expr(e[3])
+            # for == the left value must stay as it was while the right one is worked out
+            a, ta = s.value(e[3], [e[4]]) if op in ('==', '!=') else s.expr(e[3])
             if op in ('and', 'or'):
                 s.want(ta, 'bool', line, f"'{op}'")
                 r = s.temp('bool', a, line)
@@ -634,7 +635,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 b, tb = s.expr(e[4]); s.want(tb, 'bool', line, f"'{op}'")
                 s.emit(f"{r} = {b}; }}")
                 return r, 'bool'
-            b, tb = s.expr(e[4])
+            if op in ('==', '!=') and is_list(ta) and e[4][0] in ('array', 'repeat'):
+                b, tb = s.new_list(ta, e[4], line), ta   # xs == []
+            else: b, tb = s.expr(e[4])
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
@@ -642,8 +645,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp(ta, f"{'ox_shl' if op == '<<' else 'ox_shr'}({a}, {b}, {line})", line), ta
             if op in ('==', '!='):
                 if ta == 'str': return s.temp('bool', f"{'!' if op == '!=' else ''}ox_str_eq({a}, {b})", line), 'bool'
-                if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
-                return s.temp('bool', f"{a} {op} {b}", line), 'bool'
+                if ta in ('int', 'float', 'bool'): return s.temp('bool', f"{a} {op} {b}", line), 'bool'
+                same = s.temp('bool', 'true', line)
+                s.equal(ta, a, b, same, line)
+                return (same if op == '==' else s.temp('bool', f"!{same}", line)), 'bool'
             if ta == 'str' and op == '+': return s.temp('str', f"ox_concat({a}, {b}, {line})", line, True), 'str'
             if ta == 'str' and PREC[op] == 4: return s.temp('bool', f"ox_str_cmp({a}, {b}) {op} 0", line), 'bool'
             if ta not in ('int','float') or (op == '%' and ta != 'int'):
@@ -764,6 +769,29 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.emit(f"{l}.data = ox_list_alloc({n}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {n};")
         s.emit(f"for (int64_t i = 0; i < {n}; i++) {{ {l}.data[i] = {c};{keep} }}")
 
+    def equal(s, t, a, b, same, line):
+        """Emits C that makes 'same' false if the values a and b of type t differ."""
+        if t in ('int', 'float', 'bool'): s.emit(f"if ({a} != {b}) {same} = false;")
+        elif t == 'str': s.emit(f"if (!ox_str_eq({a}, {b})) {same} = false;")
+        elif isinstance(t, tuple):
+            s.n += 1; i = f"i{s.n}"
+            if is_list(t): s.emit(f"if ({a}.len != {b}.len) {same} = false;")
+            data, count = ('data', f"{a}.len") if is_list(t) else ('v', t[2])
+            s.emit(f"for (int64_t {i} = 0; {same} && {i} < {count}; {i}++) {{")
+            s.equal(t[1], f"{a}.{data}[{i}]", f"{b}.{data}[{i}]", same, line); s.emit("}")
+        elif t in s.structs:
+            for f, ft in s.structs[t][0]: s.equal(ft, f"{a}.f_{f}", f"{b}.f_{f}", same, line)
+        elif t in s.enums:
+            s.emit(f"if ({a}.tag != {b}.tag) {same} = false;")
+            for tag, (v, types) in enumerate(s.enums[t][0]):
+                if not types: continue
+                s.emit(f"if ({same} && {a}.tag == {tag}) {{")
+                for i, pt in enumerate(types):
+                    slot = f"u.v_{v.replace('.', '$')}.a{i}"
+                    s.equal(pt, f"{a}.{slot}", f"{b}.{slot}", same, line)
+                s.emit("}")
+        else: raise Err(line, f"cannot compare {tname(t) if t else 'a call that returns no value'}")
+
     def show(s, t, c, out, line, verb='print', inside=False):
         """Emits C that writes the value c. Inside a list, struct and so on, strings are quoted."""
         def text(x): s.emit(f'fputs("{x}", {out});')
@@ -869,6 +897,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     c, t = s.expr(a)
                     if not s.fresh(a) and s.owns(t): s.no_copy(t, line)
                     vals.append((c, t))
+            elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
+                vals.append((s.new_list(hints[i], a, line), hints[i]))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")

@@ -1,0 +1,9 @@
+6 0 20 2
+true false true false false
+false
+true false
+true true true
+true false false true true
+true false
+false P(0, "n")
+exit 0
