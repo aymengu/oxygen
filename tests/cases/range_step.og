@@ -1,0 +1,27 @@
+let BACK = -3
+
+fn main() {
+    for i in 0..10 step 3 { write(i); write(" ") }
+    for i in 10..0 step BACK { write(i); write(" ") }
+    for i in 3..-1 step -1 { write(i); write(" ") }
+    for i in 0..5 step -1 { write("never") }
+    for i in 5..0 { write("never") }
+    print("")
+    var seen: [int] = []
+    for i in 0..20 step 2 {
+        if i == 4 { continue }
+        if i == 10 { break }
+        push(seen, i)
+    }
+    print(seen)
+    for i in 9223372036854775800..9223372036854775807 step 5 { print(i) }
+    for i in -9223372036854775800..-9223372036854775807 - 1 step -5 { print(i) }
+    var step = 2
+    for i in 0..6 step step {
+        step = 100
+        write(i)
+    }
+    print("")
+    var zero = 0
+    for i in 0..3 step zero { }
+}
