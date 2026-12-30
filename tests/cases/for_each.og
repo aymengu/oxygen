@@ -1,0 +1,39 @@
+struct Bag { name: str, items: [int] }
+
+fn words() -> [str] {
+    var out: [str] = []
+    push(out, "a" + "b")
+    push(out, "c" + "d")
+    return out
+}
+
+fn first_long(xs: [str]) -> str {
+    for x in xs {
+        if len(x) > 1 { return x }
+    }
+    return ""
+}
+
+fn main() {
+    var bags: [Bag] = [Bag("x" + "y", [1, 2]), Bag("z", [3])]
+    var total = 0
+    for b in bags {
+        write(b.name, ":")
+        for v in b.items {
+            total += v
+            write(" ", v)
+        }
+        print()
+    }
+    print(total)
+    for w in words() { print(w) }
+    let ws = words()
+    print(first_long(ws))
+    for n in [10, 20, 30] {
+        if n == 20 { continue }
+        if n == 30 { break }
+        print(n)
+    }
+    push(bags, Bag("after", []))   // the list can change again once the loop is over
+    print(len(bags))
+}

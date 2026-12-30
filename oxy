@@ -135,7 +135,7 @@ class Parser:
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
             n = s.name(); s.need('in'); a = s.expr()
-            if not s.eat('..'): raise Err(line, "'for' needs a range: for i in 0..len(xs)")
+            if not s.eat('..'): return ('each', line, n, a, s.block())
             b = s.expr()
             return ('for', line, n, a, b, s.block())
         if s.eat('parallel'):
@@ -246,7 +246,7 @@ class Gen:
         s.ui = False
         s.serial = serial_functions(fns)
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
-        s.reading = set()   # variables a match is borrowing from: they cannot change
+        s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
 
     def ctype(s, t, line):
         if t is None: return 'void'
@@ -671,7 +671,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             t, mut, c = s.lookup(e[2], line)
             if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
                 raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
-            if e[2] in s.reading: raise Err(line, f"'{e[2]}' cannot change while 'match' is reading it")
+            if e[2] in s.reading: raise Err(line, f"'{e[2]}' cannot change while '{s.reading[e[2]]}' is reading it")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
@@ -758,7 +758,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             # One with a list cannot be copied: this is a borrow, and the variable is locked until the match ends.
             r = s.temp(t, c, line)
             was = s.reading
-            if s.owns(t) and root_name(st[2]): s.reading = was | {root_name(st[2])}
+            if s.owns(t) and root_name(st[2]): s.reading = {**was, root_name(st[2]): 'match'}
             left = [v for v, _ in s.enums[t][0]]
             for n, (l, v, binds, body) in enumerate(st[3]):
                 if v not in left:
@@ -793,6 +793,24 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             s.scopes.append({}); s.declare(n, 'int', False, line)
             s.emit(f"for (int64_t o_{n} = {lo}; o_{n} < {hi}; o_{n}++) {{")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
+        elif k == 'each':
+            _, _, n, seq, body = st
+            c, t = s.expr(seq)
+            if not isinstance(t, tuple):
+                raise Err(line, f"'for' needs a range (0..n), a list or an array, not {tname(t)}")
+            # the elements are borrowed, so the list or array is locked until the loop ends
+            was = s.reading
+            if root_name(seq): s.reading = {**was, root_name(seq): 'for'}
+            data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
+            s.n += 1; i = f"t{s.n}"
+            s.scopes.append({})
+            ref = s.byref(t[1], line)   # large values and lists stay where they are
+            s.declare(n, t[1], False, line, ref)
+            star, amp = ('*', '&') if ref else ('', '')
+            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{")
+            s.emit(f"__attribute__((unused)) {s.ctype(t[1], line)} {star}o_{n} = {amp}{data}[{i}];")
+            s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
+            s.reading = was
         elif k == 'parallel':
             _, _, n, a, b, sums, body = st
             if s.par: raise Err(line, "parallel loops cannot be nested")
