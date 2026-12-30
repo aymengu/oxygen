@@ -139,6 +139,12 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
 
+`sort_by(xs, key)` sorts a `var` list or array of anything by a key: `key` is the name of your own function that takes one item and returns an int, float or str. Items with equal keys keep their order, and `key` is called once for each item.
+
+    fn age(p: Person) -> int { return p.age }
+
+    sort_by(people, age)        // or people.sort_by(age)
+
 `sum(xs)` adds up a list or array of int or float (0 when empty; an int sum panics on overflow). `min(xs)` and `max(xs)` with one value give the smallest or largest item, and panic when there are none. Your own function with one of these names is used instead.
 
 `contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array of int, float, str or bool has the value `x`.

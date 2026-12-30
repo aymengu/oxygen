@@ -681,7 +681,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'reverse', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
@@ -1076,6 +1076,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
             s.emit(f"if ({count} > 1) qsort({data}, (size_t){count}, sizeof *{data}, ox_cmp_{PRIM[t[1]]});")
             return '', None
+        if name == 'sort_by' and s.builtin(name): return s.sort_by(line, args)
         if name == 'reverse' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'reverse' takes 1 value")
             l, t = s.lvalue(args[0])
@@ -1322,7 +1323,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1723,6 +1724,35 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.block(body)
         s.emit("}")
 
+    def sort_by(s, line, args):
+        """sort_by(xs, key): key is the name of a function from one item to an int, float or str.
+        Each key is worked out once, and items with equal keys keep their order."""
+        if len(args) != 2: raise Err(line, "'sort_by' takes a list or array and the name of a function")
+        f = key_name(args[1])
+        if f not in s.fns: raise Err(line, "sort_by() needs the name of a function as its second value, as in sort_by(people, age)" + (did_you_mean(f, s.fns) if f else ''))
+        if s.par and f in s.serial: raise Err(line, f"'{f}' calls {s.serial[f]}(), which is not allowed inside a parallel loop")
+        l, t = s.lvalue(args[0])
+        if not isinstance(t, tuple): raise Err(line, f"sort_by() needs a list or array, not {tname(t)}")
+        params, key = s.fns[f][0], s.fns[f][1]
+        if len(params) != 1 or params[0][1] != t[1] or s.var_params[f]:
+            raise Err(line, f"'{f}' must take one {tname(t[1])} (not 'var') to be the key in sort_by()")
+        if key not in ('int', 'float', 'str'): raise Err(line, f"'{f}' must return int, float or str to be the key in sort_by()")
+        data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
+        s.n += 1; k, old, i, n = (f"{x}{s.n}" for x in ('keys', 'old', 'i', 'n'))
+        item = f"{'&' if s.byref(t[1], line) else ''}{data}[{i}]"
+        ck = PRIM[key]
+        s.emit(f"if ({count} > 1) {{")
+        s.emit(f"int64_t {n} = {count};")
+        s.emit(f"ox_key_{ck} *{k} = ox_list_alloc({n}, sizeof *{k}, {line});")
+        s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{ {k}[{i}].key = fn_{f.replace('.', '$')}({item}); {k}[{i}].at = {i}; }}")
+        s.emit(f"qsort({k}, (size_t){n}, sizeof *{k}, ox_by_{ck});")
+        s.emit(f"__typeof__(*{data}) *{old} = ox_list_alloc({n}, sizeof *{old}, {line});")
+        s.emit(f"memcpy({old}, {data}, (size_t){n} * sizeof *{old});")
+        drop = f" ox_free_ox_str(&{k}[{i}].key);" if key == 'str' else ''
+        s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{ {data}[{i}] = {old}[{k}[{i}].at];{drop} }}")
+        s.emit(f"free({old}); free({k});"); s.emit("}")
+        return '', None
+
     def std_types(s):
         """Adds FileRead or FileWrite, only to a program that calls try_read_file or try_write_file, so others stay free to use these names."""
         added = set()
@@ -1800,6 +1830,8 @@ def qualify(node, prefix, local, kind):
     if isinstance(node, list): return [qualify(x, prefix, local, kind) for x in node]
     if not isinstance(node, tuple): return node
     if len(node) == 4 and node[0] == 'call' and node[2] in local[0]: node = ('call', node[1], prefix + node[2], node[3])
+    if len(node) == 4 and node[0] == 'call' and node[2] == 'sort_by' and len(node[3]) == 2 and node[3][1][0] == 'var' and node[3][1][2] in local[0]:
+        node = (*node[:3], [node[3][0], ('var', node[3][1][1], prefix + node[3][1][2])])
     if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
     if len(node) == 4 and node[0] == 'match':
         arms = [(l, (prefix + v if v in local[0] else v) if isinstance(v, str) else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
@@ -1877,9 +1909,16 @@ def breaks(body):
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
 SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','exit','eprint', *UI}
 
+def key_name(e):
+    """The function named by sort_by's second value, written f or file.f."""
+    if e[0] == 'var': return e[2]
+    if e[0] == 'field' and e[2][0] == 'var': return f"{e[2][2]}.{e[3]}"
+
 def called(node):
     """Names of everything called anywhere inside an AST node."""
-    if isinstance(node, tuple) and node and node[0] == 'call': yield node[2]
+    if isinstance(node, tuple) and node and node[0] == 'call':
+        yield node[2]
+        if node[2] == 'sort_by' and len(node[3]) == 2 and key_name(node[3][1]): yield key_name(node[3][1])
     if isinstance(node, (tuple, list)):
         for x in node: yield from called(x)
 
@@ -2128,6 +2167,9 @@ static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); 
 static int ox_cmp_int64_t(const void *a, const void *b) { int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return (x > y) - (x < y); }
 static int ox_cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; if (isnan(x) || isnan(y)) return !!isnan(x) - !!isnan(y); return (x > y) - (x < y); }
 static int ox_cmp_ox_str(const void *a, const void *b) { return ox_str_cmp(*(const ox_str *)a, *(const ox_str *)b); }
+#define OX_BY(T) typedef struct { T key; int64_t at; } ox_key_##T; \
+    static int ox_by_##T(const void *a, const void *b) { const ox_key_##T *x = a, *y = b; int c = ox_cmp_##T(&x->key, &y->key); return c ? c : (x->at > y->at) - (x->at < y->at); }
+OX_BY(int64_t) OX_BY(double) OX_BY(ox_str)
 static uint64_t ox_seed[2];
 static void ox_seed_init(void) {   /* a new seed each run, so outside input cannot be chosen to collide */
     FILE *f = fopen("/dev/urandom", "rb");
