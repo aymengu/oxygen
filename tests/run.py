@@ -12,7 +12,7 @@ def output(src):
     return r.stdout + r.stderr + f"exit {r.returncode}\n"
 
 failed = 0
-for src in sorted(glob.glob("tests/cases/*.og")):
+for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.og")):
     src = src.replace("\\", "/")
     ok = output(src) == open(src[:-3] + ".out").read()
     print("PASS" if ok else "FAIL", src)

@@ -1,0 +1,20 @@
+import "deep"
+
+fn find(x: int) -> int { return deep.twice(x) }
+fn square(x: int) -> int { return x * x }
+fn sum_squares(xs: [int]) -> int {
+    var t = 0
+    for x in xs { t += square(x) }
+    return t
+}
+fn add(var xs: [int], v: int) { push(xs, find(v)) }
+fn words(s: str) -> {str: int} {
+    var m: {str: int} = {}
+    for w in split(s, " ") { set(m, w, find_pos(s, w)) }
+    return m
+}
+fn find_pos(s: str, w: str) -> int { return find(len(w)) }
+fn at(i: int) -> int {
+    let a = [1, 2, 3]
+    return a[i]
+}

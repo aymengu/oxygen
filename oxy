@@ -13,8 +13,10 @@ TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=',',','and','or','not','(','[','{','.','->'}
 
-def lex(src):
-    out, pos, line, depth = [], 0, 1, []
+SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is the one being compiled
+
+def lex(src, start=1):
+    out, pos, line, depth = [], 0, start, []
     while pos < len(src):
         m = TOKEN.match(src, pos)
         if not m:
@@ -50,7 +52,7 @@ class Map(str):
 def is_map(t): return isinstance(t, Map)
 
 class Parser:
-    def __init__(s, toks): s.t, s.i, s.var_params, s.enums, s.consts = toks, 0, {}, {}, {}
+    def __init__(s, toks): s.t, s.i, s.var_params, s.enums, s.consts, s.imports = toks, 0, {}, {}, {}, {}
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -78,7 +80,13 @@ class Parser:
         s.skip()
         while s.kind() != 'eof':
             line = s.line()
-            if s.eat('let'):
+            if s.peek() == 'import':
+                s.next()
+                if structs or fns or s.enums or s.consts: raise Err(line, "put every 'import' at the top of the file")
+                if s.kind() != 'str' or not re.fullmatch(r'"[A-Za-z_]\w*"', s.peek()):
+                    raise Err(line, 'write import "name" to load name.og from the same folder')
+                s.imports[s.next()[1:-1]] = line
+            elif s.eat('let'):
                 n = s.name()
                 ty = s.type() if s.eat(':') else None
                 s.need('=')
@@ -276,6 +284,8 @@ class Parser:
                 s.need(']')
         else:
             n = s.name()
+            if n in s.imports and s.peek() == '.' and [t[0] for t in s.t[s.i+1:s.i+2]] == ['name'] and s.t[s.i+2][1] == '(':
+                s.next(); n += '.' + s.next()   # a function of an imported file
             if s.eat('('):
                 args = []
                 while not s.eat(')'):
@@ -288,7 +298,11 @@ class Parser:
                 l, i = s.line(), s.expr()
                 e = ('slice', l, e, i, s.expr()) if s.eat('..') else ('index', l, e, i)
                 s.need(']')
-            elif s.eat('.'): e = ('field', s.line(), e, s.name())
+            elif s.eat('.'):
+                e = ('field', s.line(), e, s.name())
+                if s.peek() == '(':
+                    hint = f', or add import "{e[2][2]}" at the top' if e[2][0] == 'var' else ''
+                    raise Err(s.line(), f"there are no methods: write {e[3]}(x, ...){hint}")
             else: return e
 
 # ---------- type checker + C generator ----------
@@ -760,12 +774,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
-            if ret is None: s.emit(f"fn_{name}({cs});"); return '', None
+            if ret is None: s.emit(f"fn_{name.replace('.', '$')}({cs});"); return '', None
             if s.owns(ret):
                 s.n += 1; r = f"t{s.n}"
-                s.own(ret, r, f"fn_{name}({cs})", line)
+                s.own(ret, r, f"fn_{name.replace('.', '$')}({cs})", line)
                 return r, ret
-            return s.temp(ret, f"fn_{name}({cs})", line, True), ret
+            return s.temp(ret, f"fn_{name.replace('.', '$')}({cs})", line, True), ret
         if name in ('write', 'key', 'sleep', 'random', 'clear', 'home'):
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
             count = 0 if name in ('key', 'clear', 'home') else 1
@@ -1168,21 +1182,68 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
-            protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
+            protos.append(f"static {s.ctype(ret, line)} fn_{n.replace('.', '$')}({ps})")
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
         if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
-        for proto, (n, (params, ret, body, line)) in zip(protos, s.fns.items()):
+        everything = s.fns, s.structs, s.enums, s.variants, s.consts
+        for proto, (n, (params, ret, body, line)) in zip(protos, list(s.fns.items())):
             s.ret, s.scopes = ret, [{}]
+            s.fns, s.structs, s.enums, s.variants, s.consts = everything
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {}, {}, {}, {}
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
                 if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
                 s.emit("ox_die(\"unreachable\", 0);")
             s.emit("}")
+        s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
+
+def qualify(node, prefix, local):
+    """Inside an imported file, a call to one of its own functions gets the file's name in front."""
+    if isinstance(node, list): return [qualify(x, prefix, local) for x in node]
+    if not isinstance(node, tuple): return node
+    if len(node) == 4 and node[0] == 'call' and node[2] in local: node = ('call', node[1], prefix + node[2], node[3])
+    return tuple(qualify(x, prefix, local) for x in node)
+
+def load(path, files):
+    """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
+    fns, var_params, loaded = {}, {}, {}
+    folder = os.path.dirname(path)
+    main_name = os.path.splitext(os.path.basename(path))[0]
+    def parse(file, module, loading):
+        with open(file, encoding='utf-8-sig') as f:
+            try: src = f.read()
+            except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
+        files.append((file, src))
+        parser = Parser(lex(src, (len(files) - 1) * SPAN + 1))
+        structs, own = parser.program()
+        for name, line in parser.imports.items():
+            if name == (module or main_name): raise Err(line, "a file cannot import itself")
+            if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
+            if name in loaded: continue
+            other = (folder + '/' if folder else '') + name + '.og'
+            if not os.path.isfile(other): raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
+            loaded[name] = True
+            parse(other, name, loading | {name})
+        if module is None:
+            fns.update(own); var_params.update(parser.var_params)
+            return structs, parser
+        for kind, found in (('struct', structs), ('enum', parser.enums), ('let', parser.consts)):
+            for name, entry in found.items():
+                raise Err(entry[-1], f"an imported file can only hold functions for now, not '{kind} {name}'")
+        for name, (params, ret, body, line) in own.items():
+            if name in BUILTINS: raise Err(line, f"'{name}' is a built-in")
+            for t in [ret, *(t for _, t in params)]:
+                while isinstance(t, tuple): t = t[1]
+                if t is not None and not is_map(t) and t not in PRIM: raise Err(line, f"unknown type '{t}' (an imported file cannot use structs or enums yet)")
+            fns[f"{module}.{name}"] = (params, ret, qualify(body, module + '.', own), line)
+            var_params[f"{module}.{name}"] = parser.var_params[name]
+    structs, parser = parse(path, None, {main_name})
+    return structs, fns, var_params, parser.enums, parser.consts
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""
@@ -1212,7 +1273,8 @@ def serial_functions(fns):
         for n, names in calls.items():
             if n in found: continue
             for c in names:
-                why = c if c in SERIAL and c not in fns else found.get(c)   # write_file may be the program's own
+                if '.' in n and '.' not in c: why = c if c in SERIAL else None   # an imported file sees only built-ins and imports
+                else: why = c if c in SERIAL and c not in fns else found.get(c)   # write_file may be the program's own
                 if why: found[n], more = why, True; break
     return found
 
@@ -1243,7 +1305,7 @@ static inline int ox_str_cmp(ox_str x, ox_str y) {   /* by bytes; a prefix comes
     return c ? c : (x.len > y.len) - (x.len < y.len);
 }
 static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
-static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
+static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
 OX_OP(ox_add, __builtin_add_overflow)
 OX_OP(ox_sub, __builtin_sub_overflow)
@@ -1500,16 +1562,19 @@ def main():
     if rest[:1] == ['--']: rest = rest[1:]
     if rest and cmd != 'run': sys.exit(f"oxy: unexpected argument '{rest[0]}'")
     if not path.endswith('.og'): sys.exit("oxy: source files end in .og")
+    files = []
     try:
-        with open(path, encoding='utf-8-sig') as f: src = f.read()
-        parser = Parser(lex(src))
-        code = Gen(*parser.program(), parser.var_params, parser.enums, parser.consts).program()
+        program = load(path, files)
+        code = Gen(*program).program()
+        names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
+        code = f"static const char *const ox_files[] = {{{names}}};\n" + code
     except OSError as x: sys.exit(f"oxy: {x}")
-    except UnicodeDecodeError: sys.exit(f"oxy: {path}: not a UTF-8 text file")
     except Err as x:
+        number, line = divmod(x.line, SPAN)
+        file, src = files[number]
         lines = src.split('\n')
-        shown = f"\n    {lines[x.line - 1].strip()}" if 0 < x.line <= len(lines) else ""
-        sys.exit(f"{path}:{x.line}: error: {x.msg}{shown}")
+        shown = f"\n    {lines[line - 1].strip()}" if 0 < line <= len(lines) else ""
+        sys.exit(f"{file}:{line}: error: {x.msg}{shown}")
     except RecursionError: sys.exit(f"oxy: {path}: an expression or block is nested too deeply; split it up")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)

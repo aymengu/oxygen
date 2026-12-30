@@ -1,0 +1,3 @@
+tests/cases/import_cycle/other.og:1: error: 'main' and 'other' import each other
+    import "main"
+exit 1
