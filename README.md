@@ -24,7 +24,7 @@ On Windows, without a C compiler:
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `break`, `continue`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, int, float, sqrt, key, sleep, random, clear, home, push, pop
-- Structs and arrays are copied on assignment and when passed to functions
+- Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Lists and changeable parameters
     var xs: [int] = [1, 2]
@@ -41,7 +41,9 @@ A list is freed when its variable goes out of scope. A function can return a lis
         return out
     }
 
-You can return a local list, a literal or another function's result, but not a parameter. Lists cannot yet be copied, or stored in structs or arrays.
+You can return a local list, a literal or another function's result, but not a parameter. Lists cannot yet be copied or stored in arrays.
+
+A struct can have list fields. Such a struct is never copied: `let c = b` is an error, but you can pass it to functions, change it through a `var` parameter, or assign it a newly built one. It cannot yet be returned from a function or put in a list or array.
 A variable passed to a `var` parameter cannot also appear in another argument of the same call.
 
 ## Window UI (Windows only)

@@ -216,6 +216,7 @@ class Gen:
         if is_list(t):
             if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
+            if s.owns(t[1]): raise Err(line, "a list cannot hold a struct with a list yet")
             name = f"L{len(s.types)}"
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
@@ -226,19 +227,28 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         if isinstance(t, tuple):
             if is_list(t[1]): raise Err(line, "an array cannot hold lists yet")
             e = s.ctype(t[1], line)
+            if s.owns(t[1]): raise Err(line, "an array cannot hold a struct with a list")
             if t[2] < 1: raise Err(line, "array size must be at least 1")
             name, size = f"A{len(s.types)}_{t[2]}", s.sizes[t[1]] * t[2]
             body = f"{e} v[{t[2]}];"
         elif t in s.structs:
             fields, l = s.structs[t]; name = 's_' + t; body, size = '', 0
             for f, ft in fields:
-                if is_list(ft): raise Err(l, "a struct cannot hold a list yet")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         else: raise Err(line, f"unknown type '{t}'")
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB in v0.2)")
         s.types.append(f"typedef struct {{ {body} }} {name};")
+        if s.owns(t):
+            frees = ''.join(f"ox_free_{s.ctype(ft, line)}(&p->f_{f}); " for f, ft in s.structs[t][0] if s.owns(ft))
+            s.types.append(f"static inline void ox_free_{name}({name} *p) {{ {frees}}}")
         s.done[t], s.sizes[t] = name, size
         return name
+
+    def owns(s, t):
+        """True for types that own memory: lists, and structs holding one. They move and are never copied."""
+        return is_list(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
+    def no_copy(s, t, line):
+        raise Err(line, "lists cannot be copied" if is_list(t) else f"{t} holds a list and cannot be copied")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line):
@@ -251,7 +261,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         raise Err(line, f"unknown variable '{n}'")
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64
-    def byref(s, t, line): return is_list(t) or s.big(t, line)
+    def byref(s, t, line): return s.owns(t) or s.big(t, line)
     def declare(s, n, t, mut, line, ref=False):
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
@@ -272,11 +282,11 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         c, t = s.expr(e, hint)
         n = root_name(e)
         if t is None or (isinstance(t, str) and t in PRIM) or n is None or not s.changed_by(later, n): return c, t
-        if is_list(t): raise Err(e[1], f"'{n}' is changed by a later value here, and lists cannot be copied")
+        if s.owns(t): raise Err(e[1], f"'{n}' is changed by a later value here, and it cannot be copied")
         return s.temp(t, c, e[1]), t
 
     def own(s, t, name, val, line):
-        """Declare a C variable that owns a list and frees it when it goes out of scope."""
+        """Declare a C variable that owns memory and frees it when it goes out of scope."""
         cl = s.ctype(t, line)
         s.emit(f"__attribute__((unused, cleanup(ox_free_{cl}))) {cl} {name} = {val};")
 
@@ -363,6 +373,15 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 if n == f: return t
         raise Err(line, f"{tname(ta)} has no field '{f}'")
 
+    def new_list(s, t, items, line):
+        """A new list built from a literal, owned by a temporary."""
+        vals = [s.value(x, items[i+1:]) for i, x in enumerate(items)]
+        for _, vt in vals: s.want(vt, t[1], line, "list item")
+        s.n += 1; r = f"t{s.n}"
+        s.own(t, r, "{0}", line)
+        for c, _ in vals: s.emit(f"ox_push_{s.ctype(t, line)}(&{r}, {c});")
+        return r
+
     def call(s, e):
         _, line, name, args = e
         if name in s.structs:
@@ -389,11 +408,23 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
+            elif name in s.structs and i < len(hints) and s.owns(hints[i]):
+                if is_list(hints[i]) and a[0] == 'array': vals.append((s.new_list(hints[i], a[2], line), hints[i]))
+                else:
+                    c, t = s.expr(a)
+                    if a[0] != 'call' and s.owns(t): s.no_copy(t, line)
+                    vals.append((c, t))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
             cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
+            if name in s.structs and s.owns(name):
+                s.n += 1; r = f"t{s.n}"
+                s.own(name, r, "{0}", line)
+                for (c, t), (f, ft) in zip(vals, params):
+                    s.emit(f"{r}.f_{f} = {s.take(ft, c, line) if s.owns(ft) else c};")
+                return r, name
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
@@ -498,11 +529,11 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
-            if is_list(t) and e[0] != 'call': raise Err(line, "lists cannot be copied")
+            if s.owns(t) and e[0] != 'call': s.no_copy(t, line)
             if t is None: raise Err(line, "nothing to store: that function returns no value")
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
-            if is_list(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
+            if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
         elif k == 'assign':
             _, _, target, op, e = st
@@ -518,8 +549,8 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
-            if is_list(lt):
-                if e[0] != 'call': raise Err(line, "lists cannot be copied")
+            if s.owns(lt):
+                if e[0] != 'call': s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
                 s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
             else: s.emit(f"{l} = {v};")
@@ -570,14 +601,10 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 s.want(None, s.ret, line, "return"); s.emit("return;")
             elif is_list(s.ret):
                 e = st[2]
-                if e[0] == 'array':   # a literal: build a new list
-                    s.n += 1; r = f"t{s.n}"
-                    items = [s.value(x, e[2][i+1:]) for i, x in enumerate(e[2])]
-                    for _, t in items: s.want(t, s.ret[1], line, "list item")
-                    s.own(s.ret, r, "{0}", line)
-                    for c, _ in items: s.emit(f"ox_push_{s.ctype(s.ret, line)}(&{r}, {c});")
+                if e[0] == 'array': r = s.new_list(s.ret, e[2], line)   # a literal: build a new list
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
+                    if e[0] not in ('var', 'call'): s.no_copy(t, line)
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': lists cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
@@ -590,6 +617,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         protos = []
         for n, (params, ret, body, line) in s.fns.items():
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
+            if not is_list(ret) and s.owns(ret): raise Err(line, "a function cannot return a struct holding a list yet")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")

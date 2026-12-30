@@ -60,7 +60,41 @@ fn made() {
     }
     print(i)
 }
+struct Bag { items: [int]
+  n: int }
+struct Outer { bag: Bag
+  tag: int }
+fn size(b: Bag) -> int { return len(b.items) + b.n }
+fn add(var b: Bag, v: int) { push(b.items, v) }
+fn reset(var b: Bag) { b = Bag([0], 0) }
+fn bags() {
+    var b = Bag([1, 2], 10)
+    push(b.items, 3)
+    add(b, 4)
+    b.items[0] = 9
+    print(size(b), b.items[0], pop(b.items), len(b.items))
+    b.items = range(b.items[0])
+    print(len(b.items), size(Bag(chain(), 1)), len(Bag([], 0).items))
+    b = Bag(range(len(b.items)), 2)
+    var o = Outer(Bag([5], 1), 7)
+    add(o.bag, 6)
+    o.bag = Bag(pair(1), o.tag)
+}
+fn more() {
+    var o = Outer(Bag([5], 1), 7)
+    add(o.bag, 6)
+    reset(o.bag)
+    print(size(o.bag), size(Outer(Bag([1, 1], 1), 0).bag))
+    for i in 0..5 {
+        let t = Outer(Bag(range(i), i), i)
+        if i == 1 { continue }
+        if i == 3 { break }
+    }
+    Bag([1], 1)
+}
 fn main() {
+    bags()
+    more()
     made()
     var x = 1
     print(x + bump(x), x)
@@ -77,7 +111,7 @@ fn main() {
     ps[0].y = 9
     print(ps[0].y, ps[1].x, scoped(10))
 }
-''', "6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
+''', "14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -90,7 +124,16 @@ BAD = [  # source, expected message, exit code
     ('fn f(a: [int]) -> [int] { return a }\nfn main() { }', 'cannot return parameter', 1),
     ('fn f(var a: [int]) -> [int] { return a }\nfn main() { }', 'cannot return parameter', 1),
     ('fn f() -> [int] { return [1.5] }\nfn main() { }', 'list item', 1),
-    ('struct S { a: [int] }\nfn main() { }', 'cannot hold a list', 1),
+    ('struct S { a: [int] }\nfn main() { let a = S([1])\n let b = a }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var a = S([1])\n var b = S([])\n a = b }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [int] = []\n let a = S(x) }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { let a = S([1])\n let x = a.a }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn f(s: S) -> [int] { return s.a }\nfn main() { }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn f() -> S { return S([]) }\nfn main() { }', 'cannot return a struct', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [S] = [] }', 'cannot hold a struct', 1),
+    ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a struct', 1),
+    ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
+    ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
     ('fn main() { var x: [int] = []\n print(pop(x)) }', 'empty list', 101),
     ('fn main() { var x: [int] = [1]\n print(x[1]) }', 'out of bounds', 101),
