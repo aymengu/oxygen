@@ -1,0 +1,2 @@
+fn min(a: str) -> str { return "mine " + a }
+fn main() { print(min("x")) }

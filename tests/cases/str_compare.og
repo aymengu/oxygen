@@ -1,0 +1,8 @@
+fn main() {
+    print("a" < "b", "b" < "a", "ab" < "abc", "abc" <= "abc", "Z" > "a", "" >= "")
+    var best = ""
+    for w in split("pear apple zoo fig", " ") {
+        if w > best { best = w + "" }
+    }
+    print(best, best[0..2] < best)
+}

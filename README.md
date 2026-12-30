@@ -25,7 +25,7 @@ On Windows, without a C compiler:
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -45,6 +45,10 @@ On Windows, without a C compiler:
     var total = 0
     while not eof() { total += int(input()) }
     print(total)
+
+`abs(x)`, `min(a, b)` and `max(a, b)` work on int or float; both values of `min` and `max` must have the same type. `abs` of the smallest int panics with `integer overflow`. With floats, `min` and `max` ignore a NaN if the other value is a number. If your program defines its own function with one of these names, that one is used instead.
+
+`<`, `<=`, `>` and `>=` also compare strings, in the same byte order as `sort`.
 
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
 
