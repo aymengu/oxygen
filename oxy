@@ -7,7 +7,7 @@ class Err(Exception):
 
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
- |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
+ |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
@@ -21,7 +21,7 @@ def lex(src):
             c = src[pos]
             hint = {'&': "write 'and', not '&&'", '|': "write 'or', not '||'", '!': "write 'not', not '!'",
                     "'": 'strings use double quotes', '#': 'comments start with //',
-                    '"': 'the string is not closed, or has an escape other than \\n \\t \\" \\\\'}.get(c)
+                    '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
             raise Err(line, f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
         pos, k, v = m.end(), m.lastgroup, m.group()
         if k == 'ws': continue
@@ -782,7 +782,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if t not in ('int', 'float'): raise Err(line, f"pow() needs int or float, not {tname(t)}")
             if dt != t: raise Err(line, f"'pow' needs matching types, got {tname(t)} and {tname(dt)}")
             return s.temp(t, f"ox_pow({c}, {d}, {line})" if t == 'int' else f"pow({c}, {d})", line), t
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim'})]))
+        if name == 'write_file' and s.builtin(name):
+            if s.par: raise Err(line, "write_file() is not allowed inside a parallel loop")
+            if len(vals) != 2: raise Err(line, "'write_file' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, "write_file()"); s.want(dt, 'str', line, "write_file()")
+            s.emit(f"ox_write_file({c}, {d}, {line});")
+            return '', None
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1039,7 +1046,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file', *UI}
 
 def called(node):
     """Names of everything called anywhere inside an AST node."""
@@ -1056,7 +1063,7 @@ def serial_functions(fns):
         for n, names in calls.items():
             if n in found: continue
             for c in names:
-                why = c if c in SERIAL else found.get(c)
+                why = c if c in SERIAL and c not in fns else found.get(c)   # write_file may be the program's own
                 if why: found[n], more = why, True; break
     return found
 
@@ -1165,6 +1172,14 @@ static inline ox_str ox_read_file(ox_str path, int l) {
     FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "rb"); free(p);
     if (!f) ox_die("cannot open file", l);
     ox_str s = ox_read(f, EOF, l); fclose(f); return s;
+}
+static inline void ox_write_file(ox_str path, ox_str text, int l) {
+    char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
+    memcpy(p, path.p, (size_t)path.len); p[path.len] = 0;
+    FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "wb"); free(p);
+    if (!f) ox_die("cannot write file", l);
+    bool bad = fwrite(text.p, 1, (size_t)text.len, f) != (size_t)text.len;
+    if (fclose(f) || bad) ox_die("cannot write file", l);
 }
 static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional '-' and digits, nothing else; returns what is wrong, or 0 */
     int64_t i = s.len && s.p[0] == '-', neg = i, r = 0; bool big = false;

@@ -1,0 +1,11 @@
+fn main() {
+    let path = "oxy_write_test.tmp"
+    write_file(path, "first version, longer\n")
+    write_file(path, "a\r\nb\n")
+    let back = read_file(path)
+    print(len(back), back == "a\r\nb\n", trim("\r\n x \r\n"))
+    write_file(path, "")
+    print(len(read_file(path)))
+    write_file("no_such_folder/x.txt", "x")
+    print("not reached")
+}

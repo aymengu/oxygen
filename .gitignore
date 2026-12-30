@@ -11,3 +11,4 @@ bench/*/arrays
 __pycache__/
 bench/structs/structs
 bench/lists/lists
+*.tmp
