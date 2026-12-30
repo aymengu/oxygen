@@ -1031,7 +1031,7 @@ def main():
         if cmd == 'run': exe = os.path.join(d, 'out.exe')
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
-        opt = ['-O2'] if cmd == 'run' else ['-O3']
+        opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' else ['-lm']
