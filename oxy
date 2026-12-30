@@ -242,7 +242,6 @@ class Gen:
         if is_list(t):
             if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
-            if t[1] in s.enums and s.owns(t[1]): raise Err(line, "a list cannot hold an enum with a list yet")
             name = f"L{len(s.types)}"
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
@@ -482,7 +481,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
         c, vt = s.value(item, later)
         s.want(vt, t[1], item[1], "list item")
-        if s.owns(vt) and item[0] != 'call': s.no_copy(vt, item[1])
+        if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
         s.push_c(t, l, c, item[1])
 
     def push_c(s, t, l, c, line):
@@ -512,7 +511,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             n = 2 if name == 'push' else 1
             if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
             if name == 'push': v, vt = s.expr(args[1])
-            if name == 'push' and s.owns(vt) and args[1][0] != 'call': s.no_copy(vt, line)
+            if name == 'push' and s.owns(vt) and not s.fresh(args[1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
             cl = s.ctype(lt, line)
@@ -817,7 +816,6 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
-            if ret in s.enums and s.owns(ret): raise Err(line, "a function cannot return an enum with a list yet")
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
         if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
