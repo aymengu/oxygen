@@ -1,0 +1,38 @@
+struct P { x: int, name: str }
+
+fn bump(var n: int) { n += 1 }
+
+fn main() {
+    var m: {str: int} = {}
+    m["a"] = 1
+    m["b"] = 10
+    m["a"] += 1
+    m["a"] = m["a"] * 5
+    bump(m["b"])
+    print(m, m["a"] + m["b"])
+
+    var names: {int: str} = {}
+    names[1] = "ann"
+    names[2] = names[1] + "a"
+    names[1] += "!"
+    names[2] = names[2]
+    for k in names {
+        names[k] = upper(names[k])
+    }
+    print(names, names[2][0])
+
+    var ps: {str: P} = {}
+    ps["p"] = P(1, "one")
+    ps["p"].x += 41
+    ps["p"].name += " two"
+    print(ps["p"].x, ps["p"].name)
+
+    var groups: {str: [int]} = {}
+    groups["g"] = []
+    push(groups["g"], 3)
+    groups["h"] = [1, 2]
+    groups["g"] = [9]
+    print(groups)
+
+    names[3] += "x"
+}

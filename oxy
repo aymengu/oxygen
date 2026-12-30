@@ -757,10 +757,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'index':
             a, ta = s.expr(e[2], look=True)
             if is_map(ta):
-                if not s.owns(ta.val): raise Err(line, "use get(m, key, fallback) to read a map")
                 s.check_index(e)
                 at = s.map_at(a, ta, e, line)
-                if look: return f"{a}.vals[{at}]", ta.val
+                if look and not (isinstance(ta.val, str) and ta.val in PRIM): return f"{a}.vals[{at}]", ta.val
                 return s.temp(ta.val, f"{a}.vals[{at}]", line), ta.val
             if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
@@ -942,28 +941,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.want(vt, lt[1], line, f"{name}()"); s.push_c(lt, l, v, line, at); return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
-        if name in ('set', 'get', 'has', 'del') and s.builtin(name):
-            n = 2 if name in ('has', 'del') else 3
-            if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
-            if name in ('set', 'del'): m, mt = s.lvalue(args[0])
-            else: m, mt = s.value(args[0], args[1:])
-            if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
-            cl = s.ctype(mt, line)
-            key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
-            if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
-            if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
-            if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
-            new = name == 'set' and is_list(mt.val) and args[2][0] in ('array', 'repeat')
-            v, vt = (s.new_list(mt.val, args[2], line), mt.val) if new else s.value(args[2], [], mt.val)
-            s.want(vt, mt.val, line, f"value of {name}()")
-            if name == 'set':
-                if s.owns(vt) and not new and not s.fresh(args[2]): s.no_copy(vt, line)
-                s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});")
-                if s.owns(vt): s.emit(f"{v} = ({s.ctype(vt, line)}){{0}};")   # moved into the map
-                return '', None
-            s.n += 1; at = f"t{s.n}"
-            s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
-            return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
+        if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
         if name == 'sort' and s.builtin('sort'):
             if len(args) != 1: raise Err(line, "'sort' takes 1 value")
             l, t = s.lvalue(args[0])
@@ -1192,6 +1170,29 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'int': return s.temp('int', f"ox_int({c}, {line})", line), 'int'
         return s.temp('float', f"sqrt({c})", line), 'float'
 
+    def map_call(s, name, line, args):
+        n = 2 if name in ('has', 'del') else 3
+        if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
+        if name in ('set', 'del'): m, mt = s.lvalue(args[0])
+        else: m, mt = s.value(args[0], args[1:])
+        if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
+        cl = s.ctype(mt, line)
+        key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
+        if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
+        if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
+        if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
+        new = name == 'set' and is_list(mt.val) and args[2][0] in ('array', 'repeat')
+        v, vt = (s.new_list(mt.val, args[2], line), mt.val) if new else s.value(args[2], [], mt.val)
+        s.want(vt, mt.val, line, f"value of {name}()")
+        if name == 'set':
+            if s.owns(vt) and not new and not s.fresh(args[2]): s.no_copy(vt, line)
+            s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});")
+            if s.owns(vt): s.emit(f"{v} = ({s.ctype(vt, line)}){{0}};")   # moved into the map
+            return '', None
+        s.n += 1; at = f"t{s.n}"
+        s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
+        return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
+
     def lvalue(s, e, inside=False):
         """inside: only something within one of e's entries changes, not which entries it has."""
         k, line = e[0], e[1]
@@ -1212,7 +1213,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             a, ta = s.lvalue(e[2], e[2][0] == 'var' and is_map(s.lookup(e[2][2], line)[0]))
             if ta == 'str': raise Err(line, "a string cannot be changed")
             if is_map(ta):
-                if not s.owns(ta.val): raise Err(line, "use set(m, key, value) to change a map")
                 s.check_index(e)
                 at = s.map_at(a, ta, e, line)
                 return f"{a}.vals[{at}]", ta.val
@@ -1309,10 +1309,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 for c in vals: s.emit(f"ox_append(&{l}, {c}, {line});")
                 return
             if op:
-                if target[0] == 'index' and is_map(s.place_type(target[2])): raise Err(line, "use set(m, key, value) to change a map")
                 target = s.once(target)   # the target is read and then written: run its indexes only once
                 e = ('bin', line, op, target, e)
-            if target[0] == 'index' and is_map(s.place_type(target[2])): raise Err(line, "use set(m, key, value) to change a map")
+            # m[k] = v adds or replaces, like set(). While a loop is reading the keys of m, it only replaces.
+            if (not op and target[0] == 'index' and target[2][0] == 'var' and is_map(s.lookup(target[2][2], line)[0])
+                    and s.reading.get(target[2][2]) != 'keys'):
+                s.map_call('set', line, [target[2], target[3], e])
+                return
             new = s.literal_for(target, e)
             c, t = new or s.expr(e)
             v = s.temp(t, c, line) if t is not None else None
