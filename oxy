@@ -447,7 +447,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return r
 
     # returns (C expression, type); side effects are emitted in left-to-right order
-    def expr(s, e, hint=None):
+    # look: the caller only reads a part of the result, so an array or struct element need not be copied
+    def expr(s, e, hint=None, look=False):
         k, line = e[0], e[1]
         if k == 'int':
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
@@ -524,14 +525,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"for (int64_t i = 0; i < {count}; i++) {{ {r}.v[i] = {items[0][0]};{keep} }}")
             return r, t
         if k == 'index':
-            a, ta = s.expr(e[2])
+            a, ta = s.expr(e[2], look=True)
             if is_map(ta): raise Err(line, "use get(m, key, fallback) to read a map")
             if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
             if ta == 'str': return s.temp('int', f"(unsigned char){a}.p[ox_idx({i}, {a}.len, {line})]", line), 'int'
-            if is_list(ta): return s.temp(ta[1], f"{a}.data[ox_idx({i}, {a}.len, {line})]", line), ta[1]
-            return s.temp(ta[1], f"{a}.v[ox_idx({i}, {ta[2]}, {line})]", line), ta[1]
+            data, count = (f"{a}.data", f"{a}.len") if is_list(ta) else (f"{a}.v", ta[2])
+            t, at = ta[1], f"ox_idx({i}, {count}, {line})"
+            # check_index has made sure nothing changes the container before the part is read
+            if look and not (isinstance(t, str) and t in PRIM): return f"{data}[{s.temp('int', at, line)}]", t
+            return s.temp(t, f"{data}[{at}]", line), t
         if k == 'slice':
             a, ta = s.expr(e[2])
             if ta != 'str': raise Err(line, f"only a str can be sliced, not {tname(ta)}")
@@ -539,9 +543,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             j, tj = s.expr(e[4]); s.want(tj, 'int', line, "slice end")
             return s.temp('str', f"ox_slice({a}, {i}, {j}, {line})", line), 'str'
         if k == 'field':
-            a, ta = s.expr(e[2])
+            a, ta = s.expr(e[2], look=True)
             t = s.field(ta, e[3], line)
             if isinstance(t, str) and t in PRIM: return s.temp(t, f"{a}.f_{e[3]}", line), t
+            # a result taken from an element is still a copy, unless the caller only looks into it
+            if not look and indexed(e[2]): return s.temp(t, f"{a}.f_{e[3]}", line), t
             return f"{a}.f_{e[3]}", t
         return s.call(e)
 
@@ -1039,6 +1045,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
+
+def indexed(e):
+    """True if e reaches into an array or list, like a[i] or a[i].f"""
+    while e[0] == 'field': e = e[2]
+    return e[0] == 'index'
 
 def breaks(body):
     """True if a 'break' in body leaves the loop around it. Inner loops keep their own."""
