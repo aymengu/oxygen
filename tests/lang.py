@@ -375,12 +375,101 @@ fn main() {
 }
 ''', 'done\n')
 
+# match borrows enums that own lists: nothing may be freed twice or leaked
+BORROW = ('''
+struct Bag { items: [int] }
+struct H { e: E
+  n: int }
+enum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }
+fn grow(var e: E) -> int { e = Nothing
+  return 0 }
+fn touch(var h: H) {}
+fn sum(xs: [int]) -> int {
+    var t = 0
+    for i in 0..len(xs) { t += xs[i] }
+    return t
+}
+fn read(e: E) -> int {
+    match e {
+        Nums(v) { return sum(v) + len(v) }
+        Packed(b) { return sum(b.items) }
+        Words(s, w) {
+            print(s + w[0])
+            return len(w)
+        }
+        Nothing { return 0 }
+    }
+}
+fn name(e: E) -> str {
+    match e {
+        Nums(v) { return "nums" }
+        Packed(b) { return "packed" }
+        Words(s, w) { return s }
+        Nothing { return "nothing" }
+    }
+}
+fn main() {
+    var a = Nums([1, 2])
+    print(read(a))
+    match a {
+        Nums(v) {
+            match a {
+                Nums(u) { print(u[0] + v[1]) }
+                Packed(b) {}
+                Words(s, w) {}
+                Nothing {}
+            }
+            print(read(a))
+        }
+        Packed(b) {}
+        Words(s, w) {}
+        Nothing {}
+    }
+    a = Words("x" + "y", ["z" + "w"])
+    print(read(a))
+    print(name(a))
+    var h = H(Packed(Bag([5, 6])), 0)
+    print(read(h.e))
+    var hs: [H] = [H(Nums([7]), 1)]
+    for i in 0..3 {
+        match hs[0].e {
+            Nums(v) {
+                if i == 0 { continue }
+                print(v[0])
+                break
+            }
+            Packed(b) {}
+            Words(s, w) {}
+            Nothing {}
+        }
+    }
+    match Nums([4, 4]) {
+        Nums(v) { print(sum(v)) }
+        Packed(b) {}
+        Words(s, w) {}
+        Nothing {}
+    }
+    a = Nothing
+    print(read(a))
+}
+''', '5\n3\n5\nxyzw\n1\nxy\n11\n7\n8\n0\n')
+
 BAD = [  # source, expected message, exit code
     ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
     ('enum E { A([int; 2]) }\nfn main() { }', 'can only hold', 1),
     ('enum E { A([int]), B }\nfn main() { let a = B\n let b = a }', 'cannot be copied', 1),
     ('enum E { A([int]) }\nfn main() { var x: [int] = [1]\n let a = A(x) }', 'cannot be copied', 1),
-    ('enum E { A([int]), B }\nfn main() { match B { A(x) {} B {} } }', 'cannot read', 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { a = Nothing } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { print(grow(a)) } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var h = H(Nums([1]), 0)\n match h.e { Nums(v) { h.n = 1 } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var h = H(Nums([1]), 0)\n match h.e { Nums(v) { touch(h) } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var hs: [H] = [H(Nums([1]), 0)]\n match hs[0].e { Nums(v) { let p = pop(hs) } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var hs: [H] = [H(Nums([1]), 0)]\n match hs[0].e { Nums(v) { push(hs, H(Nothing, 1)) } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { push(v, 2) } Packed(b) {} Words(s, w) {} Nothing {} } }', 'cannot change', 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { let c = v } Packed(b) {} Words(s, w) {} Nothing {} } }', 'cannot be copied', 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { var x: [[int]] = [] } Packed(b) {} Words(s, w) {} Nothing {} } }', 'cannot hold lists', 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn f(e: E) -> [int] { match e { Nums(v) { return v } Packed(b) {} Words(s, w) {} Nothing {} }\n return [] }\nfn main() {  }', 'matched value', 1),
+    ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn f() -> [int] { var e = Nums([1])\n match e { Nums(v) { return v } Packed(b) {} Words(s, w) {} Nothing {} }\n return [] }\nfn main() {  }', 'matched value', 1),
     ('enum E { A([int]), B }\nfn f() -> E { return B }\nfn main() { }', 'cannot return', 1),
     ('enum E { A([int]), B }\nfn main() { var x: [E] = [] }', 'cannot hold an enum', 1),
     ('enum E { A([E]) }\nfn main() { }', 'contains itself', 1),
@@ -443,8 +532,11 @@ with tempfile.TemporaryDirectory() as d:
     for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
         r = run(OWNING[0], d, extra)
         if (r.returncode, r.stdout) != (0, OWNING[1]): failed += 1; print("FAIL owning", r.returncode, r.stdout, r.stderr[:1500])
+    for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
+        r = run(BORROW[0], d, extra)
+        if (r.returncode, r.stdout) != (0, BORROW[1]): failed += 1; print("FAIL borrow", r.returncode, r.stdout, r.stderr[:1500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 7 - failed} of {len(BAD) + 7} language tests passed")
+print(f"{len(BAD) + 9 - failed} of {len(BAD) + 9} language tests passed")
 sys.exit(bool(failed))
