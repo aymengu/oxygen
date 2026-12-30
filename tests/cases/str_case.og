@@ -1,0 +1,13 @@
+fn main() {
+    let s = "Hello, " + "World! @[`{ é 09"
+    print(lower(s))
+    print(upper(s))
+    print(s)
+    print(starts_with(s, "Hell"), starts_with(s, "hell"), starts_with(s, ""), starts_with("a", "ab"))
+    print(ends_with(s, "09"), ends_with(s, "9 "), ends_with(s, ""), ends_with("b", "ab"), ends_with("ab", "ab"))
+    print("[" + lower("") + upper("") + "]")
+    var w = "ab" + ""
+    w = upper(w)
+    w += lower(w)
+    print(w, starts_with(upper(w), "ABAB"))
+}

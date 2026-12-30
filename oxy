@@ -813,7 +813,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 else: raise Err(line, f"cannot print {tname(t)}")
             s.emit("fputc('\\n', stderr);")
             return '', None
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint'})]))
+        if name in ('starts_with', 'ends_with') and s.builtin(name):
+            if len(vals) != 2: raise Err(line, f"'{name}' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, f"{name}()"); s.want(dt, 'str', line, f"{name}()")
+            return s.temp('bool', f"ox_{name}({c}, {d})", line), 'bool'
+        if name in ('lower', 'upper') and s.builtin(name):
+            if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
+            c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
+            first = 'A' if name == 'lower' else 'a'
+            return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1209,6 +1219,14 @@ static inline ox_str ox_join(const ox_str *v, int64_t n, ox_str sep, int l) {
         memcpy(at, v[i].p, (size_t)v[i].len); at += v[i].len;
     }
     return s;
+}
+static inline bool ox_starts_with(ox_str s, ox_str p) { return p.len <= s.len && !memcmp(s.p, p.p, (size_t)p.len); }
+static inline bool ox_ends_with(ox_str s, ox_str p) { return p.len <= s.len && !memcmp(s.p + s.len - p.len, p.p, (size_t)p.len); }
+/* a new str with the 26 ASCII letters from 'first' switched to the other case; other bytes are kept */
+static inline ox_str ox_case(ox_str s, char first, int l) {
+    ox_str r = ox_alloc((size_t)s.len, (size_t)s.len, l); char *d = (char *)r.p;
+    for (int64_t i = 0; i < s.len; i++) d[i] = (unsigned char)(s.p[i] - first) < 26 ? s.p[i] ^ 32 : s.p[i];
+    return r;
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
 static inline double ox_show_float(double v) { return isnan(v) ? __builtin_nan("") : v; }
