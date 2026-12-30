@@ -1,5 +1,11 @@
 import "util"
 import "deep"
+import "limits"
+
+let DOUBLE = limits.CELLS * 2
+let HEIGHT = 100
+
+struct Row { cells: [int; limits.WIDTH] }
 
 fn square(x: int) -> str { return "mine " + str(x) }
 fn twice() {}
@@ -12,5 +18,8 @@ fn main() {
     var t = 0
     parallel for i in 0..100 sum t { t += util.square(i) }
     print(t)
+    let row = Row([0; limits.WIDTH])
+    print(len(row.cells), DOUBLE, HEIGHT, limits.HEIGHT, limits.fill())
+    print(limits.TITLE, limits.SCALE * 2.0, deep.UNIT)
     print(util.at(7))
 }

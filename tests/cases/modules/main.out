@@ -1,5 +1,7 @@
 105 9 mine 3 8
 4
 328350
+8 48 100 3 52
+limits 5 2
 panic: index out of bounds (util.og line 19)
 exit 101
