@@ -1,11 +1,16 @@
 import "util"
 import "deep"
 import "limits"
+import "shapes"
 
 let DOUBLE = limits.CELLS * 2
 let HEIGHT = 100
 
 struct Row { cells: [int; limits.WIDTH] }
+struct Point { name: str }
+struct Scene { main: shapes.Path, at: shapes.Point }
+
+fn draw(var s: Scene, p: shapes.Point) { s.at = p }
 
 fn square(x: int) -> str { return "mine " + str(x) }
 fn twice() {}
@@ -21,5 +26,16 @@ fn main() {
     let row = Row([0; limits.WIDTH])
     print(len(row.cells), DOUBLE, HEIGHT, limits.HEIGHT, limits.fill())
     print(limits.TITLE, limits.SCALE * 2.0, deep.UNIT)
+    var scene = Scene(shapes.path("tri"), shapes.Point(1, 1))
+    shapes.add(scene.main, 3, 4)
+    shapes.add(scene.main, 5, 6)
+    var origin: shapes.Point = scene.main.points[1]
+    origin.x += 1
+    draw(scene, origin)
+    let mine = Point("local")
+    print(scene.main.name, len(scene.main.points), shapes.total(scene.main.points), scene.at.x, mine.name)
+    var seen: {str: shapes.Point} = {}
+    set(seen, "a", scene.at)
+    print(get(seen, "a", shapes.Point(0, 0)).y, len(scene.main.corner))
     print(util.at(7))
 }
