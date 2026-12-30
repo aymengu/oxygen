@@ -1,0 +1,37 @@
+let QUIT = "quit"
+let LIMIT = 100
+
+fn code(n: int) -> str {
+    match n {
+        -1 { return "minus one" }
+        0 { return "zero" }
+        1, 2, 3 { return "small" }
+        LIMIT { return "limit" }
+        else { return "other" }
+    }
+}
+
+fn main() {
+    for n in [-1, 0, 2, 100, 7] { print(code(n)) }
+    for word in split("help quit q ? é nope", " ") {
+        match word {
+            QUIT, "q" { print("bye") }
+            "help", "?" { print("commands: help, quit") }
+            "é" { print("accent") }
+            else { print(f"unknown: {word}") }
+        }
+    }
+    var i = 0
+    while true {
+        i += 1
+        match i {
+            2 { continue }
+            4 { break }
+            else {}
+        }
+        print(i)
+    }
+    let small = [0; 0x4]
+    let big: [int; 0b11] = [1, 2, 3]
+    print(0xff, 0b101, 0B1_1, len(small), len(big))
+}
