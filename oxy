@@ -334,27 +334,34 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         keep_v = f"ox_retain_{v}(&val); " if s.counted(t.val) else ""
         drop_v = f"ox_free_{v}(&m->vals[at]); " if s.counted(t.val) else ""
         drops = (f"ox_free_{k}(&m->keys[i]); " if t.key == 'str' else "") + (f"ox_free_{v}(&m->vals[i]); " if s.counted(t.val) else "")
-        loop = f"for (int64_t i = 0; i < m->len; i++) {{ {drops}}} " if drops else ""
-        s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; int64_t *slots; int64_t len, cap; }} {n};   /* 2 * cap slots */
-static inline int64_t *ox_slot_{n}(const {n} *m, {k} key) {{ uint64_t mask = (uint64_t)m->cap * 2 - 1, i = ox_hash_{k}(key) & mask; while (m->slots[i] && !ox_eq_{k}(m->keys[m->slots[i] - 1], key)) i = (i + 1) & mask; return &m->slots[i]; }}
+        loop = f"for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ {drops}}} " if drops else ""
+        drop_gone = (f"ox_free_{k}(&m->keys[at]); " if t.key == 'str' else "") + drop_v
+        s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; uint8_t *dead; int64_t *slots; int64_t len, used, cap; }} {n};   /* len live entries of used; 2 * cap slots */
+static inline int64_t *ox_slot_{n}(const {n} *m, {k} key) {{ uint64_t mask = (uint64_t)m->cap * 2 - 1, i = ox_hash_{k}(key) & mask; while (m->slots[i] && (m->dead[m->slots[i] - 1] || !ox_eq_{k}(m->keys[m->slots[i] - 1], key))) i = (i + 1) & mask; return &m->slots[i]; }}
 static inline int64_t ox_find_{n}(const {n} *m, {k} key) {{ return m->len ? *ox_slot_{n}(m, key) - 1 : -1; }}
+static void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping the order, and grows if more than half are live */
+    int64_t c = !m->cap ? 8 : m->len > m->cap / 2 ? m->cap * 2 : m->cap, j = 0;
+    if ((uint64_t)c > SIZE_MAX / 2 / (sizeof *m->keys + sizeof *m->vals + 17)) ox_die("out of memory", line);
+    for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ m->keys[j] = m->keys[i]; m->vals[j] = m->vals[i]; j++; }}
+    {k} *ks = realloc(m->keys, (size_t)c * sizeof *ks); if (!ks) ox_die("out of memory", line); m->keys = ks;
+    {v} *vs = realloc(m->vals, (size_t)c * sizeof *vs); if (!vs) ox_die("out of memory", line); m->vals = vs;
+    free(m->dead); m->dead = calloc((size_t)c, 1); free(m->slots); m->slots = calloc((size_t)c * 2, sizeof *m->slots); if (!m->dead || !m->slots) ox_die("out of memory", line);
+    m->cap = c; m->used = j;
+    for (int64_t i = 0; i < j; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
+}}
 static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
     int64_t at = ox_find_{n}(m, key);
     if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
-    if (m->len == m->cap) {{
-        int64_t c = m->cap ? m->cap * 2 : 8;
-        if ((uint64_t)c > SIZE_MAX / 2 / (sizeof key + sizeof val + 16)) ox_die("out of memory", line);
-        {k} *ks = realloc(m->keys, (size_t)c * sizeof key); if (!ks) ox_die("out of memory", line); m->keys = ks;
-        {v} *vs = realloc(m->vals, (size_t)c * sizeof val); if (!vs) ox_die("out of memory", line); m->vals = vs;
-        free(m->slots); m->slots = calloc((size_t)c * 2, sizeof *m->slots); if (!m->slots) ox_die("out of memory", line);
-        m->cap = c;
-        for (int64_t i = 0; i < m->len; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
-    }}
+    if (m->used == m->cap) ox_rebuild_{n}(m, line);
     int64_t *slot = ox_slot_{n}(m, key);
-    {keep_k}{keep_v}m->keys[m->len] = key; m->vals[m->len] = val; *slot = ++m->len;
+    {keep_k}{keep_v}m->keys[m->used] = key; m->vals[m->used] = val; *slot = ++m->used; m->len++;
 }}
-static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); free(m->slots); }}''')
-        s.done[t], s.sizes[t] = n, 40
+static inline void ox_del_{n}({n} *m, {k} key) {{
+    int64_t at = ox_find_{n}(m, key);
+    if (at >= 0) {{ {drop_gone}m->dead[at] = 1; m->len--; }}
+}}
+static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); free(m->dead); free(m->slots); }}''')
+        s.done[t], s.sizes[t] = n, 56
         return n
 
     def owns(s, t):
@@ -403,12 +410,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set', 'del') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
-        """sort, set, get and has are built in unless the program defines that name itself."""
+        """sort, set, get, has and del are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
@@ -593,14 +600,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
-        if name in ('set', 'get', 'has') and s.builtin(name):
-            n = 2 if name == 'has' else 3
+        if name in ('set', 'get', 'has', 'del') and s.builtin(name):
+            n = 2 if name in ('has', 'del') else 3
             if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
-            if name == 'set': m, mt = s.lvalue(args[0])
+            if name in ('set', 'del'): m, mt = s.lvalue(args[0])
             else: m, mt = s.value(args[0], args[1:])
             if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
             cl = s.ctype(mt, line)
             key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
+            if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
             if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
             v, vt = s.value(args[2], [], mt.val); s.want(vt, mt.val, line, f"value of {name}()")
             if name == 'set': s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});"); return '', None
@@ -895,19 +903,21 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif k == 'each':
             _, _, n, seq, body = st
             c, t = s.expr(seq)
-            if not isinstance(t, tuple):
-                raise Err(line, f"'for' needs a range (0..n), a list or an array, not {tname(t)}")
-            # the elements are borrowed, so the list or array is locked until the loop ends
+            if not isinstance(t, tuple) and not is_map(t):
+                raise Err(line, f"'for' needs a range (0..n), a list, an array or a map, not {tname(t)}")
+            # the elements are borrowed, so the list, array or map is locked until the loop ends
             was = s.reading
             if root_name(seq): s.reading = {**was, root_name(seq): 'for'}
-            data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
+            if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # a map gives its keys
+            else: data, count, et = *((f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])), t[1]
             s.n += 1; i = f"t{s.n}"
             s.scopes.append({})
-            ref = s.byref(t[1], line)   # large values and lists stay where they are
-            s.declare(n, t[1], False, line, ref)
+            ref = s.byref(et, line)   # large values and lists stay where they are
+            s.declare(n, et, False, line, ref)
             star, amp = ('*', '&') if ref else ('', '')
             s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{")
-            s.emit(f"__attribute__((unused)) {s.ctype(t[1], line)} {star}o_{n} = {amp}{data}[{i}];")
+            if is_map(t): s.emit(f"if ({c}.dead[{i}]) continue;")
+            s.emit(f"__attribute__((unused)) {s.ctype(et, line)} {star}o_{n} = {amp}{data}[{i}];")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
             s.reading = was
         elif k == 'parallel':

@@ -1,0 +1,32 @@
+fn dump(m: {str: str}) {
+    for k in m { write(k, "=", get(m, k, "?"), " ") }
+    print(len(m))
+}
+
+fn main() {
+    var m: {str: str} = {}
+    for k in m { print("never") }
+    del(m, "missing")
+    for w in split("c a b d", " ") { set(m, w + "!", w + "?") }
+    dump(m)
+    del(m, "a!")
+    del(m, "a!")
+    del(m, "zz")
+    dump(m)
+    set(m, "a!", "back" + "")   // a key set again goes to the end
+    set(m, "c!", "new" + "")    // a changed value keeps its place
+    dump(m)
+
+    // a queue: many removals must not make the map grow without end
+    var q: {int: int} = {}
+    var sum = 0
+    for i in 0..100000 {
+        set(q, i, i)
+        if i >= 5 { del(q, i - 5) }
+    }
+    for k in q {
+        if k == 99997 { continue }
+        sum += k
+    }
+    print(len(q), sum, has(q, 0), has(q, 99999))
+}

@@ -511,6 +511,10 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn main() { var m: {int: int} = {}\nfor k in m { set(m, k, 1) } }', "cannot change while 'for'", 1),
+    ('fn main() { var m: {int: int} = {}\nfor k in m { del(m, k) } }', "cannot change while 'for'", 1),
+    ('fn main() { let m: {int: int} = {}\ndel(m, 1) }', "cannot change", 1),
+    ('fn main() { var m: {str: int} = {}\ndel(m, 1) }', "expected str", 1),
     ('fn main() { var m: {str: int} = {}\\nlet n = m }'.replace(chr(92)+'n', chr(10)), 'cannot be copied', 1),
     ('fn main() { let m: {str: int} = {}\\nset(m, "a", 1) }'.replace(chr(92)+'n', chr(10)), 'cannot change', 1),
     ('fn main() { var m: {str: int} = {}\\nset(m, 1, 1) }'.replace(chr(92)+'n', chr(10)), 'expected str', 1),
@@ -542,7 +546,7 @@ BAD = [  # source, expected message, exit code
     ('struct P { x: int, x: int }\nfn main() { }', "has the field 'x' twice", 1),
     ('fn main() { if true && false { } }', "write 'and'", 1),
     ('fn main() { let count = 1\nprint(cont) }', "did you mean 'count'", 1),
-    ('fn main() { for x in 5 { } }', "needs a range (0..n), a list or an array", 1),
+    ('fn main() { for x in 5 { } }', "needs a range (0..n), a list, an array or a map", 1),
     ('fn main() { var a: [int] = [1]\nfor x in a { push(a, x) } }', "cannot change while 'for'", 1),
     ('fn main() { var a = [1, 2]\nfor x in a { a[0] = x } }', "cannot change while 'for'", 1),
     ('fn f(var a: [int]) { }\nfn main() { var a: [int] = [1]\nfor x in a { f(a) } }', "cannot change while 'for'", 1),
