@@ -16,6 +16,8 @@ On Windows, without a C compiler:
     python oxy build examples\snake_ui.og
     .\examples\snake_ui.exe
 
+`parallel for` needs a compiler with OpenMP, such as gcc. zig does not include it, so with zig these loops run on one core and `oxy` prints a warning.
+
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
 ## Language
