@@ -1,0 +1,5 @@
+start
+7
+
+not a number: abc 2 1.5 false
+exit 3

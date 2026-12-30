@@ -1,0 +1,15 @@
+fn need(s: str) -> int {
+    if is_int(s) { return int(s) } else {
+        eprint("not a number:", s, 2, 1.5, false)
+        exit(3)
+    }
+}
+
+fn main() {
+    print("start")
+    eprint()
+    print(need("7"))
+    let line = "ab" + "c"
+    print(need(line))
+    print("not reached")
+}
