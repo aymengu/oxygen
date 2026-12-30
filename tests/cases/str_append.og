@@ -1,0 +1,45 @@
+struct P { name: str }
+
+fn add(var s: str, x: str) { s += x }
+
+fn grow(var s: str) -> str {
+    s += "!"
+    return "?"
+}
+
+fn main() {
+    var a = ""
+    for i in 0..10 { a += str(i) }
+    let kept = a
+    let part = a[2..5]
+    a += "abc"
+    print(a, kept, part)
+    var tail = a[10..13]
+    tail += "def"
+    a += tail
+    a += a
+    print(tail, len(a))
+    var lit = "lit"
+    lit += lit[1..3]
+    add(lit, "+")
+    print(lit)
+    var c = "c"
+    c += grow(c)
+    print(c)
+    var xs = split("one two", " ")
+    var w = xs[0]
+    w += "s"
+    var p = P(w)
+    w += "es"
+    print(xs[0], w, p.name)
+    var big = ""
+    var snaps: [str] = []
+    for i in 0..200 {
+        big += "ab"
+        if i % 50 == 0 { push(snaps, big) }
+    }
+    print(len(big), len(snaps[0]), len(snaps[3]), big[398..400])
+    var none = "" + ""
+    none += ""
+    print(len(none))
+}

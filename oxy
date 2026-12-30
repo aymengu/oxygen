@@ -890,6 +890,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
+            # s += x grows the variable's own buffer, unless x can change s while it is being worked out
+            if op == '+' and target[0] == 'var' and s.lookup(target[2], line)[0] == 'str' and not s.changed_by(e, target[2]):
+                c, t = s.expr(e)
+                if t != 'str': raise Err(line, f"'+' needs matching types, got str and {tname(t)}")
+                l, _ = s.lvalue(target)
+                s.emit(f"ox_append(&{l}, {c}, {line});")
+                return
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
                 e = ('bin', line, op, target, e)
@@ -1130,11 +1137,28 @@ static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or li
     while (b > a && s.p[b - 1] && strchr(" \t\r\n", s.p[b - 1])) b--;
     return (ox_str){s.p + a, b - a, s.rc};
 }
+/* a counted string has {references, capacity} in front of its bytes */
+static inline ox_str ox_alloc(size_t len, size_t cap, int l) {
+    int64_t *rc = cap > SIZE_MAX / 2 ? 0 : malloc(2 * sizeof *rc + cap); if (!rc) ox_die("out of memory", l);
+    rc[0] = 1; rc[1] = (int64_t)cap;
+    return (ox_str){(char *)(rc + 2), (int64_t)len, rc};
+}
 static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
     if ((uint64_t)a.len + (uint64_t)b.len > SIZE_MAX / 2) ox_die("out of memory", l);
-    size_t n = (size_t)(a.len + b.len); int64_t *rc = malloc(sizeof *rc + n); if (!rc) ox_die("out of memory", l);
-    *rc = 1; char *d = (char *)(rc + 1); memcpy(d, a.p, (size_t)a.len); memcpy(d + a.len, b.p, (size_t)b.len);
-    return (ox_str){d, (int64_t)n, rc};
+    size_t n = (size_t)(a.len + b.len); ox_str s = ox_alloc(n, n, l); char *d = (char *)s.p;
+    memcpy(d, a.p, (size_t)a.len); memcpy(d + a.len, b.p, (size_t)b.len);
+    return s;
+}
+/* s += b: write in place when s is the only owner and has room, else move to a buffer twice the size */
+static inline void ox_append(ox_str *s, ox_str b, int l) {
+    if ((uint64_t)s->len + (uint64_t)b.len > SIZE_MAX / 4) ox_die("out of memory", l);
+    size_t n = (size_t)(s->len + b.len);
+    if (s->rc && __atomic_load_n(s->rc, __ATOMIC_ACQUIRE) == 1 && (size_t)(s->p - (char *)(s->rc + 2)) + n <= (size_t)s->rc[1]) {
+        memcpy((char *)s->p + s->len, b.p, (size_t)b.len); s->len = (int64_t)n; return;
+    }
+    ox_str r = ox_alloc(n, n < 8 ? 16 : 2 * n, l); char *d = (char *)r.p;
+    memcpy(d, s->p, (size_t)s->len); memcpy(d + s->len, b.p, (size_t)b.len);
+    ox_free_ox_str(s); *s = r;
 }
 static inline int64_t ox_find(ox_str s, ox_str sub) {   /* byte position of the first match, or -1 */
     if (!sub.len) return 0;
@@ -1152,15 +1176,14 @@ static inline ox_str ox_join(const ox_str *v, int64_t n, ox_str sep, int l) {
         len += (uint64_t)v[i].len + (i ? (uint64_t)sep.len : 0);
         if (len > SIZE_MAX / 2) ox_die("out of memory", l);
     }
-    int64_t *rc = malloc(sizeof *rc + (size_t)len); if (!rc) ox_die("out of memory", l);
-    *rc = 1; char *d = (char *)(rc + 1), *at = d;
+    ox_str s = ox_alloc((size_t)len, (size_t)len, l); char *at = (char *)s.p;
     for (int64_t i = 0; i < n; i++) {
         if (i) { memcpy(at, sep.p, (size_t)sep.len); at += sep.len; }
         memcpy(at, v[i].p, (size_t)v[i].len); at += v[i].len;
     }
-    return (ox_str){d, (int64_t)len, rc};
+    return s;
 }
-static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
+static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
 static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", v)); }
 static int ox_argc; static char **ox_argv;
