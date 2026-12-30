@@ -1056,20 +1056,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'int': return s.temp('int', f"ox_int({c}, {line})", line), 'int'
         return s.temp('float', f"sqrt({c})", line), 'float'
 
-    def lvalue(s, e):
+    def lvalue(s, e, inside=False):
+        """inside: only something within one of e's entries changes, not which entries it has."""
         k, line = e[0], e[1]
         if k == 'var':
             t, mut, c = s.lookup(e[2], line)
             if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
                 raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
-            if e[2] in s.reading: raise Err(line, f"'{e[2]}' cannot change while '{s.reading[e[2]]}' is reading it")
+            lock = s.reading.get(e[2])
+            if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading its keys; only a value can, as in {e[2]}[key]")
+            if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
             a, ta = s.lvalue(e[2]); return f"{a}.f_{e[3]}", s.field(ta, e[3], line)
         if k == 'index':
-            a, ta = s.lvalue(e[2])
+            # m[k] changes an entry in place, which a loop over the keys of m allows
+            a, ta = s.lvalue(e[2], e[2][0] == 'var' and is_map(s.lookup(e[2][2], line)[0]))
             if ta == 'str': raise Err(line, "a string cannot be changed")
             if is_map(ta):
                 if not s.owns(ta.val): raise Err(line, "use set(m, key, value) to change a map")
@@ -1241,7 +1245,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 raise Err(line, f"'for' needs a range (0..n), a list, an array or a map, not {tname(t)}")
             # the elements are borrowed, so the list, array or map is locked until the loop ends
             was = s.reading
-            if root_name(seq): s.reading = {**was, root_name(seq): 'for'}
+            held = root_name(seq)   # a loop over a map only needs its set of keys to stay the same
+            if held: s.reading = {**was, held: was.get(held, 'keys') if is_map(t) else 'for'}
             if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # a map gives its keys
             else: data, count, et = *((f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])), t[1]
             s.n += 1; i = f"t{s.n}"
