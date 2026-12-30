@@ -17,7 +17,17 @@ SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is
 
 def lex(src, start=1):
     out, pos, line, depth = [], 0, start, []
+    def newline():
+        if (not depth or depth[-1] == '{') and out and out[-1][1] not in CONTINUES and out[-1][0] != 'nl':
+            out.append(('nl', '\n', line))
     while pos < len(src):
+        if src.startswith('/*', pos):
+            end = src.find('*/', pos + 2)
+            if end < 0: raise Err(line, "the comment is not closed: add */")
+            rows = src.count('\n', pos, end)
+            if rows: newline()
+            pos, line = end + 2, line + rows
+            continue
         m = TOKEN.match(src, pos)
         if not m:
             c = src[pos]
@@ -28,9 +38,7 @@ def lex(src, start=1):
         pos, k, v = m.end(), m.lastgroup, m.group()
         if k == 'ws': continue
         if k == 'nl':
-            line += 1
-            if (not depth or depth[-1] == '{') and out and out[-1][1] not in CONTINUES and out[-1][0] != 'nl':
-                out.append(('nl', '\n', line - 1))
+            newline(); line += 1
             continue
         if k == 'name' and v in KEYWORDS: k = 'kw'
         if v == ';': k = 'nl'
@@ -274,6 +282,18 @@ class Parser:
         else: s.i = save
         return ('if', line, c, a, b)
 
+    def choice(s, line):
+        """if c { a } else { b } used as a value: each branch is one expression."""
+        c = s.expr()
+        def branch():
+            s.need('{'); s.skip(); v = s.expr(); s.skip()
+            if not s.eat('}'): raise Err(s.line(), "an 'if' used as a value takes one expression in each { }")
+            return v
+        a = branch(); s.skip()
+        if not s.eat('else'): raise Err(line, "an 'if' used as a value needs an 'else'")
+        l = s.line()
+        return ('choice', line, c, a, s.choice(l) if s.eat('if') else branch())
+
     def expr(s, minp=1):
         line = s.line()
         if s.eat('not'): left = ('not', line, s.expr(3))
@@ -292,6 +312,7 @@ class Parser:
         elif k == 'str': s.next(); e = ('str', line, v)
         elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
         elif s.eat('('): e = s.expr(); s.need(')')
+        elif s.eat('if'): e = s.choice(line)
         elif s.eat('{'): s.need('}'); e = ('map', line)
         elif s.eat('['):
             if s.eat(']'): e = ('array', line, [])
@@ -611,6 +632,26 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.par and e[2] in s.par[1]: raise Err(line, f"'{e[2]}' can only be added to (+=) inside this parallel loop")
             if mut and isinstance(t, str) and t in PRIM: return s.temp(t, c, line), t
             return c, t
+        if k == 'choice':
+            c, t = s.expr(e[2]); s.want(t, 'bool', line, "'if' condition")
+            s.n += 1; r = f"t{s.n}"
+            mark, got = len(s.out), hint
+            for i, branch in enumerate(e[3:5]):
+                s.emit(f"if ({c}) {{" if i == 0 else "} else {")
+                v, vt = s.expr(branch, got)
+                if vt is None: raise Err(line, "a branch of this 'if' has no value")
+                if s.owns(vt): raise Err(line, "an 'if' cannot give a list or map as a value; use an if statement")
+                if i: s.want(vt, got, line, "both branches of 'if' must have the same type")
+                got = vt
+                if s.counted(vt): s.retain(vt, v, line)
+                s.emit(f"{r} = {v};")
+            s.emit("}")
+            # the result is declared before the if, now that its type is known
+            end = len(s.out)
+            if s.counted(got): s.own(got, r, "{0}", line)
+            else: s.emit(f"{s.ctype(got, line)} {r};")
+            s.out.insert(mark, s.out.pop(end))
+            return r, got
         if k == 'not':
             c, t = s.expr(e[2]); s.want(t, 'bool', line, "'not'")
             return s.temp('bool', f"!{c}", line), 'bool'

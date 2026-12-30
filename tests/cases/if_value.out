@@ -1,0 +1,10 @@
+-1 0 1
+big7
+called odd
+called odd
+["even0", "ODD", "even2", "ODD"]
+P("n7") Red 21 /* not a comment */
+3
+-1
+panic: division by zero (line 35)
+exit 101
