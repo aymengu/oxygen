@@ -9,9 +9,9 @@ class Err(Exception):
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F]+|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
- |(?P<op>->|\.\.|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.])''', re.X | re.A)
+ |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
-CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=',',','and','or','not','(','[','{','.','->'}
+CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','(','[','{','.','->'}
 
 SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is the one being compiled
 
@@ -21,7 +21,7 @@ def lex(src, start=1):
         m = TOKEN.match(src, pos)
         if not m:
             c = src[pos]
-            hint = {'&': "write 'and', not '&&'", '|': "write 'or', not '||'", '!': "write 'not', not '!'",
+            hint = {'!': "write 'not', not '!'",
                     "'": 'strings use double quotes', '#': 'comments start with //',
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
             raise Err(line, f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
@@ -34,6 +34,7 @@ def lex(src, start=1):
             continue
         if k == 'name' and v in KEYWORDS: k = 'kw'
         if v == ';': k = 'nl'
+        if v in ('&&', '||'): raise Err(line, f"there is no '{v}': write '{'and' if v == '&&' else 'or'}', not '{v}'")
         if v in ('(', '[', '{'): depth.append(v)
         if v in (')', ']', '}') and depth: depth.pop()
         out.append((k, v, line))
@@ -41,7 +42,9 @@ def lex(src, start=1):
     return out
 
 # ---------- parser ----------
-PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6}
+# bit operators bind tighter than comparisons, so  x & 1 == 0  means  (x & 1) == 0
+PREC = {'or':1,'and':2,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
+BITS = ('&', '|', '^', '<<', '>>')
 
 class Map(str):
     """The type {key: value}. It is a str (its own name), so it is never mistaken for an array or list tuple."""
@@ -154,10 +157,17 @@ class Parser:
             t, v = s.fold(e[2])
             if t != 'bool': raise Err(line, f"'not': expected bool, got {t}")
             v = 'false' if v == 'true' else 'true'
+        elif k == 'flip':
+            t, v = s.fold(e[2])
+            if t != 'int': raise Err(line, f"'~' needs an int, got {t}")
+            v = ~v
         elif k == 'bin':
             op, (t, a), (tb, b) = e[2], s.fold(e[3]), s.fold(e[4])
             if t != tb: raise Err(line, f"'{op}' needs matching types, got {t} and {tb}")
-            if t == 'str' and op == '+': v = a[:-1] + b[1:]
+            if t == 'int' and op in BITS:
+                if op in ('<<', '>>') and not 0 <= b <= 63: raise Err(line, "shift must be 0 to 63 in a constant")
+                v = a & b if op == '&' else a | b if op == '|' else a ^ b if op == '^' else a >> b if op == '>>' else ((a << b) + 2**63) % 2**64 - 2**63
+            elif t == 'str' and op == '+': v = a[:-1] + b[1:]
             elif t not in ('int', 'float') or op not in ('+', '-', '*', '/', '%') or (t == 'float' and op == '%'):
                 raise Err(line, f"'{op}' on {t} is not allowed in a constant")
             elif op in ('/', '%'):
@@ -246,7 +256,7 @@ class Parser:
             return ('return', line, None if s.kind() == 'nl' or s.peek() == '}' else s.expr())
         if s.peek() in ('break', 'continue'): return (s.next(), line)
         e = s.expr()
-        if s.peek() in ('=','+=','-=','*=','/=','%='):
+        if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
         if e[0] != 'call': raise Err(line, "this expression does nothing")
@@ -264,7 +274,8 @@ class Parser:
     def expr(s, minp=1):
         line = s.line()
         if s.eat('not'): left = ('not', line, s.expr(3))
-        elif s.eat('-'): left = ('neg', line, s.expr(7))
+        elif s.eat('-'): left = ('neg', line, s.expr(11))
+        elif s.eat('~'): left = ('flip', line, s.expr(11))
         else: left = s.postfix()
         while s.peek() in PREC and PREC[s.peek()] >= minp:
             line = s.line(); op = s.next()
@@ -596,6 +607,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if t == 'float': return s.temp(t, f"-{c}", line), t
             s.want(t, 'int', line, "'-'")
             return s.temp(t, f"ox_sub(0, {c}, {line})", line), t
+        if k == 'flip':
+            c, t = s.expr(e[2])
+            if t != 'int': raise Err(line, f"'~' needs an int, got {tname(t)}")
+            return s.temp(t, f"~{c}", line), t
         if k == 'bin':
             op = e[2]
             a, ta = s.expr(e[3])
@@ -608,6 +623,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return r, 'bool'
             b, tb = s.expr(e[4])
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
+            if op in BITS:
+                if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
+                if op in ('&', '|', '^'): return s.temp(ta, f"{a} {op} {b}", line), ta
+                return s.temp(ta, f"{'ox_shl' if op == '<<' else 'ox_shr'}({a}, {b}, {line})", line), ta
             if op in ('==', '!='):
                 if ta == 'str': return s.temp('bool', f"{'!' if op == '!=' else ''}ox_str_eq({a}, {b})", line), 'bool'
                 if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
@@ -1394,6 +1413,8 @@ static inline int64_t ox_pow(int64_t b, int64_t e, int l) {
     return r;
 }
 static _Noreturn void ox_exit(int64_t code, int l) { if (code < 0 || code > 255) ox_die("exit code must be 0 to 255", l); exit((int)code); }
+static inline int64_t ox_shl(int64_t a, int64_t b, int l) { if ((uint64_t)b > 63) ox_die("shift out of range", l); return (int64_t)((uint64_t)a << b); }
+static inline int64_t ox_shr(int64_t a, int64_t b, int l) { if ((uint64_t)b > 63) ox_die("shift out of range", l); return a >> b; }
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
 static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
 static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or line ends at either side */
