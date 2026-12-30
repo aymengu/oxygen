@@ -250,8 +250,11 @@ class Parser:
             return ('match', line, value, arms)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
-            n = s.name(); s.need('in'); a = s.expr()
-            if not s.eat('..'): return ('each', line, n, a, s.block())
+            n = s.name(); second = s.name() if s.eat(',') else None
+            s.need('in'); a = s.expr()
+            if not s.eat('..'):   # for x in xs; for i, x in xs; for k, v in m
+                return ('each', line, second or n, a, s.block(), n if second else None)
+            if second: raise Err(line, "a range gives one value: write  for i in 0..n")
             b = s.expr()
             if s.peek() == 'step':
                 s.next(); step = s.expr()
@@ -1076,6 +1079,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if dt != t: raise Err(line, f"'{name}' needs matching types, got {tname(t)} and {tname(dt)}")
             if t == 'float': return s.temp(t, f"f{name}({c}, {d})", line), t
             return s.temp(t, f"{c} {'<' if name == 'min' else '>'} {d} ? {c} : {d}", line), t
+        if name == 'contains' and s.builtin(name):
+            if len(vals) != 2: raise Err(line, "'contains' takes 2 values")
+            (c, ct), (d, dt) = vals
+            if ct == 'str':
+                s.want(dt, 'str', line, "contains()")
+                return s.temp('bool', f"ox_find({c}, {d}) >= 0", line), 'bool'
+            if not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool'):
+                raise Err(line, f"contains() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
+            s.want(dt, ct[1], line, "contains()")
+            data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
+            found = s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
+            same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
+            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = true; break; }}")
+            return found, 'bool'
         if name == 'find' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'find' takes 2 values")
             (c, ct), (d, dt) = vals
@@ -1148,7 +1165,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'copy', 'insert', 'remove', 'time_ms', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'copy', 'insert', 'remove', 'time_ms', 'contains', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1395,15 +1412,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"for (int64_t o_{n} = {lo}, {end} = 0; !{end} && ({by} > 0 ? o_{n} < {hi} : o_{n} > {hi}); {end} = __builtin_add_overflow(o_{n}, {by}, &o_{n})) {{")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
         elif k == 'each':
-            _, _, n, seq, body = st
+            _, _, n, seq, body, first = st   # first: the index or map key in  for first, n in seq
             c, t = s.expr(seq)
             if t == 'str':
                 # c is a counted copy if seq can change, so the loop keeps reading the text it started with
                 s.n += 1; i = f"t{s.n}"
                 s.scopes.append({}); s.declare(n, 'str', False, line)
+                if first: s.declare(first, 'int', False, line)
                 s.emit(f"for (int64_t {i} = 0, {i}n; {i} < {c}.len; {i} += {i}n) {{")
                 s.emit(f"{i}n = ox_char_len({c}, {i});")
                 s.emit(f"__attribute__((unused)) ox_str o_{n} = {{{c}.p + {i}, {i}n, {c}.rc}};")
+                if first: s.emit(f"__attribute__((unused)) int64_t o_{first} = {i};")   # its byte position
                 s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
                 return
             if not isinstance(t, tuple) and not is_map(t):
@@ -1411,17 +1430,26 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             # the elements are borrowed, so the list, array or map is locked until the loop ends
             was = s.reading
             held = root_name(seq)   # a loop over a map only needs its set of keys to stay the same
-            if held: s.reading = {**was, held: was.get(held, 'keys') if is_map(t) else 'for'}
-            if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # a map gives its keys
+            pairs = first and is_map(t)
+            if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # one name gets the keys
             else: data, count, et = *((f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])), t[1]
+            if pairs: et = t.val
+            ref = s.byref(et, line)   # large values and lists stay where they are
+            # a value that stays where it is must not be replaced under the loop, so then the whole map is locked
+            if held: s.reading = {**was, held: was.get(held, 'keys') if is_map(t) and not (pairs and ref) else 'for'}
             s.n += 1; i = f"t{s.n}"
             s.scopes.append({})
-            ref = s.byref(et, line)   # large values and lists stay where they are
             s.declare(n, et, False, line, ref)
+            if first: s.declare(first, t.key if pairs else 'int', False, line)
             star, amp = ('*', '&') if ref else ('', '')
             s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{")
             if is_map(t): s.emit(f"if ({c}.dead[{i}]) continue;")
-            s.emit(f"__attribute__((unused)) {s.ctype(et, line)} {star}o_{n} = {amp}{data}[{i}];")
+            if pairs: s.emit(f"__attribute__((unused)) {s.ctype(t.key, line)} o_{first} = {c}.keys[{i}];")
+            elif first: s.emit(f"__attribute__((unused)) int64_t o_{first} = {i};")
+            src = f"{c}.vals[{i}]" if pairs else f"{data}[{i}]"
+            # a map value can be replaced inside the loop, so a str in it is held until the turn ends
+            if pairs and s.counted(et): s.hold(et, f"o_{n}", src, line)
+            else: s.emit(f"__attribute__((unused)) {s.ctype(et, line)} {star}o_{n} = {amp}{src};")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
             s.reading = was
         elif k == 'parallel':

@@ -24,6 +24,7 @@ On Windows, without a C compiler:
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
+- `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
 - String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
@@ -102,6 +103,8 @@ An imported file's functions see the built-ins, that file's own declarations and
 Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `s` in place.
 
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
+
+`contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array of int, float, str or bool has the value `x`.
 
 `find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
 
