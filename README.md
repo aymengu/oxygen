@@ -48,7 +48,9 @@ A `let` outside any function is a constant. It can be an int, float, bool or str
 
 `import "name"` loads `name.og` from the same folder, and its functions are called as `name.thing(...)`, so two files cannot clash. Imports go at the top of a file. A file is loaded once however often it is imported, and files cannot import each other in a circle. Everything compiles into one program, so calls between files cost nothing extra. A compile error or panic in an imported file names that file.
 
-For now an imported file can only hold functions (and its own imports): no structs, enums or constants. Its functions see the built-ins, each other and what it imports, not the main file.
+An imported file's constants are used as `name.THING`, also in array sizes and in other constants: `let CELLS = board.WIDTH * 2`. A variable cannot have the name of an imported file that has constants.
+
+For now an imported file can only hold functions and constants (and its own imports): no structs or enums. Its functions see the built-ins, that file's own functions and constants and what it imports, not the main file.
 
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }

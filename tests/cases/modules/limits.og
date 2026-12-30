@@ -1,0 +1,14 @@
+import "deep"
+
+let WIDTH = deep.UNIT * 4
+let HEIGHT = 3
+let CELLS = WIDTH * HEIGHT
+let TITLE = "limits"
+let SCALE = 2.5
+
+fn fill() -> int {
+    var cells = [deep.UNIT; CELLS]
+    var t = 0
+    for c in cells { t += c }
+    return t + WIDTH / deep.UNIT
+}

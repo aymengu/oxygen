@@ -52,7 +52,7 @@ class Map(str):
 def is_map(t): return isinstance(t, Map)
 
 class Parser:
-    def __init__(s, toks): s.t, s.i, s.var_params, s.enums, s.consts, s.imports = toks, 0, {}, {}, {}, {}
+    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports = load, toks, 0, {}, {}, {}, {}
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -82,10 +82,12 @@ class Parser:
             line = s.line()
             if s.peek() == 'import':
                 s.next()
-                if structs or fns or s.enums or s.consts: raise Err(line, "put every 'import' at the top of the file")
+                if structs or fns or s.enums or any('.' not in c for c in s.consts): raise Err(line, "put every 'import' at the top of the file")
                 if s.kind() != 'str' or not re.fullmatch(r'"[A-Za-z_]\w*"', s.peek()):
                     raise Err(line, 'write import "name" to load name.og from the same folder')
-                s.imports[s.next()[1:-1]] = line
+                name = s.next()[1:-1]
+                s.imports[name] = line
+                for c, entry in s.load(name, line).items(): s.consts[f"{name}.{c}"] = entry   # read now: constants below can use them
             elif s.eat('let'):
                 n = s.name()
                 ty = s.type() if s.eat(':') else None
@@ -172,9 +174,12 @@ class Parser:
     def size(s):
         """An array size or repeat count: a number, or an int constant defined above."""
         if s.kind() == 'int': return int(s.next())
-        c = s.consts.get(s.peek()) if s.kind() == 'name' else None
+        if s.kind() != 'name': return None
+        n, used = s.peek(), 1
+        if n in s.imports and s.t[s.i+1][1] == '.': n, used = f"{n}.{s.t[s.i+2][1]}", 3
+        c = s.consts.get(n)
         if not c or c[0] != 'int': return None
-        s.next(); return c[1]
+        s.i += used; return c[1]
 
     def type(s):
         if s.eat('{'):
@@ -286,6 +291,8 @@ class Parser:
             n = s.name()
             if n in s.imports and s.peek() == '.' and [t[0] for t in s.t[s.i+1:s.i+2]] == ['name'] and s.t[s.i+2][1] == '(':
                 s.next(); n += '.' + s.next()   # a function of an imported file
+            elif s.peek() == '.' and f"{n}.{s.t[s.i+1][1]}" in s.consts:
+                s.next(); n += '.' + s.next()   # a constant of an imported file
             if s.eat('('):
                 args = []
                 while not s.eat(')'):
@@ -336,8 +343,8 @@ def root_name(e):
     return e[2] if e[0] == 'var' else None
 
 class Gen:
-    def __init__(s, structs, fns, var_params, enums, consts):
-        s.consts = consts
+    def __init__(s, structs, fns, var_params, enums, consts, views):
+        s.consts, s.views = consts, views
         s.enums, s.variants = enums, {}   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
@@ -483,6 +490,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
         if n in s.consts: return s.constant(n)
+        if n in s.views: raise Err(line, f"'{n}' is an imported file and has no such constant (to call a function, add '()')")
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
@@ -500,6 +508,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def declare(s, n, t, mut, line, ref=False):
         if n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
+        if any(c.startswith(n + '.') for c in s.consts): raise Err(line, f"'{n}' is the name of an imported file")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
@@ -956,6 +965,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
                 raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
             if e[2] in s.reading: raise Err(line, f"'{e[2]}' cannot change while '{s.reading[e[2]]}' is reading it")
+            if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
@@ -1189,7 +1199,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for proto, (n, (params, ret, body, line)) in zip(protos, list(s.fns.items())):
             s.ret, s.scopes = ret, [{}]
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {}, {}, {}, {}
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {}, {}, {}, s.views[n.split('.')[0]]
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
@@ -1211,7 +1221,7 @@ def qualify(node, prefix, local):
 
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
-    fns, var_params, loaded = {}, {}, {}
+    fns, var_params, exports, views = {}, {}, {}, {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -1219,22 +1229,26 @@ def load(path, files):
             try: src = f.read()
             except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
         files.append((file, src))
-        parser = Parser(lex(src, (len(files) - 1) * SPAN + 1))
-        structs, own = parser.program()
-        for name, line in parser.imports.items():
+        def imported(name, line):
+            """The constants of an imported file, loading it the first time."""
             if name == (module or main_name): raise Err(line, "a file cannot import itself")
             if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
-            if name in loaded: continue
-            other = (folder + '/' if folder else '') + name + '.og'
-            if not os.path.isfile(other): raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
-            loaded[name] = True
-            parse(other, name, loading | {name})
+            if name not in exports:
+                other = (folder + '/' if folder else '') + name + '.og'
+                if not os.path.isfile(other): raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
+                exports[name] = parse(other, name, loading | {name})
+            return exports[name]
+        parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
+        structs, own = parser.program()
         if module is None:
             fns.update(own); var_params.update(parser.var_params)
             return structs, parser
-        for kind, found in (('struct', structs), ('enum', parser.enums), ('let', parser.consts)):
+        for kind, found in (('struct', structs), ('enum', parser.enums)):
             for name, entry in found.items():
-                raise Err(entry[-1], f"an imported file can only hold functions for now, not '{kind} {name}'")
+                raise Err(entry[-1], f"an imported file can only hold functions and constants for now, not '{kind} {name}'")
+        public = {n: c for n, c in parser.consts.items() if '.' not in n}
+        for name, (_, _, line) in public.items():
+            if name in PRIM or name in BUILTINS or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
             if name in BUILTINS: raise Err(line, f"'{name}' is a built-in")
             for t in [ret, *(t for _, t in params)]:
@@ -1242,8 +1256,10 @@ def load(path, files):
                 if t is not None and not is_map(t) and t not in PRIM: raise Err(line, f"unknown type '{t}' (an imported file cannot use structs or enums yet)")
             fns[f"{module}.{name}"] = (params, ret, qualify(body, module + '.', own), line)
             var_params[f"{module}.{name}"] = parser.var_params[name]
+        views[module] = parser.consts   # what the functions of this file can see
+        return public
     structs, parser = parse(path, None, {main_name})
-    return structs, fns, var_params, parser.enums, parser.consts
+    return structs, fns, var_params, parser.enums, parser.consts, views
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""
