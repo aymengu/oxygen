@@ -446,12 +446,12 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         """Entries are kept in insertion order; 'slots' is a hash table of entry number + 1."""
         if t.key not in ('int', 'str'): raise Err(line, f"map keys must be int or str, not {tname(t.key)}")
         k, v = s.ctype(t.key, line), s.ctype(t.val, line)
-        if s.owns(t.val): raise Err(line, "map values cannot hold lists or maps yet")
+        if is_map(t.val): raise Err(line, "a map cannot hold maps yet")
         n = f"M{len(s.types)}"
         keep_k = f"ox_retain_{k}(&key); " if t.key == 'str' else ""
         keep_v = f"ox_retain_{v}(&val); " if s.counted(t.val) else ""
-        drop_v = f"ox_free_{v}(&m->vals[at]); " if s.counted(t.val) else ""
-        drops = (f"ox_free_{k}(&m->keys[i]); " if t.key == 'str' else "") + (f"ox_free_{v}(&m->vals[i]); " if s.counted(t.val) else "")
+        drop_v = f"ox_free_{v}(&m->vals[at]); " if s.drops(t.val) else ""
+        drops = (f"ox_free_{k}(&m->keys[i]); " if t.key == 'str' else "") + (f"ox_free_{v}(&m->vals[i]); " if s.drops(t.val) else "")
         loop = f"for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ {drops}}} " if drops else ""
         drop_gone = (f"ox_free_{k}(&m->keys[at]); " if t.key == 'str' else "") + drop_v
         s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; uint8_t *dead; int64_t *slots; int64_t len, used, cap; }} {n};   /* len live entries of used; 2 * cap slots */
@@ -467,6 +467,7 @@ static void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping
     m->cap = c; m->used = j;
     for (int64_t i = 0; i < j; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
 }}
+static inline int64_t ox_at_{n}(const {n} *m, {k} key, int line) {{ int64_t at = ox_find_{n}(m, key); if (at < 0) ox_die("missing key", line); return at; }}
 static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
     int64_t at = ox_find_{n}(m, key);
     if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
@@ -669,7 +670,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, t
         if k == 'index':
             a, ta = s.expr(e[2], look=True)
-            if is_map(ta): raise Err(line, "use get(m, key, fallback) to read a map")
+            if is_map(ta):
+                if not s.owns(ta.val): raise Err(line, "use get(m, key, fallback) to read a map")
+                s.check_index(e)
+                at = s.map_at(a, ta, e, line)
+                if look: return f"{a}.vals[{at}]", ta.val
+                return s.temp(ta.val, f"{a}.vals[{at}]", line), ta.val
             if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
@@ -820,8 +826,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
             if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
             if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
-            v, vt = s.value(args[2], [], mt.val); s.want(vt, mt.val, line, f"value of {name}()")
-            if name == 'set': s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});"); return '', None
+            if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
+            new = name == 'set' and is_list(mt.val) and args[2][0] in ('array', 'repeat')
+            v, vt = (s.new_list(mt.val, args[2], line), mt.val) if new else s.value(args[2], [], mt.val)
+            s.want(vt, mt.val, line, f"value of {name}()")
+            if name == 'set':
+                if s.owns(vt) and not new and not s.fresh(args[2]): s.no_copy(vt, line)
+                s.emit(f"ox_set_{cl}(&{m}, {key}, {v}, {line});")
+                if s.owns(vt): s.emit(f"{v} = ({s.ctype(vt, line)}){{0}};")   # moved into the map
+                return '', None
             s.n += 1; at = f"t{s.n}"
             s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
             return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
@@ -1058,7 +1071,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'index':
             a, ta = s.lvalue(e[2])
             if ta == 'str': raise Err(line, "a string cannot be changed")
-            if is_map(ta): raise Err(line, "use set(m, key, value) to change a map")
+            if is_map(ta):
+                if not s.owns(ta.val): raise Err(line, "use set(m, key, value) to change a map")
+                s.check_index(e)
+                at = s.map_at(a, ta, e, line)
+                return f"{a}.vals[{at}]", ta.val
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
@@ -1069,12 +1086,22 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return f"{a}.v[{j}]", ta[1]
         raise Err(line, "cannot assign to this")
 
+    def map_at(s, m, t, e, line):
+        """The entry number of m[key], for maps whose values cannot be copied out with get()."""
+        key, kt = s.expr(e[3]); s.want(kt, t.key, line, "key")
+        return s.temp('int', f"ox_at_{s.ctype(t, line)}(&{m}, {key}, {line})", line)
+
+    def place_type(s, target):
+        """The type of an assignment target. The code this emits is dropped."""
+        mark, n = len(s.out), s.n
+        _, t = s.lvalue(target)
+        del s.out[mark:]; s.n = n
+        return t
+
     def literal_for(s, target, e, element=False):
         """A new list if e is a literal and the target (or its element) is a list, else None."""
         if e[0] not in ('array', 'repeat'): return None
-        mark, n = len(s.out), s.n
-        _, t = s.lvalue(target)   # only to learn the type: the code it emitted is dropped
-        del s.out[mark:]; s.n = n
+        t = s.place_type(target)
         if element: t = t[1] if is_list(t) else None
         return (s.new_list(t, e, e[1]), t) if is_list(t) else None
 
@@ -1084,7 +1111,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if e[0] != 'index': return e
         base = s.once(e[2])
         s.check_index(e)
-        c, t = s.expr(e[3]); s.want(t, 'int', e[1], "index")
+        c, t = s.expr(e[3])   # an int index or a map key: checked where the copy is used
         return ('index', e[1], base, ('done', e[1], s.temp(t, c, e[1]), t))
 
     def block(s, body):
@@ -1142,8 +1169,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 for c in vals: s.emit(f"ox_append(&{l}, {c}, {line});")
                 return
             if op:
+                if target[0] == 'index' and is_map(s.place_type(target[2])): raise Err(line, "use set(m, key, value) to change a map")
                 target = s.once(target)   # the target is read and then written: run its indexes only once
                 e = ('bin', line, op, target, e)
+            if target[0] == 'index' and is_map(s.place_type(target[2])): raise Err(line, "use set(m, key, value) to change a map")
             new = s.literal_for(target, e)
             c, t = new or s.expr(e)
             v = s.temp(t, c, line) if t is not None else None

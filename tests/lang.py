@@ -520,7 +520,7 @@ BAD = [  # source, expected message, exit code
     ('fn main() { var m: {str: int} = {}\\nset(m, 1, 1) }'.replace(chr(92)+'n', chr(10)), 'expected str', 1),
     ('fn main() { var m: {str: int} = {}\\nset(m, "a", "b") }'.replace(chr(92)+'n', chr(10)), 'expected int', 1),
     ('fn main() { var m: {float: int} = {} }'.replace(chr(92)+'n', chr(10)), 'keys must be int or str', 1),
-    ('fn main() { var m: {int: [int]} = {} }'.replace(chr(92)+'n', chr(10)), 'cannot hold lists or maps', 1),
+    ('fn main() { var m: {int: {int: int}} = {} }'.replace(chr(92)+'n', chr(10)), 'cannot hold maps', 1),
     ('struct S { m: {int: int} }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot be a struct field', 1),
     ('fn main() { var a: [{int: int}] = [] }'.replace(chr(92)+'n', chr(10)), 'cannot be stored in a list', 1),
     ('fn f(m: {int: int}) -> {int: int} { return m }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot return parameter', 1),
