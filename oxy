@@ -52,7 +52,7 @@ class Map(str):
 def is_map(t): return isinstance(t, Map)
 
 class Parser:
-    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports = load, toks, 0, {}, {}, {}, {}
+    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared = load, toks, 0, {}, {}, {}, {}, set()
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -87,7 +87,9 @@ class Parser:
                     raise Err(line, 'write import "name" to load name.og from the same folder')
                 name = s.next()[1:-1]
                 s.imports[name] = line
-                for c, entry in s.load(name, line).items(): s.consts[f"{name}.{c}"] = entry   # read now: constants below can use them
+                consts, variants = s.load(name, line)   # read now: constants below can use them
+                for c, entry in consts.items(): s.consts[f"{name}.{c}"] = entry
+                s.shared.update(f"{name}.{v}" for v in variants)
             elif s.eat('let'):
                 n = s.name()
                 ty = s.type() if s.eat(':') else None
@@ -219,6 +221,9 @@ class Parser:
             value = s.expr(); s.need('{'); s.skip(); arms = []
             while not s.eat('}'):
                 l, v, binds = s.line(), s.name(), []
+                if s.peek() == '.':
+                    if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
+                    s.next(); v += '.' + s.name()
                 if s.eat('('):
                     while not s.eat(')'):
                         binds.append(s.name())
@@ -293,8 +298,8 @@ class Parser:
             n = s.name()
             if n in s.imports and s.peek() == '.' and [t[0] for t in s.t[s.i+1:s.i+2]] == ['name'] and s.t[s.i+2][1] == '(':
                 s.next(); n += '.' + s.next()   # a function of an imported file
-            elif s.peek() == '.' and f"{n}.{s.t[s.i+1][1]}" in s.consts:
-                s.next(); n += '.' + s.next()   # a constant of an imported file
+            elif s.peek() == '.' and (f"{n}.{s.t[s.i+1][1]}" in s.consts or f"{n}.{s.t[s.i+1][1]}" in s.shared):
+                s.next(); n += '.' + s.next()   # a constant or enum variant of an imported file
             if s.eat('('):
                 args = []
                 while not s.eat(')'):
@@ -347,7 +352,7 @@ def root_name(e):
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views):
         s.consts, s.views = consts, views
-        s.enums, s.variants = enums, {}   # variant name -> (enum, tag, payload types)
+        s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
         s.ui = False
@@ -387,13 +392,13 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if is_map(ft): raise Err(l, "a map cannot be a struct field yet")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         elif t in s.enums:
-            variants, l = s.enums[t]; name = 'e_' + t
+            variants, l = s.enums[t]; name = 'e_' + t.replace('.', '$')
             union, size = '', 0
             for v, types in variants:
                 fields, total = '', 0
                 for i, pt in enumerate(types):
                     fields += f"{s.ctype(pt, l)} a{i}; "; total += s.sizes[pt]
-                if types: union += f"struct {{ {fields}}} v_{v}; "
+                if types: union += f"struct {{ {fields}}} v_{v.replace('.', '$')}; "
                 size = max(size, total)
             body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
             size += 8
@@ -407,7 +412,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if fn == 'retain' and s.owns(t): continue
                 body = ''
                 for tag, (v, types) in enumerate(s.enums[t][0]):
-                    calls = ''.join(f"ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&p->u.v_{v}.a{i}); " for i, pt in enumerate(types) if s.drops(pt))
+                    calls = ''.join(f"ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&p->u.v_{v.replace('.', '$')}.a{i}); " for i, pt in enumerate(types) if s.drops(pt))
                     if calls: body += f"if (p->tag == {tag}) {{ {calls}}} "
                 s.types.append(f"static inline void ox_{fn}_{name}({arg}{name} *p) {{ {body}}}")
         elif s.drops(t):
@@ -508,9 +513,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.ctype(t, line); return s.sizes[t] > 64
     def byref(s, t, line): return s.owns(t) or s.big(t, line)
     def declare(s, n, t, mut, line, ref=False):
-        if n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
+        if n in s.variants or s.prefix + n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
-        if any(c.startswith(n + '.') for c in s.consts): raise Err(line, f"'{n}' is the name of an imported file")
+        if any(c.startswith(n + '.') for c in (*s.consts, *s.variants)): raise Err(line, f"'{n}' is the name of an imported file")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
@@ -775,13 +780,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.n += 1; r = f"t{s.n}"
                 s.own(enum, r, f"{{ .tag = {tag} }}", line)
                 for i, ((c, t), (_, pt)) in enumerate(zip(vals, params)):
-                    slot = f"{r}.u.v_{name}.a{i}"
+                    slot = f"{r}.u.v_{name.replace('.', '$')}.a{i}"
                     s.emit(f"{slot} = {s.take(pt, c, line) if s.owns(pt) else c};")
                     if s.counted(pt): s.retain(pt, slot, line)
                 return r, enum
             if name in s.variants:
                 enum, tag, _ = s.variants[name]
-                return s.temp(enum, f"{{ .tag = {tag}, .u.v_{name} = {{ {cs} }} }}", line), enum
+                return s.temp(enum, f"{{ .tag = {tag}, .u.v_{name.replace('.', '$')} = {{ {cs} }} }}", line), enum
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
@@ -1079,6 +1084,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             left = [v for v, _ in s.enums[t][0]]
             for n, (l, v, binds, body) in enumerate(st[3]):
                 if v not in left:
+                    short = next((x for x in left if x.endswith('.' + v)), None)
+                    if short: raise Err(l, f"write '{short}', not '{v}'")
                     raise Err(l, f"'{v}' is matched twice" if s.variants.get(v, ('',))[0] == t else f"{t} has no variant '{v}'")
                 left.remove(v)
                 _, tag, types = s.variants[v]
@@ -1091,7 +1098,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     ref = s.owns(bt)   # a list stays where it is: the name points at it
                     s.declare(b, bt, False, l, ref)
                     star, amp = ('*', '&') if ref else ('', '')
-                    s.emit(f"__attribute__((unused)) {s.ctype(bt, l)} {star}o_{b} = {amp}{r}.u.v_{v}.a{i};")
+                    s.emit(f"__attribute__((unused)) {s.ctype(bt, l)} {star}o_{b} = {amp}{r}.u.v_{v.replace('.', '$')}.a{i};")
                 s.block(body); s.scopes.pop()
             s.reading = was
             if left: raise Err(line, f"match is missing {', '.join(left)}")
@@ -1201,7 +1208,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for proto, (n, (params, ret, body, line)) in zip(protos, list(s.fns.items())):
             s.ret, s.scopes = ret, [{}]
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k}, {}, {}, s.views[n.split('.')[0]]
+            s.prefix = n[:n.index('.') + 1] if '.' in n else ''
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k}, {k: v for k, v in s.enums.items() if '.' in k}, {k: v for k, v in s.variants.items() if '.' in k}, s.views[n.split('.')[0]]
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
@@ -1218,14 +1226,18 @@ def qualify(node, prefix, local, kind):
     """Inside an imported file, its own functions and structs get the file's name in front. kind does the same for a type."""
     if isinstance(node, list): return [qualify(x, prefix, local, kind) for x in node]
     if not isinstance(node, tuple): return node
-    if len(node) == 4 and node[0] == 'call' and node[2] in local: node = ('call', node[1], prefix + node[2], node[3])
+    if len(node) == 4 and node[0] == 'call' and node[2] in local[0]: node = ('call', node[1], prefix + node[2], node[3])
+    if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
+    if len(node) == 4 and node[0] == 'match':
+        arms = [(l, prefix + v if v in local[0] else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
+        return ('match', node[1], qualify(node[2], prefix, local, kind), arms)
     if len(node) == 6 and node[0] == 'let':
         return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))
     return tuple(qualify(x, prefix, local, kind) for x in node)
 
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
-    fns, var_params, exports, views, types = {}, {}, {}, {}, {}
+    fns, var_params, exports, views, types, enums = {}, {}, {}, {}, {}, {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -1247,31 +1259,37 @@ def load(path, files):
         if module is None:
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
-        for name, entry in parser.enums.items():
-            raise Err(entry[-1], f"an imported file cannot hold an enum yet, such as '{name}'")
         def kind(t, line):
             """A type written in this file, with its own structs renamed. The main file's types are out of sight."""
             if t is None: return None
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
-            if t in structs: return f"{module}.{t}"
+            if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t: return t
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
             if name in PRIM or name in BUILTINS or name in parser.consts: raise Err(line, f"'{name}' is already taken")
             types[f"{module}.{name}"] = ([(f, kind(t, line)) for f, t in fields], line)
+        variants, unit = [], set()
+        for name, (found, line) in parser.enums.items():
+            for n in (name, *(v for v, _ in found)):
+                if n in PRIM or n in BUILTINS or n in parser.consts or n in own or n in structs: raise Err(line, f"'{n}' is already taken")
+            variants += [v for v, _ in found]
+            unit.update(v for v, payload in found if not payload)
+            enums[f"{module}.{name}"] = ([(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
+        local = {*own, *structs, *variants}, unit
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
         for name, (_, _, line) in public.items():
             if name in PRIM or name in BUILTINS or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
             if name in BUILTINS: raise Err(line, f"'{name}' is a built-in")
-            fns[f"{module}.{name}"] = ([(p, kind(t, line)) for p, t in params], kind(ret, line), qualify(body, module + '.', {*own, *structs}, kind), line)
+            fns[f"{module}.{name}"] = ([(p, kind(t, line)) for p, t in params], kind(ret, line), qualify(body, module + '.', local, kind), line)
             var_params[f"{module}.{name}"] = parser.var_params[name]
         views[module] = parser.consts   # what the functions of this file can see
-        return public
+        return public, variants
     structs, parser = parse(path, None, {main_name})
-    return structs, fns, var_params, parser.enums, parser.consts, views
+    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""

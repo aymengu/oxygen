@@ -52,7 +52,9 @@ An imported file's constants are used as `name.THING`, also in array sizes and i
 
 Its structs are used as `name.Type`, both as a type and to build one: `var p: geometry.Point = geometry.Point(1, 2)`.
 
-For now an imported file cannot hold enums. Its functions see the built-ins, that file's own functions, structs and constants and what it imports, not the main file.
+Its enums work the same way: `name.Shape` is the type, and `name.Circle` builds a variant and names it in a `match` arm: `geometry.Circle(r) { }`. Inside the file that declares them, leave the `geometry.` off.
+
+An imported file's functions see the built-ins, that file's own declarations and what it imports, not the main file.
 
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }
