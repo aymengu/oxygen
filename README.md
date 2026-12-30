@@ -50,7 +50,9 @@ A `let` outside any function is a constant. It can be an int, float, bool or str
 
 An imported file's constants are used as `name.THING`, also in array sizes and in other constants: `let CELLS = board.WIDTH * 2`. A variable cannot have the name of an imported file that has constants.
 
-For now an imported file can only hold functions and constants (and its own imports): no structs or enums. Its functions see the built-ins, that file's own functions and constants and what it imports, not the main file.
+Its structs are used as `name.Type`, both as a type and to build one: `var p: geometry.Point = geometry.Point(1, 2)`.
+
+For now an imported file cannot hold enums. Its functions see the built-ins, that file's own functions, structs and constants and what it imports, not the main file.
 
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }

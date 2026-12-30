@@ -193,7 +193,9 @@ class Parser:
             if n is None: raise Err(s.line(), "array size must be a number or an int constant defined above")
             s.need(']')
             return ('arr', e, n)
-        return s.name()
+        n = s.name()
+        if n in s.imports and s.eat('.'): n += '.' + s.name()   # a struct of an imported file
+        return n
 
     def block(s):
         s.need('{'); s.skip(); body = []
@@ -380,7 +382,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             name, size = f"A{len(s.types)}_{t[2]}", s.sizes[t[1]] * t[2]
             body = f"{e} v[{t[2]}];"
         elif t in s.structs:
-            fields, l = s.structs[t]; name = 's_' + t; body, size = '', 0
+            fields, l = s.structs[t]; name = 's_' + t.replace('.', '$'); body, size = '', 0
             for f, ft in fields:
                 if is_map(ft): raise Err(l, "a map cannot be a struct field yet")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
@@ -1199,7 +1201,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for proto, (n, (params, ret, body, line)) in zip(protos, list(s.fns.items())):
             s.ret, s.scopes = ret, [{}]
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {}, {}, {}, s.views[n.split('.')[0]]
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k}, {}, {}, s.views[n.split('.')[0]]
             for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
@@ -1212,16 +1214,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
 
-def qualify(node, prefix, local):
-    """Inside an imported file, a call to one of its own functions gets the file's name in front."""
-    if isinstance(node, list): return [qualify(x, prefix, local) for x in node]
+def qualify(node, prefix, local, kind):
+    """Inside an imported file, its own functions and structs get the file's name in front. kind does the same for a type."""
+    if isinstance(node, list): return [qualify(x, prefix, local, kind) for x in node]
     if not isinstance(node, tuple): return node
     if len(node) == 4 and node[0] == 'call' and node[2] in local: node = ('call', node[1], prefix + node[2], node[3])
-    return tuple(qualify(x, prefix, local) for x in node)
+    if len(node) == 6 and node[0] == 'let':
+        return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))
+    return tuple(qualify(x, prefix, local, kind) for x in node)
 
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
-    fns, var_params, exports, views = {}, {}, {}, {}
+    fns, var_params, exports, views, types = {}, {}, {}, {}, {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -1242,19 +1246,27 @@ def load(path, files):
         structs, own = parser.program()
         if module is None:
             fns.update(own); var_params.update(parser.var_params)
-            return structs, parser
-        for kind, found in (('struct', structs), ('enum', parser.enums)):
-            for name, entry in found.items():
-                raise Err(entry[-1], f"an imported file can only hold functions and constants for now, not '{kind} {name}'")
+            return {**structs, **types}, parser
+        for name, entry in parser.enums.items():
+            raise Err(entry[-1], f"an imported file cannot hold an enum yet, such as '{name}'")
+        def kind(t, line):
+            """A type written in this file, with its own structs renamed. The main file's types are out of sight."""
+            if t is None: return None
+            if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
+            if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
+            if t in structs: return f"{module}.{t}"
+            if t in PRIM or '.' in t: return t
+            use = TYPE_HINTS.get(t)
+            raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
+        for name, (fields, line) in structs.items():
+            if name in PRIM or name in BUILTINS or name in parser.consts: raise Err(line, f"'{name}' is already taken")
+            types[f"{module}.{name}"] = ([(f, kind(t, line)) for f, t in fields], line)
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
         for name, (_, _, line) in public.items():
             if name in PRIM or name in BUILTINS or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
             if name in BUILTINS: raise Err(line, f"'{name}' is a built-in")
-            for t in [ret, *(t for _, t in params)]:
-                while isinstance(t, tuple): t = t[1]
-                if t is not None and not is_map(t) and t not in PRIM: raise Err(line, f"unknown type '{t}' (an imported file cannot use structs or enums yet)")
-            fns[f"{module}.{name}"] = (params, ret, qualify(body, module + '.', own), line)
+            fns[f"{module}.{name}"] = ([(p, kind(t, line)) for p, t in params], kind(ret, line), qualify(body, module + '.', {*own, *structs}, kind), line)
             var_params[f"{module}.{name}"] = parser.var_params[name]
         views[module] = parser.consts   # what the functions of this file can see
         return public

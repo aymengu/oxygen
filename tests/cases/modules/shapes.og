@@ -1,0 +1,17 @@
+import "deep"
+
+struct Point { x: int, y: int }
+struct Path { name: str, points: [Point], corner: [Point; deep.UNIT] }
+
+fn path(name: str) -> Path {
+    let o = Point(0, 0)
+    return Path(name + "!", [], [o; deep.UNIT])
+}
+
+fn add(var p: Path, x: int, y: int) { push(p.points, Point(deep.twice(x), y)) }
+
+fn total(ps: [Point]) -> int {
+    var t = 0
+    for p in ps { t += p.x + p.y }
+    return t
+}

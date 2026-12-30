@@ -3,5 +3,7 @@
 328350
 8 48 100 3 52
 limits 5 2
+tri! 2 26 11 local
+6 2
 panic: index out of bounds (util.og line 19)
 exit 101
