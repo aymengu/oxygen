@@ -22,6 +22,8 @@ On Windows, without a C compiler:
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `break`, `continue`
+- A function that ends in `while true` with no `break` needs no `return` after it
+- Floats may use exponents: `1e9`, `2.5e-3`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, int, float, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
