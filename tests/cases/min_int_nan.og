@@ -1,0 +1,10 @@
+fn main() {
+    let low = -9223372036854775808
+    print(low, low + 1, -9_223_372_036_854_775_807, 0x10)
+    let z = 0.0
+    let n = z / z
+    print(n, -n, str(n), -1.0 / z)
+    write(n)
+    write("\n")
+    eprint(n, -n)
+}
