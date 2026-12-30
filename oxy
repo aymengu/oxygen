@@ -177,7 +177,7 @@ class Parser:
             else: return e
 
 # ---------- type checker + C generator ----------
-PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'const char*'}
+PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
@@ -208,7 +208,7 @@ class Gen:
 
     def ctype(s, t, line):
         if t is None: return 'void'
-        if isinstance(t, str) and t in PRIM: s.sizes[t] = 8; return PRIM[t]
+        if isinstance(t, str) and t in PRIM: s.sizes[t] = 16 if t == 'str' else 8; return PRIM[t]
         if t in s.done:
             if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself")
             return s.done[t]
@@ -311,7 +311,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
             return f"INT64_C({e[2]})", 'int'
         if k == 'float': return e[2], 'float'
-        if k == 'str': return e[2].replace('?', '\\?'), 'str'
+        if k == 'str':
+            lit = e[2].replace('?', '\\?')
+            return f"(ox_str){{{lit}, sizeof {lit} - 1}}", 'str'
         if k == 'bool': return e[2], 'bool'
         if k == 'var':
             t, mut, c = s.lookup(e[2], line)
@@ -339,6 +341,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             b, tb = s.expr(e[4])
             if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
             if op in ('==', '!='):
+                if ta == 'str': return s.temp('bool', f"{'!' if op == '!=' else ''}ox_str_eq({a}, {b})", line), 'bool'
                 if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
                 return s.temp('bool', f"{a} {op} {b}", line), 'bool'
             if ta not in ('int','float') or (op == '%' and ta != 'int'):
@@ -363,9 +366,10 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             return r, t
         if k == 'index':
             a, ta = s.expr(e[2])
-            if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
+            if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
+            if ta == 'str': return s.temp('int', f"(unsigned char){a}.p[ox_idx({i}, {a}.len, {line})]", line), 'int'
             if is_list(ta): return s.temp(ta[1], f"{a}.data[ox_idx({i}, {a}.len, {line})]", line), ta[1]
             return s.temp(ta[1], f"{a}.v[ox_idx({i}, {ta[2]}, {line})]", line), ta[1]
         if k == 'field':
@@ -470,7 +474,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if name == 'write':
                 for c, t in vals:
                     f = {'int': f'printf("%" PRId64, {c});', 'float': f'printf("%.15g", {c});',
-                         'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'fputs({c}, stdout);'}.get(t)
+                         'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'fputs({c}.p, stdout);'}.get(t)
                     if not f: raise Err(line, f"cannot write {tname(t)}")
                     s.emit(f)
             return '', None
@@ -481,7 +485,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             for (c, t), want in zip(vals, sig):
                 if want: s.want(t, want, line, f"{name}()")
             s.ui = True
-            a = [c for c, _ in vals]
+            a = [f"{c}.p" if t == 'str' else c for c, t in vals]
             if name == 'running': return s.temp('bool', 'ox_running()', line), 'bool'
             if name == 'text':
                 t = vals[2][1]
@@ -496,14 +500,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if t == 'int': s.emit(f'printf("%" PRId64, {c});')
                 elif t == 'float': s.emit(f'printf("%.15g", {c});')
                 elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stdout);')
-                elif t == 'str': s.emit(f'fputs({c}, stdout);')
+                elif t == 'str': s.emit(f'fputs({c}.p, stdout);')
                 else: raise Err(line, f"cannot print {tname(t)}")
             s.emit("putchar('\\n');"); return '', None
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'")
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
-            if not isinstance(t, tuple): raise Err(line, "len() needs an array or list")
+            if t == 'str': return s.temp('int', f"{c}.len", line), 'int'
+            if not isinstance(t, tuple): raise Err(line, "len() needs a string, array or list")
             if is_list(t): return s.temp('int', f"{c}.len", line), 'int'
             return f"INT64_C({t[2]})", 'int'
         if name == 'float': s.want(t, 'int', line, "float()"); return s.temp('float', f"(double){c}", line), 'float'
@@ -523,6 +528,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             a, ta = s.lvalue(e[2]); return f"{a}.f_{e[3]}", s.field(ta, e[3], line)
         if k == 'index':
             a, ta = s.lvalue(e[2])
+            if ta == 'str': raise Err(line, "a string cannot be changed")
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
             s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
@@ -671,6 +677,8 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+typedef struct { const char *p; int64_t len; } ox_str;
+static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
 OX_OP(ox_add, __builtin_add_overflow)

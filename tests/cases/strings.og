@@ -1,0 +1,18 @@
+struct Item { name: str }
+fn same(a: str, b: str) -> bool { return a == b }
+fn main() {
+    let s = "hi\n"
+    print(len(s), len(""), s[0], s[2])
+    var t = "abc"
+    print(t == "abc", t != "abc", same(t, "ab"), same("", ""))
+    t = "é??"
+    print(t, len(t), t[0])
+    let names = [Item("x"), Item("yz")]
+    var xs: [str] = ["one", "two"]
+    push(xs, names[1].name)
+    print(pop(xs), xs[1][0], len(names[1].name), xs[0] == "one")
+    var total = 0
+    for i in 0..len("abc") { total += "abc"[i] }
+    print(total)
+    print("abc"[3])
+}
