@@ -511,6 +511,9 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn main() { let a = split("a", "") }', "needs a separator", 101),
+    ('fn main() { let a = split("a") }', "takes 2 values", 1),
+    ('fn main() { let a = split(1, "a") }', "expected str", 1),
     ('fn say() { print(1) }\nfn main() { parallel for i in 0..2 { say() } }', "'say' calls print()", 1),
     ('fn roll() -> int { return random(6) }\nfn mid() -> int { return roll() }\nfn main() { var t = 0\nparallel for i in 0..2 sum t { t += mid() } }', "'mid' calls random()", 1),
     ('fn a(n: int) { if n > 0 { b(n - 1) } }\nfn b(n: int) { a(n)\nlet s = input() }\nfn main() { parallel for i in 0..2 { a(i) } }', "'a' calls input()", 1),

@@ -1,0 +1,30 @@
+fn dump(parts: [str]) {
+    write(len(parts), ":")
+    for p in parts { write(" [", p, "]") }
+    print()
+}
+
+fn keep() -> [str] {
+    let line = "alpha" + "," + "beta"
+    return split(line, ",")   // the parts outlive 'line'
+}
+
+fn main() {
+    dump(split("3 4 5", " "))
+    dump(split("a  b", " "))
+    dump(split(",x,", ","))
+    dump(split("", ","))
+    dump(split("one::two:three", "::"))
+    dump(split("aaaaa", "aa"))
+    dump(split("ab", "abc"))
+    dump(keep())
+    var total = 0
+    for word in split("10 x 32", " ") {
+        if is_int(word) { total += int(word) }
+    }
+    print(total)
+    var saved = ""
+    parallel for i in 0..100 sum total { total += len(split("p q r", " ")) }
+    for p in keep() { saved = p }
+    print(total, saved)
+}
