@@ -239,7 +239,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line):
         s.n += 1; n = f"t{s.n}"
-        s.emit(f"{s.ctype(t, line)} {n} = {val};")
+        s.emit(f"__attribute__((unused)) {s.ctype(t, line)} {n} = {val};")
         return n
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
@@ -464,7 +464,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             if t is None: raise Err(line, "nothing to store: that function returns no value")
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
-            s.emit(f"{s.ctype(t, line)} o_{n} = {c};")
+            s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
         elif k == 'assign':
             _, _, target, op, e = st
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
@@ -557,7 +557,8 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
 def returns(body):
     return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4])) for st in body)
 
-RUNTIME = r'''#ifndef _WIN32
+RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
+#ifndef _WIN32
 #define _DEFAULT_SOURCE
 #endif
 #include <stdint.h>
