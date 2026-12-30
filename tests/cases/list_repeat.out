@@ -1,0 +1,8 @@
+11 0 7 1
+1 4 5
+5 2
+ab5,ab5!,ab5
+5x 5
+16
+panic: negative list size (line 4)
+exit 101

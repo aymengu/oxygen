@@ -295,8 +295,13 @@ class Parser:
             else:
                 first = s.expr()
                 if s.eat('\n') or s.eat(';'):
-                    n = s.size()
-                    if n is None: raise Err(line, "repeat count must be a number or an int constant defined above")
+                    at = s.i; n = s.size()
+                    if n is None or s.peek() != ']':   # an expression: a constant one is worked out here, others are for lists only
+                        s.i = at; n = s.expr()
+                        try:
+                            t, v = s.fold(n)
+                            if t == 'int' and v >= 0: n = v
+                        except Err: pass
                     e = ('repeat', line, first, n)
                 else:
                     items = [first]
@@ -650,6 +655,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for _, t in items: s.want(t, et, line, "array item")
             if et is None: raise Err(line, "array item has no value")
             count = len(items) if k == 'array' else e[3]
+            if not isinstance(count, int):
+                raise Err(line, "an array size must be a number or a constant; for a size known at run time use a list:  var xs: [int] = [0; n]")
             t = ('arr', et, count)
             r = s.temp(t, "{0}", line)
             if k == 'array':
@@ -710,12 +717,28 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.emit(f"ox_push_{cl}(&{l}, {c});")
         if s.owns(t[1]): s.emit(f"{c} = ({s.ctype(t[1], line)}){{0}};")
 
-    def new_list(s, t, items, line):
-        """A new list built from a literal, owned by a temporary."""
+    def new_list(s, t, e, line):
+        """A new list built from [a, b, c] or [x; n], owned by a temporary."""
         s.n += 1; r = f"t{s.n}"
         s.own(t, r, "{0}", line)
-        for i, x in enumerate(items): s.put(t, r, x, items[i+1:])
+        s.fill(t, r, e, line)
         return r
+
+    def fill(s, t, l, e, line):
+        """Puts the items of [a, b, c] or [x; n] into the empty list l."""
+        if e[0] == 'array':
+            for i, x in enumerate(e[2]): s.put(t, l, x, e[2][i+1:])
+            return
+        _, _, item, count = e
+        if isinstance(count, int): count = ('int', line, count)
+        c, vt = s.value(item, [count], t[1])
+        s.want(vt, t[1], line, "list item")
+        if s.owns(vt): raise Err(line, f"[x; n] would copy {tname(vt)}, which holds a list; push them one at a time")
+        n, nt = s.expr(count); s.want(nt, 'int', line, "repeat count")
+        et = s.ctype(t[1], line)
+        keep = f" ox_retain_{et}(&{l}.data[i]);" if s.counted(t[1]) else ""
+        s.emit(f"{l}.data = ox_list_alloc({n}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {n};")
+        s.emit(f"for (int64_t i = 0; i < {n}; i++) {{ {l}.data[i] = {c};{keep} }}")
 
     def call(s, e):
         _, line, name, args = e
@@ -777,7 +800,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
             elif (name in s.structs or name in s.variants) and i < len(hints) and s.owns(hints[i]):
-                if is_list(hints[i]) and a[0] == 'array': vals.append((s.new_list(hints[i], a[2], line), hints[i]))
+                if is_list(hints[i]) and a[0] in ('array', 'repeat'): vals.append((s.new_list(hints[i], a, line), hints[i]))
                 else:
                     c, t = s.expr(a)
                     if not s.fresh(a) and s.owns(t): s.no_copy(t, line)
@@ -1039,9 +1062,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.declare(n, ty, mut, line)
                 return
             if is_list(ty) and e[0] != 'call':
-                if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
+                if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
-                for i, x in enumerate(e[2]): s.put(ty, f"o_{n}", x, e[2][i+1:])
+                s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)
                 return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
@@ -1189,7 +1212,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.want(None, s.ret, line, "return"); s.emit("return;")
             elif s.owns(s.ret):
                 e = st[2]
-                if is_list(s.ret) and e[0] == 'array': r = s.new_list(s.ret, e[2], line)   # a literal: build a new list
+                if is_list(s.ret) and e[0] in ('array', 'repeat'): r = s.new_list(s.ret, e, line)   # a literal: build a new list
                 elif is_map(s.ret) and e[0] == 'map':
                     s.n += 1; r = f"t{s.n}"
                     s.own(s.ret, r, "{0}", line)
@@ -1415,6 +1438,11 @@ static inline int64_t ox_pow(int64_t b, int64_t e, int l) {
 static _Noreturn void ox_exit(int64_t code, int l) { if (code < 0 || code > 255) ox_die("exit code must be 0 to 255", l); exit((int)code); }
 static inline int64_t ox_shl(int64_t a, int64_t b, int l) { if ((uint64_t)b > 63) ox_die("shift out of range", l); return (int64_t)((uint64_t)a << b); }
 static inline int64_t ox_shr(int64_t a, int64_t b, int l) { if ((uint64_t)b > 63) ox_die("shift out of range", l); return a >> b; }
+static inline void *ox_list_alloc(int64_t n, size_t size, int l) {
+    if (n < 0) ox_die("negative list size", l);
+    if (!n) return 0;
+    void *p = (uint64_t)n > SIZE_MAX / 2 / size ? 0 : malloc((size_t)n * size); if (!p) ox_die("out of memory", l); return p;
+}
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
 static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
 static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or line ends at either side */
