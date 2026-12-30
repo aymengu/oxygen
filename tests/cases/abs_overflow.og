@@ -1,0 +1,4 @@
+fn main() {
+    let low = -9223372036854775807 - 1
+    print(abs(low))
+}

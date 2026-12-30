@@ -415,7 +415,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
-        """sort, set, get, has and del are built in unless the program defines that name itself."""
+        """sort, set, get, has, del, abs, min and max are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
@@ -495,6 +495,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if ta not in ('int','float','bool'): raise Err(line, f"cannot compare {tname(ta)}")
                 return s.temp('bool', f"{a} {op} {b}", line), 'bool'
             if ta == 'str' and op == '+': return s.temp('str', f"ox_concat({a}, {b}, {line})", line, True), 'str'
+            if ta == 'str' and PREC[op] == 4: return s.temp('bool', f"ox_str_cmp({a}, {b}) {op} 0", line), 'bool'
             if ta not in ('int','float') or (op == '%' and ta != 'int'):
                 raise Err(line, f"'{op}' does not work on {tname(ta)}")
             if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
@@ -744,7 +745,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 elif t == 'str': s.emit(f'ox_print({c});')
                 else: raise Err(line, f"cannot print {tname(t)}")
             s.emit("putchar('\\n');"); return '', None
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS)]))
+        if name in ('abs', 'min', 'max') and s.builtin(name):
+            count = 1 if name == 'abs' else 2
+            if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
+            c, t = vals[0]
+            if t not in ('int', 'float'): raise Err(line, f"{name}() needs int or float, not {tname(t)}")
+            if name == 'abs':
+                return s.temp(t, f"fabs({c})" if t == 'float' else f"{c} < 0 ? ox_sub(0, {c}, {line}) : {c}", line), t
+            d, dt = vals[1]
+            if dt != t: raise Err(line, f"'{name}' needs matching types, got {tname(t)} and {tname(dt)}")
+            if t == 'float': return s.temp(t, f"f{name}({c}, {d})", line), t
+            return s.temp(t, f"{c} {'<' if name == 'min' else '>'} {d} ? {c} : {d}", line), t
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1044,6 +1056,10 @@ typedef struct { const char *p; int64_t len; int64_t *rc; } ox_str;   /* rc is 0
 static inline void ox_retain_ox_str(const ox_str *s) { if (s->rc) __atomic_add_fetch(s->rc, 1, __ATOMIC_RELAXED); }
 static inline void ox_free_ox_str(ox_str *s) { if (s->rc && !__atomic_sub_fetch(s->rc, 1, __ATOMIC_ACQ_REL)) free(s->rc); }
 static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
+static inline int ox_str_cmp(ox_str x, ox_str y) {   /* by bytes; a prefix comes first */
+    int c = memcmp(x.p, y.p, (size_t)(x.len < y.len ? x.len : y.len));
+    return c ? c : (x.len > y.len) - (x.len < y.len);
+}
 static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
@@ -1099,10 +1115,7 @@ static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e =
 static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); }
 static int ox_cmp_int64_t(const void *a, const void *b) { int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return (x > y) - (x < y); }
 static int ox_cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; if (isnan(x) || isnan(y)) return !!isnan(x) - !!isnan(y); return (x > y) - (x < y); }
-static int ox_cmp_ox_str(const void *a, const void *b) {   /* by bytes; a prefix comes first */
-    const ox_str *x = a, *y = b; int c = memcmp(x->p, y->p, (size_t)(x->len < y->len ? x->len : y->len));
-    return c ? c : (x->len > y->len) - (x->len < y->len);
-}
+static int ox_cmp_ox_str(const void *a, const void *b) { return ox_str_cmp(*(const ox_str *)a, *(const ox_str *)b); }
 static uint64_t ox_seed[2];
 static void ox_seed_init(void) {   /* a new seed each run, so outside input cannot be chosen to collide */
     FILE *f = fopen("/dev/urandom", "rb");
