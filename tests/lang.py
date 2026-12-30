@@ -618,6 +618,12 @@ BAD = [  # source, expected message, exit code
     ('fn main() { var xs: [int] = []\n xs.append(2) }', "use 'push'", 1),
     ('fn main() { let xs: [int] = []\n xs.push(2) }', 'cannot change', 1),
     ('fn main() { print(geo.area(1)) }', 'add import "geo"', 1),
+    ('fn main() { let xs = [1, 2, 3]\nprint(xs[-1]) }', 'index -1, length 3 (line 2)', 101),
+    ('fn main() { let s = "abc"\nprint(s[2..9]) }', '[2..9], length 3', 101),
+    ('fn main() { var m: {str: int} = {}\nprint(m["zed"]) }', 'missing key "zed"', 101),
+    ('fn main() { var m: {int: int} = {}\nm[7] += 1 }', 'missing key 7 ', 101),
+    ('fn main() { print(int("12a")) }', 'not a number: "12a"', 101),
+    ('fn main() { print(int("' + 'é' * 40 + '")) }', 'é' * 30 + '"...', 101),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

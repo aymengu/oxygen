@@ -6,5 +6,5 @@
 [[["x2!", "x2"], ["x2", "x2"]], [["x2", "x2"], ["x2", "x2"]]]
 [["a1"], [], ["b", "b"]] Rows([["a1"], [], ["b", "b"]]) Graph([[1], [0]])
 Graph([[], [2], [0]])
-panic: index out of bounds (line 45)
+panic: index out of bounds: index 3, length 3 (line 45)
 exit 101

@@ -571,7 +571,7 @@ static void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping
     m->cap = c; m->used = j;
     for (int64_t i = 0; i < j; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
 }}
-static inline int64_t ox_at_{n}(const {n} *m, {k} key, int line) {{ int64_t at = ox_find_{n}(m, key); if (at < 0) ox_die("missing key", line); return at; }}
+static inline int64_t ox_at_{n}(const {n} *m, {k} key, int line) {{ int64_t at = ox_find_{n}(m, key); if (at < 0) ox_no_key_{k}(key, line); return at; }}
 static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
     int64_t at = ox_find_{n}(m, key);
     if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
@@ -1863,8 +1863,21 @@ static inline void *ox_list_alloc(int64_t n, size_t size, int l) {
     if (!n) return 0;
     void *p = (uint64_t)n > SIZE_MAX / 2 / size ? 0 : malloc((size_t)n * size); if (!p) ox_die("out of memory", l); return p;
 }
-static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
-static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
+/* crash messages that say which value was wrong; kept out of line so the checks stay small */
+#define OX_COLD static _Noreturn __attribute__((cold, noinline)) void
+static void ox_clip(char *out, ox_str s) {   /* "text", cut at 60 bytes on a whole character; control bytes show as ? */
+    int64_t n = s.len, j = 0; if (n > 60) { n = 60; while (n && (s.p[n] & 0xC0) == 0x80) n--; }
+    out[j++] = '"';
+    for (int64_t i = 0; i < n; i++) out[j++] = (unsigned char)s.p[i] < 32 || s.p[i] == 127 ? '?' : s.p[i];
+    out[j++] = '"'; if (n < s.len) { memcpy(out + j, "...", 3); j += 3; } out[j] = 0;
+}
+OX_COLD ox_die_idx(int64_t i, int64_t n, int l) { char m[128]; snprintf(m, sizeof m, "index out of bounds: index %" PRId64 ", length %" PRId64, i, n); ox_die(m, l); }
+OX_COLD ox_die_slice(int64_t a, int64_t b, int64_t n, int l) { char m[128]; snprintf(m, sizeof m, "slice out of bounds: [%" PRId64 "..%" PRId64 "], length %" PRId64, a, b, n); ox_die(m, l); }
+OX_COLD ox_no_key_int64_t(int64_t k, int l) { char m[64]; snprintf(m, sizeof m, "missing key %" PRId64, k); ox_die(m, l); }
+OX_COLD ox_no_key_ox_str(ox_str k, int l) { char q[72], m[96]; ox_clip(q, k); snprintf(m, sizeof m, "missing key %s", q); ox_die(m, l); }
+OX_COLD ox_die_text(const char *why, ox_str s, int l) { char q[72], m[128]; ox_clip(q, s); snprintf(m, sizeof m, "%s: %s", why, q); ox_die(m, l); }
+static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die_idx(i, n, l); return i; }
+static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die_slice(a, b, s.len, l); return (ox_str){s.p + a, b - a, s.rc}; }
 static inline ox_str ox_trim(ox_str s) {   /* a slice without spaces, tabs or line ends at either side */
     int64_t a = 0, b = s.len;
     while (a < b && s.p[a] && strchr(" \t\r\n", s.p[a])) a++;
@@ -2002,7 +2015,7 @@ static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional
     if (big || (!neg && r == INT64_MIN)) return "number does not fit in int";
     *out = neg ? r : -r; return 0;
 }
-static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e = ox_scan_int(s, &v); if (e) ox_die(e, l); return v; }
+static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e = ox_scan_int(s, &v); if (e) ox_die_text(e, s, l); return v; }
 static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); }
 static int ox_cmp_int64_t(const void *a, const void *b) { int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return (x > y) - (x < y); }
 static int ox_cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; if (isnan(x) || isnan(y)) return !!isnan(x) - !!isnan(y); return (x > y) - (x < y); }
@@ -2036,7 +2049,7 @@ static inline const char *ox_scan_float(ox_str s, double *out, int l) {   /* -12
     memcpy(c, s.p, (size_t)s.len); c[s.len] = 0; *out = strtod(c, 0); if (c != small) free(c);
     return isinf(*out) ? "number does not fit in float" : 0;
 }
-static inline double ox_parse_float(ox_str s, int l) { double v; const char *e = ox_scan_float(s, &v, l); if (e) ox_die(e, l); return v; }
+static inline double ox_parse_float(ox_str s, int l) { double v; const char *e = ox_scan_float(s, &v, l); if (e) ox_die_text(e, s, l); return v; }
 static inline bool ox_is_float(ox_str s) { double v; return !ox_scan_float(s, &v, 0); }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #ifdef _WIN32
