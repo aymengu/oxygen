@@ -373,6 +373,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
+    ('fn main() { print([][0]) }', 'needs a type', 1),
     ('fn main() { var x: [int] = []\n print(pop(x)) }', 'empty list', 101),
     ('fn main() { var x: [int] = [1]\n print(x[1]) }', 'out of bounds', 101),
 ]
