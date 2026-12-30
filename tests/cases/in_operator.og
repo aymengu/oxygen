@@ -1,0 +1,28 @@
+struct Bag { items: [str] }
+
+fn pick(var n: int) -> int { n += 1; print("left", n); return n }
+fn nums(var n: int) -> [int] { n += 1; print("right", n); return [1, 2, 3] }
+
+fn main() {
+    let xs: [int] = [1, 2, 3]
+    print(2 in xs, 5 in xs, 5 not in xs, not 2 in xs)
+    let fs = [1.5, 2.0]
+    print(2 in fs, 3 not in fs)
+    let word = "banana"
+    print("nan" in word, "x" not in word, "" in word)
+    print("fig" in ["apple", "fig"], word + "s" in ["bananas"])
+    var ages: {str: int} = {}
+    ages["ann"] = 31
+    print("ann" in ages, "bo" not in ages)
+    var ids: {int: int} = {}
+    ids[7] = 1
+    if 7 in ids and 8 not in ids { print("ids ok") }
+    var b = Bag(["a"])
+    print("a" in b.items, b.items[0] in ages, b.items[0] in "cab")
+    var n = 0
+    print(pick(n) in nums(n))
+    var total = 0
+    for x in xs { if x in xs { total += x } } print(total)
+    var i = 0
+    while i < 2 { i += 1 } if i == 2 { print("same line") } print("after"); if 1 in xs { print("done") }
+}
