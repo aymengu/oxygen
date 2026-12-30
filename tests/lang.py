@@ -575,10 +575,10 @@ BAD = [  # source, expected message, exit code
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 env = {**os.environ, "OXY_CC": os.environ.get("OXY_CC", "gcc -fsanitize=address,undefined")}
 
-def run(src, d, extra={}):
+def run(src, d, extra={}, stdin=''):
     path = os.path.join(d, "t.og")
     open(path, "w").write(src)
-    return subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path], capture_output=True, text=True, env={**env, **extra})
+    return subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path], capture_output=True, text=True, env={**env, **extra}, input=stdin)
 
 failed = 0
 with tempfile.TemporaryDirectory() as d:
@@ -600,8 +600,34 @@ with tempfile.TemporaryDirectory() as d:
     for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
         r = run(MOVES[0], d, extra)
         if (r.returncode, r.stdout) != (0, MOVES[1]): failed += 1; print("FAIL moves", r.returncode, r.stdout, r.stderr[:1500])
+    data = os.path.join(d, "data.txt")
+    open(data, "w").write("x" * 5000)
+    src = '''fn main() {
+    var total = 0
+    while not eof() {
+        let line = input()
+        if len(line) == 0 { print("empty")
+            continue }
+        total += int(line)
+    }
+    print(total)
+    print(len(input()))
+    print(len(read_file("%s")))
+    print(int("-9223372036854775808"))
+    print(int("9223372036854775807"))
+}
+''' % data.replace("\\", "/")
+    r = run(src, d, stdin="5\r\n\n-2\n" + "0" * 200 + "7\n40")
+    want = "empty\n50\n0\n5000\n-9223372036854775808\n9223372036854775807\n"
+    if (r.returncode, r.stdout) != (0, want): failed += 1; print("FAIL input", r.returncode, r.stdout, r.stderr[:1500])
+    for text, message in [("", "not a number"), ("-", "not a number"), ("1x", "not a number"), (" 1", "not a number"),
+                          ("9223372036854775808", "does not fit"), ("-9223372036854775809", "does not fit")]:
+        r = run('fn main() { print(int("%s")) }' % text, d)
+        if r.returncode != 101 or message not in r.stderr: failed += 1; print("FAIL int", repr(text), r.returncode, r.stderr[:500])
+    r = run('fn main() { print(read_file("no/such/file")) }', d)
+    if r.returncode != 101 or "cannot open file" not in r.stderr: failed += 1; print("FAIL read_file", r.returncode, r.stderr[:500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 11 - failed} of {len(BAD) + 11} language tests passed")
+print(f"{len(BAD) + 19 - failed} of {len(BAD) + 19} language tests passed")
 sys.exit(bool(failed))
