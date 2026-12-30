@@ -1,0 +1,35 @@
+fn count(text: str) -> {str: int} {
+    var m: {str: int} = {}
+    for w in split(text, " ") { set(m, w, get(m, w, 0) + 1) }
+    return m
+}
+fn empty() -> {int: str} { return {} }
+fn labels(n: int) -> {int: str} {
+    if n == 0 { return empty() }
+    var m: {int: str} = {}
+    for i in 0..n { set(m, i, "item " + str(i)) }
+    for k in m {
+        if k == 2 { return m }
+    }
+    return m
+}
+fn first_key(m: {str: int}) -> str {
+    for k in m { return k }
+    return ""
+}
+fn main() {
+    let a = count("to be or not to be")
+    print(len(a), get(a, "to", 0), get(a, "not", 0))
+    var b: {int: str} = labels(5)
+    print(len(b), get(b, 4, "?"))
+    b = labels(2)
+    print(len(b), get(b, 1, "?"), has(b, 4))
+    b = empty()
+    set(b, 7, "seven")
+    print(len(b), get(b, 7, "?"), len(labels(0)))
+    for i in 0..1000 { b = labels(20) }
+    print(len(b), first_key(count("x y x")))
+    for k in count("c a c") { write(k + " ") }
+    print("")
+    print(get(count("q q q"), "q", 0))
+}
