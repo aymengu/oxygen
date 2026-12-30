@@ -1106,6 +1106,26 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if i: s.emit('putchar(\' \');')
                 s.show(t, c, 'stdout', line)
             s.emit("putchar('\\n');"); return '', None
+        if (name == 'sum' or (name in ('min', 'max') and len(vals) == 1)) and s.builtin(name):
+            if len(vals) != 1: raise Err(line, "'sum' takes 1 value")
+            c, t = vals[0]
+            if not isinstance(t, tuple) or t[1] not in ('int', 'float'):
+                raise Err(line, f"{name}() needs a list or array of int or float, not {tname(t)}")
+            elem = t[1]
+            data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
+            s.n += 1; i = f"t{s.n}"
+            x = f"{data}[{i}]"
+            if name == 'sum':
+                r = s.temp(elem, '0', line)
+                step = f"{r} += {x};" if elem == 'float' else f"{r} = ox_add({r}, {x}, {line});"
+                start = 0
+            else:
+                s.emit(f'if ({count} == 0) ox_die("{name}() of an empty list", {line});')
+                r = s.temp(elem, f"{data}[0]", line)
+                step = f"{r} = f{name}({r}, {x});" if elem == 'float' else f"if ({x} {'<' if name == 'min' else '>'} {r}) {r} = {x};"
+                start = 1
+            s.emit(f"for (int64_t {i} = {start}; {i} < {count}; {i}++) {{ {step} }}")
+            return r, elem
         if name in ('abs', 'min', 'max') and s.builtin(name):
             count = 1 if name == 'abs' else 2
             if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
@@ -1207,7 +1227,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sum', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
