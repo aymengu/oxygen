@@ -35,6 +35,9 @@ On Windows, without a C compiler:
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
+## Checks
+`assert(x > 0)` or `assert(x > 0, f"bad x: {x}")` stops with `panic: assertion failed: bad x: -1 (line 3)` when the condition is false. The message is worked out only when the check fails (messages are cut at 400 bytes). Checks are always on, also in `build`. A program that defines its own `assert` uses its own.
+
 ## Time
 `time_ms()` returns milliseconds from a clock that never goes backwards. Only differences mean anything: `let start = time_ms()`, then `time_ms() - start`.
 
@@ -77,7 +80,14 @@ An imported file's functions see the built-ins, that file's own declarations and
         }
     }
 
-`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
+`match` must list every variant exactly once, or end with an `else` arm for the ones not listed:
+
+    match s {
+        Empty { return true }
+        else { return false }
+    }
+
+Leaving out `else` is safer when you want the compiler to point at every `match` after you add a variant. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
 
 ## Formatting text
 `f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). There are no quotes inside `{}` and no other format options.

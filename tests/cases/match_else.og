@@ -1,0 +1,19 @@
+enum Kind { Num(int), Word(str), Items([int]), Nothing }
+
+fn name(k: Kind) -> str {
+    match k {
+        Num(n) { return f"num {n}" }
+        else { return "other" }
+    }
+}
+
+fn main() {
+    print(name(Num(3)), name(Word("a")), name(Items([1, 2])), name(Nothing))
+    for i in 0..3 {
+        let k = if i == 0 { 1 } else { i }
+        match Num(k) {
+            else { if i == 1 { continue } }
+        }
+        print(i)
+    }
+}

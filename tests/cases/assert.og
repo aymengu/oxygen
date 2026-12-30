@@ -1,0 +1,19 @@
+fn msg() -> str {
+    print("built")
+    return "never"
+}
+
+fn main() {
+    var x = 2
+    assert(x > 1)
+    assert(x > 1, msg())
+    var total = 0
+    parallel for i in 0..100 sum total {
+        assert(i >= 0, f"i is {i}")
+        total += 1
+    }
+    print(total)
+    x = -1
+    assert(x > 0, f"bad x: {x}")
+    print("not reached")
+}
