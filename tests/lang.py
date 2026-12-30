@@ -544,6 +544,8 @@ BAD = [  # source, expected message, exit code
     ('fn f() -> int { while true { break } }\nfn main() { print(f()) }', "does not return a value", 1),
     ('fn f() -> int { while true { if true { break } } }\nfn main() { print(f()) }', "does not return a value", 1),
     ('struct P { x: int, x: int }\nfn main() { }', "has the field 'x' twice", 1),
+    ('fn main() { let y = [1; -1] }', 'a repeat count cannot be negative', 1),
+    ('let N = 2\nfn main() { var y: [int] = [1; N - 3] }', 'a repeat count cannot be negative', 1),
     ('fn main() { if true && false { } }', "write 'and'", 1),
     ('fn main() { let count = 1\nprint(cont) }', "did you mean 'count'", 1),
     ('fn main() { for x in 5 { } }', "needs a range (0..n), a list, an array or a map", 1),
