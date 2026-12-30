@@ -43,7 +43,7 @@ A list is freed when its variable goes out of scope. A function can return a lis
 
 You can return a local list, a literal or another function's result, but not a parameter. Lists cannot yet be copied or stored in arrays.
 
-A struct can have list fields. Such a struct is never copied: `let c = b` is an error, but you can pass it to functions, change it through a `var` parameter, or assign it a newly built one. A function can return one the same way it returns a list. It cannot yet be put in a list or array.
+A struct can have list fields. Such a struct is never copied: `let c = b` is an error, but you can pass it to functions, change it through a `var` parameter, or assign it a newly built one. A function can return one the same way it returns a list. It can be put in a list, but not in an array. `push` moves a new value in (`push(bags, Bag([], 0))`, or a function result), `pop` moves it out, and you can change an element in place (`push(bags[0].items, 1)`). `let b = bags[0]` is an error because it would copy.
 A variable passed to a `var` parameter cannot also appear in another argument of the same call.
 
 ## Window UI (Windows only)

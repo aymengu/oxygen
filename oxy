@@ -216,12 +216,11 @@ class Gen:
         if is_list(t):
             if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
-            if s.owns(t[1]): raise Err(line, "a list cannot hold a struct with a list yet")
             name = f"L{len(s.types)}"
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
 static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
 static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
-static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
+static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.owns(t[1]) else ""}free(l->data); }}''')
             s.done[t], s.sizes[t] = name, 24
             return name
         if isinstance(t, tuple):
@@ -276,6 +275,14 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             changes = {0} if e[2] in ('push', 'pop') else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
+
+    def check_index(s, e):
+        """In a[i][j] or a[i].f[j], j must not change a: element i has already been looked up."""
+        base = e[2]
+        while base[0] == 'field': base = base[2]
+        n = root_name(base)
+        if base[0] == 'index' and n is not None and s.changed_by(e[3], n):
+            raise Err(e[1], f"'{n}' is changed by this index while one of its elements is in use")
 
     def value(s, e, later, hint=None):
         """Like expr, but the result stays as it was even if a later expression changes the variable."""
@@ -357,6 +364,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         if k == 'index':
             a, ta = s.expr(e[2])
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
+            s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
             if is_list(ta): return s.temp(ta[1], f"{a}.data[ox_idx({i}, {a}.len, {line})]", line), ta[1]
             return s.temp(ta[1], f"{a}.v[ox_idx({i}, {ta[2]}, {line})]", line), ta[1]
@@ -373,13 +381,23 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 if n == f: return t
         raise Err(line, f"{tname(ta)} has no field '{f}'")
 
+    def put(s, t, l, item, later=()):
+        """Append one expression to the list l. Values that own memory move in, so they must be new."""
+        c, vt = s.value(item, later)
+        s.want(vt, t[1], item[1], "list item")
+        if s.owns(vt) and item[0] != 'call': s.no_copy(vt, item[1])
+        s.push_c(t, l, c, item[1])
+
+    def push_c(s, t, l, c, line):
+        cl = s.ctype(t, line)
+        s.emit(f"ox_push_{cl}(&{l}, {c});")
+        if s.owns(t[1]): s.emit(f"{c} = ({s.ctype(t[1], line)}){{0}};")
+
     def new_list(s, t, items, line):
         """A new list built from a literal, owned by a temporary."""
-        vals = [s.value(x, items[i+1:]) for i, x in enumerate(items)]
-        for _, vt in vals: s.want(vt, t[1], line, "list item")
         s.n += 1; r = f"t{s.n}"
         s.own(t, r, "{0}", line)
-        for c, _ in vals: s.emit(f"ox_push_{s.ctype(t, line)}(&{r}, {c});")
+        for i, x in enumerate(items): s.put(t, r, x, items[i+1:])
         return r
 
     def call(s, e):
@@ -393,11 +411,16 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             n = 2 if name == 'push' else 1
             if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
             if name == 'push': v, vt = s.expr(args[1])
+            if name == 'push' and s.owns(vt) and args[1][0] != 'call': s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
             cl = s.ctype(lt, line)
-            if name == 'pop': return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line), lt[1]
-            s.want(vt, lt[1], line, "push()"); s.emit(f"ox_push_{cl}(&{l}, {v});"); return '', None
+            if name == 'pop':
+                if not s.owns(lt[1]): return s.temp(lt[1], f"ox_pop_{cl}(&{l}, {line})", line), lt[1]
+                s.n += 1; r = f"t{s.n}"
+                s.own(lt[1], r, f"ox_pop_{cl}(&{l}, {line})", line)
+                return r, lt[1]
+            s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
         changes = s.var_params.get(name, set()) if name in s.fns else set()
         vals = []
         for i, a in enumerate(args):
@@ -501,6 +524,7 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         if k == 'index':
             a, ta = s.lvalue(e[2])
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
+            s.check_index(e)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
             if is_list(ta):
                 j = s.temp('int', f"ox_idx({i}, {a}.len, {line})", line)
@@ -521,11 +545,9 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             if ty is not None: s.ctype(ty, line)
             if is_list(ty) and e[0] != 'call':
                 if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
-                items = [s.value(x, e[2][i+1:]) for i, x in enumerate(e[2])]
-                for _, t in items: s.want(t, ty[1], line, "list item")
-                cl = s.ctype(ty, line); s.declare(n, ty, mut, line)
                 s.own(ty, f"o_{n}", "{0}", line)
-                for c, _ in items: s.emit(f"ox_push_{cl}(&o_{n}, {c});")
+                for i, x in enumerate(e[2]): s.put(ty, f"o_{n}", x, e[2][i+1:])
+                s.declare(n, ty, mut, line)
                 return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)

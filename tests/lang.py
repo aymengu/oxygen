@@ -112,7 +112,36 @@ fn returns() {
     print(size(a), size(o.bag), size(make(0)))
     for i in 0..4 { wrap(i) }
 }
+struct Shelf { bags: [Bag] }
+fn bag(n: int) -> Bag { return Bag(range(n), n) }
+fn single() -> [Bag] { return [bag(1)] }
+fn shelf() -> [Bag] {
+    var s: [Bag] = [bag(1), bag(2)]
+    for i in 3..40 { push(s, bag(i)) }
+    return s
+}
+fn lists_of_structs() {
+    var s = shelf()
+    push(s[0].items, 7)
+    add(s[1], 8)
+    s[2] = bag(5)
+    let last = pop(s)
+    print(len(s), size(s[0]), size(s[1]), size(s[2]), size(last), s[3].items[3])
+    var t: [Bag] = []
+    push(t, pop(s))
+    push(t, bag(2))
+    pop(s)
+    s = single()
+    var h = Shelf([bag(2), bag(3)])
+    push(h.bags, pop(t))
+    push(h.bags[0].items, 1)
+    h.bags[1] = pop(h.bags)
+    var hs: [Shelf] = [Shelf([]), Shelf(shelf())]
+    push(hs[0].bags, bag(4))
+    print(len(s), len(t), len(h.bags), size(h.bags[0]), size(h.bags[1]), size(hs[0].bags[0]), len(hs[1].bags))
+}
 fn main() {
+    lists_of_structs()
     returns()
     bags()
     more()
@@ -132,7 +161,7 @@ fn main() {
     ps[0].y = 9
     print(ps[0].y, ps[1].x, scoped(10))
 }
-''', "6 2 0 3\n10 6 2\n14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
+''', "38 3 5 10 78 3\n1 1 2 5 4 8 39\n6 2 0 3\n10 6 2\n14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -152,7 +181,14 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn f(s: S) -> [int] { return s.a }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn f(s: S) -> S { return s }\nfn main() { }', 'cannot return parameter', 1),
     ('struct S { a: [int] }\nstruct T { s: S }\nfn f() -> S { let t = T(S([]))\n return t.s }\nfn main() { }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { var x: [S] = [] }', 'cannot hold a struct', 1),
+    ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = []\n push(x, s) }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = [s] }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n let y = x[0] }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n push(x, x[0]) }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn f(x: [S]) -> S { return x[0] }\nfn main() { }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n print(x[0].a[g(x)]) }', 'while one of its elements', 1),
+    ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n x[0].a[g(x)] = 2 }', 'while one of its elements', 1),
+    ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn f(s: S, n: int) {}\nfn main() { var x: [S] = [S([1])]\n f(x[0], g(x)) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a struct', 1),
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
