@@ -890,12 +890,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
-            # s += x grows the variable's own buffer, unless x can change s while it is being worked out
-            if op == '+' and target[0] == 'var' and s.lookup(target[2], line)[0] == 'str' and not s.changed_by(e, target[2]):
-                c, t = s.expr(e)
-                if t != 'str': raise Err(line, f"'+' needs matching types, got str and {tname(t)}")
+            # s += x, or s = s + x + y, grows the variable's own buffer, unless a part can change s while it is being worked out
+            parts, left = [], e
+            if op == '+': parts, left = [e], target
+            elif not op:
+                while left[0] == 'bin' and left[2] == '+': parts.insert(0, left[4]); left = left[3]
+            if (parts and target[0] == 'var' and left[0] == 'var' and left[2] == target[2]
+                    and s.lookup(target[2], line)[0] == 'str' and not s.changed_by(parts, target[2])):
+                vals = []
+                for p in parts:   # all of them first, so that s = s + a + s sees the old s
+                    c, t = s.expr(p)
+                    if t != 'str': raise Err(line, f"'+' needs matching types, got str and {tname(t)}")
+                    vals.append(c)
                 l, _ = s.lvalue(target)
-                s.emit(f"ox_append(&{l}, {c}, {line});")
+                for c in vals: s.emit(f"ox_append(&{l}, {c}, {line});")
                 return
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
