@@ -1,0 +1,3 @@
+tests/cases/hint_assign.og:2: error: expected '{', found '=': use '==' to compare; '=' assigns
+    if x = 1 { print(x) } }
+exit 1
