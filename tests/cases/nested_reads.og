@@ -1,0 +1,35 @@
+struct Row { cells: [int; 3], name: str }
+struct Grid { rows: [Row; 2] }
+struct Bag { items: [int] }
+
+fn bump(var rows: [Row]) -> int {
+    rows[0].cells[0] = 100
+    return 0
+}
+
+fn pair(a: [int; 3], b: int) { print(a[0], b) }
+
+fn main() {
+    var g = [[0; 4]; 3]
+    for i in 0..3 { for j in 0..4 { g[i][j] = i * 10 + j } }
+    let row = g[1]
+    g[1][2] = 99
+    print(g[1][2], row[2], g[2][3], len(g[0]))
+
+    var rows: [Row] = [Row([1, 2, 3], "a" + "b")]
+    let cells = rows[0].cells
+    pair(rows[0].cells, bump(rows))
+    print(rows[0].cells[0], cells[0], rows[0].name, rows[0].name[1])
+
+    var grid = Grid([Row([4, 5, 6], "x" + "y"); 2])
+    let r = grid.rows[1]
+    grid.rows[1].cells[2] = 60
+    grid.rows[1].name = "z" + "w"
+    print(grid.rows[1].cells[2], r.cells[2], grid.rows[1].name, r.name)
+
+    var bags: [Bag] = []
+    push(bags, Bag([7, 8]))
+    push(bags[0].items, 9)
+    print(bags[0].items[2], len(bags[0].items))
+    for i in 0..3 { print(g[i][i]) }
+}
