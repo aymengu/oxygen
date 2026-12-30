@@ -500,6 +500,7 @@ class Gen:
         s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
+        s.pending, s.helpers, s.lists = {}, {}, 0   # list functions waiting for their item type; print and == functions
         s.ui = False
         s.serial = serial_functions(fns)
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
@@ -509,21 +510,24 @@ class Gen:
         if t is None: return 'void'
         if isinstance(t, str) and t in PRIM: s.sizes[t] = 24 if t == 'str' else 8; return PRIM[t]
         if t in s.done:
-            if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself")
+            if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself: hold it in a list instead, as in [{tname(t)}]")
             return s.done[t]
         s.done[t] = None
         if is_map(t): return s.map_type(t, line)
         if isinstance(t, tuple) and is_map(t[1]): raise Err(line, "a map cannot be stored in a list or array yet")
         if is_list(t):
-            e = s.ctype(t[1], line)
-            name = f"L{len(s.types)}"
-            s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
-static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
-static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
-static inline void ox_insert_{name}({name} *l, int64_t i, {e} v, int line) {{ if (i < 0 || i > l->len) ox_die("insert() position out of range", line); ox_push_{name}(l, v); memmove(l->data + i + 1, l->data + i, (size_t)(l->len - 1 - i) * sizeof v); l->data[i] = v; }}
-static inline {e} ox_remove_{name}({name} *l, int64_t i, int line) {{ if (i < 0 || i >= l->len) ox_die("remove() position out of range", line); {e} v = l->data[i]; memmove(l->data + i, l->data + i + 1, (size_t)(--l->len - i) * sizeof v); return v; }}
-static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.drops(t[1]) else ""}free(l->data); }}''')
+            item = t[1]
+            # A list of a struct or enum that is not finished yet only needs a pointer to it, so a type can
+            # hold a list of itself. The list's functions are added once the item type is complete.
+            later = isinstance(item, str) and (item in s.structs or item in s.enums) and not s.done.get(item)
+            e = ('s_' if item in s.structs else 'e_') + item.replace('.', '$') if later else s.ctype(item, line)
+            s.lists += 1; name = f"L{s.lists}"
+            s.types.append(f"typedef struct {{ {'struct ' if later else ''}{e} *data; int64_t len, cap; }} {name};")
             s.done[t], s.sizes[t] = name, 24
+            if later:
+                s.types.append(f"static void ox_free_{name}({name} *l);")
+                s.pending.setdefault(item, []).append((name, e, item))
+            else: s.list_functions(name, e, item)
             return name
         if isinstance(t, tuple):
             if is_list(t[1]): raise Err(line, "an array cannot hold lists yet")
@@ -552,7 +556,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]")
-        s.types.append(f"typedef struct {{ {body} }} {name};")
+        s.types.append(f"typedef struct {name if isinstance(t, str) else ''} {{ {body} }} {name};")
         if s.drops(t) and t in s.enums:
             for fn, arg in (('free', ''), ('retain', 'const ')):
                 if fn == 'retain' and s.owns(t): continue
@@ -570,7 +574,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 body = ''.join(f"{loop}ox_{fn}_{s.ctype(pt, line)}(({s.ctype(pt, line)} *)&{c}); " for c, pt in parts)
                 s.types.append(f"static inline void ox_{fn}_{name}({arg}{name} *p) {{ {body}}}")
         s.done[t], s.sizes[t] = name, size
+        for waiting in s.pending.pop(t, []): s.list_functions(*waiting)
         return name
+
+    def list_functions(s, name, e, item):
+        s.types.append(f'''static inline void ox_push_{name}({name} *l, {e} v) {{ if (l->len == l->cap) {{ int64_t c = l->cap ? l->cap * 2 : 8; void *p = (uint64_t)c > SIZE_MAX / sizeof v ? 0 : realloc(l->data, (size_t)c * sizeof v); if (!p) ox_die("out of memory", 0); l->data = p; l->cap = c; }} l->data[l->len++] = v; }}
+static inline {e} ox_pop_{name}({name} *l, int line) {{ if (!l->len) ox_die("pop() from an empty list", line); return l->data[--l->len]; }}
+static inline void ox_insert_{name}({name} *l, int64_t i, {e} v, int line) {{ if (i < 0 || i > l->len) ox_die("insert() position out of range", line); ox_push_{name}(l, v); memmove(l->data + i + 1, l->data + i, (size_t)(l->len - 1 - i) * sizeof v); l->data[i] = v; }}
+static inline {e} ox_remove_{name}({name} *l, int64_t i, int line) {{ if (i < 0 || i >= l->len) ox_die("remove() position out of range", line); {e} v = l->data[i]; memmove(l->data + i, l->data + i + 1, (size_t)(--l->len - i) * sizeof v); return v; }}
+static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->len; i++) ox_free_{e}(&l->data[i]); " if s.drops(item) else ""}free(l->data); }}''')
 
     def map_type(s, t, line):
         """Entries are kept in insertion order; 'slots' is a hash table of entry number + 1."""
@@ -617,10 +629,29 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """True for types that own memory: lists, and structs holding one. They move and are never copied."""
         if isinstance(t, str) and t in s.enums: return any(s.owns(pt) for _, types in s.enums[t][0] for pt in types)
         return is_list(t) or is_map(t) or (isinstance(t, str) and t in s.structs and any(s.owns(ft) for _, ft in s.structs[t][0]))
-    def has_str(s, t):
-        if isinstance(t, tuple): return s.has_str(t[1])
-        if t in s.enums: return any(s.has_str(pt) for _, types in s.enums[t][0] for pt in types)
-        return t == 'str' or (t in s.structs and any(s.has_str(ft) for _, ft in s.structs[t][0]))
+    def inside(s, t):
+        """Every type held by a value of type t, directly or further down."""
+        seen, todo = set(), [t]
+        while todo:
+            x = todo.pop()
+            if isinstance(x, tuple): held = [x[1]]
+            elif x in s.structs: held = [ft for _, ft in s.structs[x][0]]
+            elif x in s.enums: held = [pt for _, types in s.enums[x][0] for pt in types]
+            else: held = []   # a plain type or a map
+            for h in held:
+                if h not in seen: seen.add(h); todo.append(h)
+        return seen
+    def has_str(s, t): return t == 'str' or 'str' in s.inside(t)
+    def helper(s, kind, t, line, params, body):
+        """The C function that prints or compares a type which holds itself, written the first time it is needed."""
+        if (kind, t) not in s.helpers:
+            name = s.helpers[kind, t] = f"ox_{kind}_{s.ctype(t, line)}"
+            returns = 'bool' if kind == 'same' else 'void'
+            s.types.append(f"static {returns} {name}({params});")
+            saved, s.out = s.out, []
+            s.emit(f"static {returns} {name}({params}) {{"); body(); s.emit("}")
+            s.types.append('\n'.join(s.out)); s.out = saved
+        return s.helpers[kind, t]
     def counted(s, t):
         """Copyable values holding strings: each copy retains them and releases them when it goes away."""
         return t is not None and s.has_str(t) and not s.owns(t)
@@ -955,7 +986,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def equal(s, t, a, b, same, line):
         """Emits C that makes 'same' false if the values a and b of type t differ."""
-        if t in ('int', 'float', 'bool'): s.emit(f"if ({a} != {b}) {same} = false;")
+        if isinstance(t, str) and (a, b) != ('(*x)', '(*y)') and t in s.inside(t):
+            def body():
+                s.emit("bool same = true;"); s.equal(t, '(*x)', '(*y)', 'same', line); s.emit("return same;")
+            cl = s.ctype(t, line)
+            name = s.helper('same', t, line, f"const {cl} *x, const {cl} *y", body)
+            s.emit(f"if ({same} && !{name}(&{a}, &{b})) {same} = false;")
+        elif t in ('int', 'float', 'bool'): s.emit(f"if ({a} != {b}) {same} = false;")
         elif t == 'str': s.emit(f"if (!ox_str_eq({a}, {b})) {same} = false;")
         elif isinstance(t, tuple):
             s.n += 1; i = f"i{s.n}"
@@ -984,7 +1021,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for i, (pt, pc) in enumerate(items):
                 if i: text(', ')
                 part(pt, pc)
-        if t == 'int': s.emit(f'fprintf({out}, "%" PRId64, {c});')
+        if isinstance(t, str) and c != '(*p)' and t in s.inside(t):
+            name = s.helper('show', t, line, f"const {s.ctype(t, line)} *p, FILE *f", lambda: s.show(t, '(*p)', 'f', line, verb, True))
+            s.emit(f'{name}(&{c}, {out});')
+        elif t == 'int': s.emit(f'fprintf({out}, "%" PRId64, {c});')
         elif t == 'float': s.emit(f'fprintf({out}, "%.15g", ox_show_float({c}));')
         elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", {out});')
         elif t == 'str': s.emit(f'ox_quote({c}, {out});' if inside else f'fwrite({c}.p, 1, (size_t){c}.len, {out});')

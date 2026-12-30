@@ -578,7 +578,7 @@ BAD = [  # source, expected message, exit code
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn f(x: [E]) -> E { return x[0] }\nfn main() { }', 'cannot be copied', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n match x[0] { Nums(v) { push(x, Nothing) } Words(w) {} Nothing {} } }', "while 'match'", 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n match x[0] { Nums(v) { x[0] = Nothing } Words(w) {} Nothing {} } }', "while 'match'", 1),
-    ('enum E { A([E]) }\nfn main() { }', 'contains itself', 1),
+    ('struct E { a: E }\nfn main() { }', 'contains itself', 1),
     ('enum E { A([int]), B }\nfn g(var e: E) -> int { e = B\n return 0 }\nfn f(e: E, n: int) {}\nfn main() { var e = A([1])\n f(e, g(e)) }', 'cannot be copied', 1),
     ('fn main() { let a = "x" + 1 }', 'matching types', 1),
     ('fn main() { let a = "x" - "y" }', 'does not work on str', 1),
