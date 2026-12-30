@@ -19,7 +19,7 @@ On Windows, without a C compiler:
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
 ## Language
-- Types: int (64-bit), float, bool, str (literals only; `len`, `==`, `!=`, and `s[i]` for the byte value), struct, [type; size], lists [type]
+- Types: int (64-bit), float, bool, str (literals only; `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `break`, `continue`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`

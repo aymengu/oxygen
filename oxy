@@ -172,7 +172,10 @@ class Parser:
                 e = ('call', line, n, args)
             else: e = ('var', line, n)
         while True:
-            if s.eat('['): e = ('index', s.line(), e, s.expr()); s.need(']')
+            if s.eat('['):
+                l, i = s.line(), s.expr()
+                e = ('slice', l, e, i, s.expr()) if s.eat('..') else ('index', l, e, i)
+                s.need(']')
             elif s.eat('.'): e = ('field', s.line(), e, s.name())
             else: return e
 
@@ -372,6 +375,12 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if ta == 'str': return s.temp('int', f"(unsigned char){a}.p[ox_idx({i}, {a}.len, {line})]", line), 'int'
             if is_list(ta): return s.temp(ta[1], f"{a}.data[ox_idx({i}, {a}.len, {line})]", line), ta[1]
             return s.temp(ta[1], f"{a}.v[ox_idx({i}, {ta[2]}, {line})]", line), ta[1]
+        if k == 'slice':
+            a, ta = s.expr(e[2])
+            if ta != 'str': raise Err(line, f"only a str can be sliced, not {tname(ta)}")
+            i, ti = s.expr(e[3]); s.want(ti, 'int', line, "slice start")
+            j, tj = s.expr(e[4]); s.want(tj, 'int', line, "slice end")
+            return s.temp('str', f"ox_slice({a}, {i}, {j}, {line})", line), 'str'
         if k == 'field':
             a, ta = s.expr(e[2])
             t = s.field(ta, e[3], line)
@@ -474,7 +483,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if name == 'write':
                 for c, t in vals:
                     f = {'int': f'printf("%" PRId64, {c});', 'float': f'printf("%.15g", {c});',
-                         'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'fputs({c}.p, stdout);'}.get(t)
+                         'bool': f'fputs({c} ? "true" : "false", stdout);', 'str': f'ox_print({c});'}.get(t)
                     if not f: raise Err(line, f"cannot write {tname(t)}")
                     s.emit(f)
             return '', None
@@ -485,7 +494,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             for (c, t), want in zip(vals, sig):
                 if want: s.want(t, want, line, f"{name}()")
             s.ui = True
-            a = [f"{c}.p" if t == 'str' else c for c, t in vals]
+            a = [c for c, _ in vals]
             if name == 'running': return s.temp('bool', 'ox_running()', line), 'bool'
             if name == 'text':
                 t = vals[2][1]
@@ -500,7 +509,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if t == 'int': s.emit(f'printf("%" PRId64, {c});')
                 elif t == 'float': s.emit(f'printf("%.15g", {c});')
                 elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", stdout);')
-                elif t == 'str': s.emit(f'fputs({c}.p, stdout);')
+                elif t == 'str': s.emit(f'ox_print({c});')
                 else: raise Err(line, f"cannot print {tname(t)}")
             s.emit("putchar('\\n');"); return '', None
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'")
@@ -679,6 +688,7 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <string.h>
 typedef struct { const char *p; int64_t len; } ox_str;
 static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
+static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
 OX_OP(ox_add, __builtin_add_overflow)
@@ -688,6 +698,7 @@ OX_OP(ox_mul, __builtin_mul_overflow)
 static inline int64_t ox_div(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a / (uint32_t)b; if (a == INT64_MIN && b == -1) ox_die("integer overflow", l); return a / b; }
 static inline int64_t ox_mod(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a % (uint32_t)b; return b == -1 ? 0 : a % b; }
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
+static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a}; }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #include <time.h>
 #ifdef _WIN32
@@ -734,7 +745,8 @@ static LRESULT CALLBACK ox_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcA(h, m, w, l);
 }
 static void ox_pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
-static void ox_window(const char *title, int64_t w, int64_t h) {
+static void ox_window(ox_str name, int64_t w, int64_t h) {
+    char title[256]; snprintf(title, sizeof title, "%.*s", (int)name.len, name.p);
     if (ox_win || w < 1 || h < 1 || w > 8192 || h > 8192) ox_die("window() needs one call with a size from 1 to 8192", -0);
     SetProcessDPIAware();
     WNDCLASSA c = {0}; c.lpfnWndProc = ox_proc; c.hInstance = GetModuleHandleA(0); c.hCursor = LoadCursor(0, IDC_ARROW); c.lpszClassName = "oxygen";
@@ -753,11 +765,11 @@ static void ox_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
     RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
     SetDCBrushColor(ox_dc, ox_rgb(color)); FillRect(ox_dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
 }
-static void ox_text_str(int64_t x, int64_t y, const char *s, int64_t color) {
+static void ox_text_str(int64_t x, int64_t y, ox_str s, int64_t color) {
     if (!ox_dc) return;
-    SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutA(ox_dc, (int)x, (int)y, s, (int)strlen(s));
+    SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutA(ox_dc, (int)x, (int)y, s.p, (int)s.len);
 }
-static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, b, color); }
+static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, (ox_str){b, (int64_t)strlen(b)}, color); }
 static void ox_show(void) { if (!ox_win) return; InvalidateRect(ox_win, 0, FALSE); UpdateWindow(ox_win); ox_pump(); }
 static bool ox_running(void) { ox_pump(); return ox_alive; }
 static int64_t ox_key(void) { ox_pump(); return ox_in == ox_out ? 0 : ox_keys[ox_out++ % 64]; }
@@ -783,6 +795,7 @@ def main():
         parser = Parser(lex(src))
         code = Gen(*parser.program(), parser.var_params).program()
     except OSError as x: sys.exit(f"oxy: {x}")
+    except UnicodeDecodeError: sys.exit(f"oxy: {path}: not a UTF-8 text file")
     except Err as x: sys.exit(f"{path}:{x.line}: error: {x.msg}")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)
