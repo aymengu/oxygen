@@ -1,4 +1,4 @@
-fn show(a: int) {
+fn check(a: int) {
     print(a / 7)
     print(a % 7)
     print(a / 1)
@@ -13,8 +13,8 @@ fn show(a: int) {
 
 fn main() {
     let z = random(1)
-    show(100 + z)
-    show(0 - 100 + z)
-    show(9223372036854775807 + z)
-    show(0 - 9223372036854775807 - 1 + z)
+    check(100 + z)
+    check(0 - 100 + z)
+    check(9223372036854775807 + z)
+    check(0 - 9223372036854775807 - 1 + z)
 }
