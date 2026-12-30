@@ -213,7 +213,7 @@ class Parser:
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
-BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args'}
+BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
 
@@ -659,6 +659,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if t == 'bool': return s.temp('str', f'{c} ? (ox_str){{"true", 4, 0}} : (ox_str){{"false", 5, 0}}', line), 'str'
             if t not in ('int', 'float'): raise Err(line, f"str() cannot convert {tname(t)}")
             return s.temp('str', f"ox_str_{t}({c})", line, True), 'str'
+        if name == 'is_int': s.want(t, 'str', line, "is_int()"); return s.temp('bool', f"ox_is_int({c})", line), 'bool'
         if name == 'float': s.want(t, 'int', line, "float()"); return s.temp('float', f"(double){c}", line), 'float'
         if name == 'int' and t == 'str': return s.temp('int', f"ox_parse_int({c}, {line})", line), 'int'
         s.want(t, 'float', line, f"{name}()")
@@ -974,16 +975,18 @@ static inline ox_str ox_read_file(ox_str path, int l) {
     if (!f) ox_die("cannot open file", l);
     ox_str s = ox_read(f, EOF, l); fclose(f); return s;
 }
-static inline int64_t ox_parse_int(ox_str s, int l) {   /* an optional '-' and digits, nothing else */
-    int64_t i = s.len && s.p[0] == '-', neg = i, r = 0;
-    if (i == s.len) ox_die("not a number", l);
+static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional '-' and digits, nothing else; returns what is wrong, or 0 */
+    int64_t i = s.len && s.p[0] == '-', neg = i, r = 0; bool big = false;
+    if (i == s.len) return "not a number";
     for (; i < s.len; i++) {
-        if (s.p[i] < '0' || s.p[i] > '9') ox_die("not a number", l);
-        if (__builtin_mul_overflow(r, 10, &r) || __builtin_sub_overflow(r, s.p[i] - '0', &r)) ox_die("number does not fit in int", l);
+        if (s.p[i] < '0' || s.p[i] > '9') return "not a number";
+        big |= __builtin_mul_overflow(r, 10, &r) | __builtin_sub_overflow(r, s.p[i] - '0', &r);
     }
-    if (!neg && r == INT64_MIN) ox_die("number does not fit in int", l);
-    return neg ? r : -r;
+    if (big || (!neg && r == INT64_MIN)) return "number does not fit in int";
+    *out = neg ? r : -r; return 0;
 }
+static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e = ox_scan_int(s, &v); if (e) ox_die(e, l); return v; }
+static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #include <time.h>
 #ifdef _WIN32
