@@ -415,7 +415,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
-        """sort, set, get, has, del, abs, min and max are built in unless the program defines that name itself."""
+        """sort, set, get, has, del, abs, min, max, find and join are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
@@ -756,7 +756,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if dt != t: raise Err(line, f"'{name}' needs matching types, got {tname(t)} and {tname(dt)}")
             if t == 'float': return s.temp(t, f"f{name}({c}, {d})", line), t
             return s.temp(t, f"{c} {'<' if name == 'min' else '>'} {d} ? {c} : {d}", line), t
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max'})]))
+        if name == 'find' and s.builtin(name):
+            if len(vals) != 2: raise Err(line, "'find' takes 2 values")
+            (c, ct), (d, dt) = vals
+            s.want(ct, 'str', line, "find()"); s.want(dt, 'str', line, "find()")
+            return s.temp('int', f"ox_find({c}, {d})", line), 'int'
+        if name == 'join' and s.builtin(name):
+            if len(vals) != 2: raise Err(line, "'join' takes 2 values")
+            (c, ct), (d, dt) = vals
+            if not isinstance(ct, tuple) or ct[1] != 'str': raise Err(line, f"join() needs a list or array of str, not {tname(ct)}")
+            s.want(dt, 'str', line, "join()")
+            data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
+            return s.temp('str', f"ox_join({data}, {count}, {d}, {line})", line, True), 'str'
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join'})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1076,6 +1088,30 @@ static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
     size_t n = (size_t)(a.len + b.len); int64_t *rc = malloc(sizeof *rc + n); if (!rc) ox_die("out of memory", l);
     *rc = 1; char *d = (char *)(rc + 1); memcpy(d, a.p, (size_t)a.len); memcpy(d + a.len, b.p, (size_t)b.len);
     return (ox_str){d, (int64_t)n, rc};
+}
+static inline int64_t ox_find(ox_str s, ox_str sub) {   /* byte position of the first match, or -1 */
+    if (!sub.len) return 0;
+    for (int64_t i = 0; s.len - i >= sub.len; i++) {
+        const char *p = memchr(s.p + i, sub.p[0], (size_t)(s.len - i - sub.len + 1));
+        if (!p) break;
+        i = p - s.p;
+        if (!memcmp(p, sub.p, (size_t)sub.len)) return i;
+    }
+    return -1;
+}
+static inline ox_str ox_join(const ox_str *v, int64_t n, ox_str sep, int l) {
+    uint64_t len = 0;
+    for (int64_t i = 0; i < n; i++) {
+        len += (uint64_t)v[i].len + (i ? (uint64_t)sep.len : 0);
+        if (len > SIZE_MAX / 2) ox_die("out of memory", l);
+    }
+    int64_t *rc = malloc(sizeof *rc + (size_t)len); if (!rc) ox_die("out of memory", l);
+    *rc = 1; char *d = (char *)(rc + 1), *at = d;
+    for (int64_t i = 0; i < n; i++) {
+        if (i) { memcpy(at, sep.p, (size_t)sep.len); at += sep.len; }
+        memcpy(at, v[i].p, (size_t)v[i].len); at += v[i].len;
+    }
+    return (ox_str){d, (int64_t)len, rc};
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
