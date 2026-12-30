@@ -83,6 +83,9 @@ class Parser:
             if twice[:2] == ['-', '-']: hint = ": there is no '--'; write x -= 1"
             raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
+    def range_dots(s):
+        s.need('..')
+        if s.peek() == '=': raise Err(s.line(), "there is no '..=': the end is never included, so write  0..n+1")
     def skip(s):
         while s.kind() == 'nl': s.i += 1
 
@@ -223,6 +226,7 @@ class Parser:
             body.append(s.stmt())
             if s.peek() != '}' and s.kind() != 'nl':
                 hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
+                if s.peek() == '{' and [x[1] for x in s.t[s.i+2:s.i+3]] == [':']: hint = ': a struct is built with its values in order, like  Point(1, 2)'
                 raise Err(s.line(), f"unexpected {s.peek()!r}" + hint)
             s.skip()
         return body
@@ -230,7 +234,9 @@ class Parser:
     def stmt(s):
         line = s.line()
         if s.peek() in ('let', 'var'):
-            mut = s.next() == 'var'; n = s.name()
+            mut = s.next() == 'var'
+            if s.peek() == 'mut' and s.t[s.i+1][0] == 'name': raise Err(line, "there is no 'mut': write  var x = ...  for a value that can change")
+            n = s.name()
             ty = s.type() if s.eat(':') else None
             s.need('=')
             return ('let', line, n, mut, ty, s.expr())
@@ -257,13 +263,14 @@ class Parser:
             if not s.eat('..'):   # for x in xs; for i, x in xs; for k, v in m
                 return ('each', line, second or n, a, s.block(), n if second else None)
             if second: raise Err(line, "a range gives one value: write  for i in 0..n")
+            if s.peek() == '=': raise Err(line, "there is no '..=': the end is never included, so write  0..n+1")
             b = s.expr()
             if s.peek() == 'step':
                 s.next(); step = s.expr()
                 return ('step', line, n, a, b, step, s.block())
             return ('for', line, n, a, b, s.block())
         if s.eat('parallel'):
-            s.need('for'); n = s.name(); s.need('in'); a = s.expr(); s.need('..'); b = s.expr(); sums = []
+            s.need('for'); n = s.name(); s.need('in'); a = s.expr(); s.range_dots(); b = s.expr(); sums = []
             if s.peek() == 'sum':
                 s.next(); sums.append(s.name())
                 while s.eat(','): sums.append(s.name())
@@ -617,12 +624,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'reverse', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
-        """sort, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
+        """sort, reverse, replace, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
         return not any(name in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
@@ -976,6 +983,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
             s.emit(f"if ({count} > 1) qsort({data}, (size_t){count}, sizeof *{data}, ox_cmp_{PRIM[t[1]]});")
             return '', None
+        if name == 'reverse' and s.builtin(name):
+            if len(args) != 1: raise Err(line, "'reverse' takes 1 value")
+            l, t = s.lvalue(args[0])
+            if not isinstance(t, tuple): raise Err(line, f"reverse() needs a list or array, not {tname(t)}")
+            data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
+            s.n += 1; i, x = f"t{s.n}", f"r{s.n}"
+            s.emit(f"for (int64_t {i} = 0; {i} < {count} / 2; {i}++) {{ {s.ctype(t[1], line)} {x} = {data}[{i}]; {data}[{i}] = {data}[{count} - 1 - {i}]; {data}[{count} - 1 - {i}] = {x}; }}")
+            return '', None
         changes = s.var_params.get(name, set()) if name in s.fns else set()
         vals = []
         for i, a in enumerate(args):
@@ -1128,6 +1143,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.want(dt, 'str', line, "join()")
             data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
             return s.temp('str', f"ox_join({data}, {count}, {d}, {line})", line, True), 'str'
+        if name == 'replace' and s.builtin(name):
+            if len(vals) != 3: raise Err(line, "'replace' takes 3 values")
+            for c, t in vals: s.want(t, 'str', line, "replace()")
+            return s.temp('str', f"ox_replace({', '.join(c for c, _ in vals)}, {line})", line, True), 'str'
         if name in ('floor', 'ceil', 'round', 'trim') and s.builtin(name):
             if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
             c, t = vals[0]
@@ -1188,7 +1207,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1815,6 +1834,22 @@ static inline ox_str ox_join(const ox_str *v, int64_t n, ox_str sep, int l) {
         memcpy(at, v[i].p, (size_t)v[i].len); at += v[i].len;
     }
     return s;
+}
+static inline ox_str ox_replace(ox_str s, ox_str from, ox_str to, int l) {   /* every match, left to right */
+    if (!from.len) ox_die("replace() needs text to look for", l);
+    uint64_t len = (uint64_t)s.len;
+    for (int64_t i = 0, k; (k = ox_find((ox_str){s.p + i, s.len - i, 0}, from)) >= 0; i += k + from.len) {
+        len = len - (uint64_t)from.len + (uint64_t)to.len;
+        if (len > SIZE_MAX / 2) ox_die("out of memory", l);
+    }
+    ox_str r = ox_alloc((size_t)len, (size_t)len, l); char *d = (char *)r.p; int64_t i = 0, k;
+    while ((k = ox_find((ox_str){s.p + i, s.len - i, 0}, from)) >= 0) {
+        memcpy(d, s.p + i, (size_t)k); d += k;
+        memcpy(d, to.p, (size_t)to.len); d += to.len;
+        i += k + from.len;
+    }
+    memcpy(d, s.p + i, (size_t)(s.len - i));
+    return r;
 }
 static inline bool ox_starts_with(ox_str s, ox_str p) { return p.len <= s.len && !memcmp(s.p, p.p, (size_t)p.len); }
 static inline bool ox_ends_with(ox_str s, ox_str p) { return p.len <= s.len && !memcmp(s.p + s.len - p.len, p.p, (size_t)p.len); }

@@ -1,0 +1,24 @@
+struct P { x: int }
+
+fn main() {
+    print(replace("a-b-c", "-", ", "))
+    print(replace("aaaa", "aa", "b"), replace("abc", "z", "y"), replace("abc", "abc", "") == "")
+    let line = "one two"
+    print(replace(line[4..7], "w", "ww"), replace("", "a", "b") == "")
+
+    var xs = [1, 2, 3, 4, 5]
+    reverse(xs)
+    print(xs)
+    var names: [str] = ["a" + "1", "b" + "2"]
+    reverse(names)
+    print(names)
+    var grid: [[int]] = [[1], [2, 2], []]
+    reverse(grid)
+    print(grid)
+    var ps = [P(1), P(2)]
+    reverse(ps)
+    print(ps)
+    var none: [int] = []
+    reverse(none)
+    print(none)
+}

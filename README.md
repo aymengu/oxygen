@@ -118,6 +118,8 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
 
+`replace(s, from, to)` returns a new str with every `from` changed to `to`, left to right; `from` cannot be empty. `reverse(xs)` turns a `var` list or array around in place. If your program defines its own `replace` or `reverse`, that one is used instead.
+
 `trim(s)` removes spaces, tabs and line ends from both sides without copying. `floor`, `ceil` and `round` take a float and return a float (`round` takes halves away from zero); use `int()` on the result for an int. `pow(a, b)` takes two ints or two floats. An int `pow` panics on overflow or a negative exponent. Your own function with one of these names is used instead.
 
 `chr(n)` is the opposite of `s[i]`: a one-byte str from a number 0 to 255, so `chr(s[0] + 1)` turns "a" into "b". Any other number panics.
