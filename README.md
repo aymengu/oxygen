@@ -68,7 +68,10 @@ An imported file's functions see the built-ins, that file's own declarations and
         }
     }
 
-`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs and cannot be compared with `==`.
+`match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
+
+## Comparing
+`==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
 
 ## Printing
 `print`, `write` and `eprint` take any value. A str on its own is written as it is; inside a list, struct, enum or map it is quoted:
@@ -152,7 +155,7 @@ A list is freed when its variable goes out of scope. A function can return a lis
         return out
     }
 
-You can return a local list, a literal or another function's result, but not a parameter. Lists cannot yet be copied or stored in arrays.
+You can return a local list, a literal or another function's result, but not a parameter. A literal can be passed straight to a function: `total([1, 2, 3])`. Lists cannot yet be copied or stored in arrays.
 
 Lists can hold lists:
 
