@@ -31,6 +31,13 @@ On Windows, without a C compiler:
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, exit, eprint, starts_with, ends_with, lower, upper, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
+## Constants
+    let WIDTH = 40
+    let CELLS = WIDTH * 20
+    let TITLE = "Snake"
+
+A `let` outside any function is a constant. It can be an int, float, bool or str, built from literals and the constants above it (`+ - * / %`, `-`, `not`, and `+` to join strings). It is worked out while compiling, so it costs nothing at run time, and mistakes such as overflow or division by zero are compile errors. An int constant can be an array size or repeat count: `[0; CELLS]`. There are no global variables.
+
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }
 

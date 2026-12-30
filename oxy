@@ -50,7 +50,7 @@ class Map(str):
 def is_map(t): return isinstance(t, Map)
 
 class Parser:
-    def __init__(s, toks): s.t, s.i, s.var_params, s.enums = toks, 0, {}, {}
+    def __init__(s, toks): s.t, s.i, s.var_params, s.enums, s.consts = toks, 0, {}, {}, {}
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -78,7 +78,16 @@ class Parser:
         s.skip()
         while s.kind() != 'eof':
             line = s.line()
-            if s.eat('struct'):
+            if s.eat('let'):
+                n = s.name()
+                ty = s.type() if s.eat(':') else None
+                s.need('=')
+                value = s.fold(s.expr())
+                if n in s.consts: raise Err(line, f"constant '{n}' is defined twice")
+                if ty is not None and ty != value[0]: raise Err(line, f"'{n}': expected {tname(ty)}, got {value[0]}")
+                if s.peek() != '}' and s.kind() not in ('nl', 'eof'): raise Err(s.line(), f"unexpected {s.peek()!r}")
+                s.consts[n] = (*value, line)
+            elif s.eat('struct'):
                 n = s.name(); s.need('{'); s.skip(); fields = []
                 while not s.eat('}'):
                     f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
@@ -109,9 +118,55 @@ class Parser:
                 fns[n] = (params, ret, s.block(), line); s.var_params[n] = changes
             else:
                 hint = ": a function starts with 'fn'" if s.peek() in ('def', 'func', 'function') else ''
-                raise Err(line, "only 'fn', 'struct' and 'enum' are allowed at top level" + hint)
+                if s.peek() == 'var': hint = ": there are no global variables; 'let' makes a constant"
+                if s.peek() == 'const': hint = ": write 'let' to make a constant"
+                raise Err(line, "only 'fn', 'struct', 'enum' and 'let' are allowed at top level" + hint)
             s.skip()
         return structs, fns
+
+    def fold(s, e):
+        """The (type, value) of a constant expression, worked out while compiling."""
+        k, line = e[0], e[1]
+        if k == 'int': t, v = 'int', e[2]
+        elif k == 'float': t, v = 'float', float(e[2])
+        elif k == 'str': t, v = 'str', e[2]
+        elif k == 'bool': t, v = 'bool', e[2]
+        elif k == 'var' and e[2] in s.consts: return s.consts[e[2]][:2]
+        elif k == 'neg':
+            if e[2][0] == 'int': t, v = 'int', -e[2][2]   # before the range check, for the smallest int
+            else:
+                t, v = s.fold(e[2])
+                if t not in ('int', 'float'): raise Err(line, f"'-' does not work on {t}")
+                v = -v
+        elif k == 'not':
+            t, v = s.fold(e[2])
+            if t != 'bool': raise Err(line, f"'not': expected bool, got {t}")
+            v = 'false' if v == 'true' else 'true'
+        elif k == 'bin':
+            op, (t, a), (tb, b) = e[2], s.fold(e[3]), s.fold(e[4])
+            if t != tb: raise Err(line, f"'{op}' needs matching types, got {t} and {tb}")
+            if t == 'str' and op == '+': v = a[:-1] + b[1:]
+            elif t not in ('int', 'float') or op not in ('+', '-', '*', '/', '%') or (t == 'float' and op == '%'):
+                raise Err(line, f"'{op}' on {t} is not allowed in a constant")
+            elif op in ('/', '%'):
+                if b == 0: raise Err(line, "division by zero in a constant")
+                if t == 'float': v = a / b
+                else:   # towards zero, like at run time
+                    q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+                    if q == 2**63: raise Err(line, "integer overflow in a constant")
+                    v = q if op == '/' else a - b * q
+            else: v = a + b if op == '+' else a - b if op == '-' else a * b
+        else: raise Err(line, "a constant can only use numbers, strings, true, false and constants above it")
+        if t == 'int' and not -2**63 <= v < 2**63: raise Err(line, "integer is too large" if k in ('int', 'neg') else "integer overflow in a constant")
+        if t == 'float' and not -1.7976931348623157e308 <= v <= 1.7976931348623157e308: raise Err(line, "float is too large for a constant")
+        return t, v
+
+    def size(s):
+        """An array size or repeat count: a number, or an int constant defined above."""
+        if s.kind() == 'int': return int(s.next())
+        c = s.consts.get(s.peek()) if s.kind() == 'name' else None
+        if not c or c[0] != 'int': return None
+        s.next(); return c[1]
 
     def type(s):
         if s.eat('{'):
@@ -121,8 +176,9 @@ class Parser:
             e = s.type()
             if s.eat(']'): return ('list', e)
             if not s.eat(';') and s.peek() != '\n': raise Err(s.line(), "array type is [type; size]")
-            if s.kind() != 'int': raise Err(s.line(), "array size must be a number")
-            n = int(s.next()); s.need(']')
+            n = s.size()
+            if n is None: raise Err(s.line(), "array size must be a number or an int constant defined above")
+            s.need(']')
             return ('arr', e, n)
         return s.name()
 
@@ -208,8 +264,9 @@ class Parser:
             else:
                 first = s.expr()
                 if s.eat('\n') or s.eat(';'):
-                    if s.kind() != 'int': raise Err(line, "repeat count must be a number")
-                    e = ('repeat', line, first, int(s.next()))
+                    n = s.size()
+                    if n is None: raise Err(line, "repeat count must be a number or an int constant defined above")
+                    e = ('repeat', line, first, n)
                 else:
                     items = [first]
                     while s.eat(','):
@@ -265,7 +322,8 @@ def root_name(e):
     return e[2] if e[0] == 'var' else None
 
 class Gen:
-    def __init__(s, structs, fns, var_params, enums):
+    def __init__(s, structs, fns, var_params, enums, consts):
+        s.consts = consts
         s.enums, s.variants = enums, {}   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
@@ -410,14 +468,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
+        if n in s.consts: return s.constant(n)
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
-        raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [v for sc in s.scopes for v in sc]))
+        raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
+    def constant(s, n):
+        t, v, _ = s.consts[n]
+        if t == 'str':
+            lit = v.replace('?', '\\?')
+            return t, False, f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}"
+        if t == 'int':   # a negative one must not look like a safe constant divisor
+            return t, False, "INT64_MIN" if v == -2**63 else f"INT64_C({v})" if v >= 0 else f"(-INT64_C({-v}))"
+        return t, False, repr(v) if t == 'float' else v
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64
     def byref(s, t, line): return s.owns(t) or s.big(t, line)
     def declare(s, n, t, mut, line, ref=False):
         if n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
+        if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
@@ -1081,6 +1149,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
                     raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
+        for n, (_, _, line) in s.consts.items():
+            if n in PRIM or n in BUILTINS or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
+                raise Err(line, f"'{n}' is already taken")
         for n in s.enums: s.ctype(n, s.enums[n][1])
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in BUILTINS or n in s.fns: raise Err(line, f"'{n}' is already taken")
@@ -1425,7 +1496,7 @@ def main():
     try:
         with open(path, encoding='utf-8-sig') as f: src = f.read()
         parser = Parser(lex(src))
-        code = Gen(*parser.program(), parser.var_params, parser.enums).program()
+        code = Gen(*parser.program(), parser.var_params, parser.enums, parser.consts).program()
     except OSError as x: sys.exit(f"oxy: {x}")
     except UnicodeDecodeError: sys.exit(f"oxy: {path}: not a UTF-8 text file")
     except Err as x:
