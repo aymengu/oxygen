@@ -114,6 +114,8 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
 
+`sum(xs)` adds up a list or array of int or float (0 when empty; an int sum panics on overflow). `min(xs)` and `max(xs)` with one value give the smallest or largest item, and panic when there are none. Your own function with one of these names is used instead.
+
 `contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array of int, float, str or bool has the value `x`.
 
 `find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
