@@ -1,3 +1,3 @@
-tests/cases/hint_def.og:1: error: only 'fn', 'struct' and 'enum' are allowed at top level: a function starts with 'fn'
+tests/cases/hint_def.og:1: error: only 'fn', 'struct', 'enum' and 'let' are allowed at top level: a function starts with 'fn'
     def main() { print(1) }
 exit 1

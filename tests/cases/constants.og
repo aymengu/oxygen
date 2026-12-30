@@ -1,0 +1,31 @@
+let WIDTH = 4
+let HEIGHT: int = WIDTH * 2 - 1
+let CELLS = WIDTH * HEIGHT
+let NEG = -7
+let QUOT = NEG / 2
+let REM = NEG % 2
+let BACK = 100 / -NEG
+let BIG = 9223372036854775807
+let SMALL = -9223372036854775808
+let PI = 3.14159265358979
+let TAU = 2.0 * PI
+let NAME = "oxy" + "gen??\n"
+let ON = not false
+
+struct Grid { cells: [int; CELLS] }
+
+fn area(r: float) -> float { return PI * r * r }
+
+fn main() {
+    var g = Grid([0; CELLS])
+    for i in 0..CELLS { g.cells[i] = i * WIDTH / WIDTH }
+    print(len(g.cells), g.cells[CELLS - 1], HEIGHT)
+    print(NEG, QUOT, REM, BACK, -NEG)
+    print(BIG, SMALL)
+    print(area(1.0), TAU)
+    write(NAME)
+    var s = NAME[0..3]
+    s += NAME
+    write(s)
+    if ON { print("on", NEG / NEG, 100 % WIDTH) }
+}
