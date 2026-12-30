@@ -1,0 +1,37 @@
+struct P { name: str }
+
+fn tail(s: str) -> str {
+    var last = ""
+    for c in s { last = c }
+    return last
+}
+
+fn main() {
+    for c in "hé €😀!" { write("["); write(c); write("]") }
+    print("")
+    var s = "ab" + str(12)
+    var seen: [str] = []
+    for c in s {
+        push(seen, c)
+        s += c
+    }
+    print(seen, s)
+    var p = P("x" + str(7))
+    for c in p.name {
+        p.name = "gone" + c
+        write(c)
+    }
+    print("", p.name, tail("q" + str(9)), tail(""))
+    for c in "a,b,c" {
+        if c == "," { continue }
+        if c == "c" { break }
+        write(c)
+    }
+    print("")
+    for c in chr(233) + "A" + chr(128) { write(len(c)) }
+    print("")
+    let pi = acos(-1.0)
+    print(sin(0.0), cos(0.0), round(sin(pi / 2.0)), atan2(1.0, 1.0) * 4.0 == pi)
+    print(exp(0.0), log(exp(2.0)), log2(8.0), log10(1000.0), tan(0.0), asin(0.0), atan(0.0))
+    print(log(0.0), sqrt(-1.0))
+}

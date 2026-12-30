@@ -364,6 +364,8 @@ class Parser:
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
+# float functions from the C library, and how many values each takes
+MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
 MAX_BYTES = 1_000_000
 # type names from other languages
 TYPE_HINTS = {**dict.fromkeys(['string', 'String', 'char'], 'str'), **dict.fromkeys(['i8', 'i16', 'i32', 'i64', 'u8', 'u32', 'u64', 'usize', 'long', 'Int'], 'int'),
@@ -1068,6 +1070,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_trim({c})", line), 'str'
             s.want(t, 'float', line, f"{name}()")
             return s.temp('float', f"{name}({c})", line), 'float'
+        if name in MATH and s.builtin(name):
+            count = MATH[name]
+            if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
+            for c, t in vals: s.want(t, 'float', line, f"{name}()")
+            return s.temp('float', f"{name}({', '.join(c for c, _ in vals)})", line), 'float'
         if name == 'pow' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'pow' takes 2 values")
             (c, t), (d, dt) = vals
@@ -1112,7 +1119,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file'})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -1336,8 +1343,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif k == 'each':
             _, _, n, seq, body = st
             c, t = s.expr(seq)
+            if t == 'str':
+                # c is a counted copy if seq can change, so the loop keeps reading the text it started with
+                s.n += 1; i = f"t{s.n}"
+                s.scopes.append({}); s.declare(n, 'str', False, line)
+                s.emit(f"for (int64_t {i} = 0, {i}n; {i} < {c}.len; {i} += {i}n) {{")
+                s.emit(f"{i}n = ox_char_len({c}, {i});")
+                s.emit(f"__attribute__((unused)) ox_str o_{n} = {{{c}.p + {i}, {i}n, {c}.rc}};")
+                s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
+                return
             if not isinstance(t, tuple) and not is_map(t):
-                raise Err(line, f"'for' needs a range (0..n), a list, an array or a map, not {tname(t)}")
+                raise Err(line, f"'for' needs a range (0..n), a list, an array or a map (or a str), not {tname(t)}")
             # the elements are borrowed, so the list, array or map is locked until the loop ends
             was = s.reading
             held = root_name(seq)   # a loop over a map only needs its set of keys to stay the same
@@ -1597,6 +1613,13 @@ static inline void ox_quote(ox_str s, FILE *f) {
         else { if (c == '"' || c == '\\') fputc('\\', f); fputc(c, f); }
     }
     fputc('"', f);
+}
+/* bytes in the UTF-8 character at i; a byte that does not start one counts alone */
+static inline int64_t ox_char_len(ox_str s, int64_t i) {
+    unsigned char c = (unsigned char)s.p[i];
+    int64_t want = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1, n = 1;
+    while (n < want && i + n < s.len && ((unsigned char)s.p[i + n] & 0xC0) == 0x80) n++;
+    return n;
 }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
 #define OX_OP(name, builtin) static inline int64_t name(int64_t a, int64_t b, int l) { int64_t r; if (builtin(a, b, &r)) ox_die("integer overflow", l); return r; }
