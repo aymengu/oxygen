@@ -1,0 +1,46 @@
+struct Graph { adj: [[int]] }
+enum Tree { Rows([[str]]), Nothing }
+
+fn identity(n: int) -> [[int]] {
+    var m: [[int]] = [[0; n]; n]
+    for i in 0..n { m[i][i] = 1 }
+    return m
+}
+fn total(g: [[int]]) -> int {
+    var t = 0
+    for row in g { for x in row { t += x } }
+    return t
+}
+fn grow(var row: [int]) { push(row, 9) }
+fn rows() -> [[str]] { return [["a" + str(1)], [], ["b"; 2]] }
+
+fn main() {
+    var g: [[int]] = [[1, 2], [], [3]]
+    push(g, [])
+    push(g, [4; 3])
+    push(g[1], 5)
+    grow(g[3])
+    g[0][1] += 10
+    g[2] = [7, 8]
+    print(g, len(g), total(g))
+    let last = pop(g)
+    print(last, g[len(g) - 1])
+    g[0] = pop(g)
+    pop(g)
+    print(g)
+    g = [[0; 2]; 3]
+    g[0][0] = 1
+    print(g, identity(3), total(identity(4)))
+    var none: [[int]] = [[1]; 0]
+    print(none)
+    var deep: [[[str]]] = [[["x" + str(2); 2]; 2]; 2]
+    deep[0][0][0] += "!"
+    print(deep)
+    push(deep, rows())
+    print(deep[2], Rows(rows()), Graph([[1], [0]]))
+    var graph = Graph([[0; 0]; 3])
+    for i in 0..3 { push(graph.adj[i], (i + 1) % 3) }
+    graph.adj[0] = []
+    print(graph)
+    print(g[3])
+}

@@ -387,7 +387,6 @@ class Gen:
         if is_map(t): return s.map_type(t, line)
         if isinstance(t, tuple) and is_map(t[1]): raise Err(line, "a map cannot be stored in a list or array yet")
         if is_list(t):
-            if is_list(t[1]): raise Err(line, "a list cannot hold lists yet")
             e = s.ctype(t[1], line)
             name = f"L{len(s.types)}"
             s.types.append(f'''typedef struct {{ {e} *data; int64_t len, cap; }} {name};
@@ -707,6 +706,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
+        if is_list(t[1]) and item[0] in ('array', 'repeat'):
+            s.push_c(t, l, s.new_list(t[1], item, item[1]), item[1]); return
         c, vt = s.value(item, later)
         s.want(vt, t[1], item[1], "list item")
         if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
@@ -732,9 +733,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return
         _, _, item, count = e
         if isinstance(count, int): count = ('int', line, count)
+        s.n += 1; i = f"i{s.n}"
+        if is_list(t[1]) and item[0] in ('array', 'repeat'):   # [[0; w]; h]: a separate new list each time
+            n, nt = s.expr(count); s.want(nt, 'int', line, "repeat count")
+            s.emit(f"{l}.data = ox_list_alloc({n}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {n};")
+            s.emit(f"if ({n}) memset({l}.data, 0, (size_t){n} * sizeof *{l}.data);")
+            s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{")
+            s.fill(t[1], f"{l}.data[{i}]", item, line)
+            s.emit("}")
+            return
         c, vt = s.value(item, [count], t[1])
         s.want(vt, t[1], line, "list item")
-        if s.owns(vt): raise Err(line, f"[x; n] would copy {tname(vt)}, which holds a list; push them one at a time")
+        if s.owns(vt): raise Err(line, f"[x; n] would copy {tname(vt)}, which holds a list; write the list inside the brackets, as in [[0; w]; h], or push them one at a time")
         n, nt = s.expr(count); s.want(nt, 'int', line, "repeat count")
         et = s.ctype(t[1], line)
         keep = f" ox_retain_{et}(&{l}.data[i]);" if s.counted(t[1]) else ""
@@ -785,8 +795,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name in ('push', 'pop'):
             n = 2 if name == 'push' else 1
             if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
-            if name == 'push': v, vt = s.expr(args[1])
-            if name == 'push' and s.owns(vt) and not s.fresh(args[1]): s.no_copy(vt, line)
+            if name == 'push':
+                new = s.literal_for(args[0], args[1], element=True)
+                v, vt = new or s.expr(args[1])
+                if s.owns(vt) and not new and not s.fresh(args[1]): s.no_copy(vt, line)
             l, lt = s.lvalue(args[0])
             if not is_list(lt): raise Err(line, f"{name}() needs a list")
             cl = s.ctype(lt, line)
@@ -1057,6 +1069,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return f"{a}.v[{j}]", ta[1]
         raise Err(line, "cannot assign to this")
 
+    def literal_for(s, target, e, element=False):
+        """A new list if e is a literal and the target (or its element) is a list, else None."""
+        if e[0] not in ('array', 'repeat'): return None
+        mark, n = len(s.out), s.n
+        _, t = s.lvalue(target)   # only to learn the type: the code it emitted is dropped
+        del s.out[mark:]; s.n = n
+        if element: t = t[1] if is_list(t) else None
+        return (s.new_list(t, e, e[1]), t) if is_list(t) else None
+
     def once(s, e):
         """A copy of an assignment target whose index expressions are already evaluated."""
         if e[0] == 'field': return (e[0], e[1], s.once(e[2]), e[3])
@@ -1123,12 +1144,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
                 e = ('bin', line, op, target, e)
-            c, t = s.expr(e)
+            new = s.literal_for(target, e)
+            c, t = new or s.expr(e)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
             if s.owns(lt):
-                if not s.fresh(e): s.no_copy(lt, line)
+                if not new and not s.fresh(e): s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
                 s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
             elif s.counted(lt):
