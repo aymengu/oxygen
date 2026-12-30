@@ -27,7 +27,41 @@ fn scoped(n: int) -> int {
     var keep: [int] = [7]
     return keep[0]
 }
+fn range(n: int) -> [int] {
+    var out: [int] = []
+    for i in 0..n {
+        var tmp: [int] = range(0)
+        push(out, i + len(tmp))
+    }
+    return out
+}
+fn pick(a: bool) -> [int] {
+    var x: [int] = [1]
+    var y: [int] = [2, 2]
+    if a { return x }
+    return y
+}
+fn pair(n: int) -> [int] { return [n, n + 1] }
+fn chain() -> [int] { return pair(8) }
+fn made() {
+    var a = range(4)
+    let b: [int] = chain()
+    print(total(a), b[0], b[1], len(pick(true)), pick(false)[1])
+    a = pick(false)
+    a = range(total(a))
+    range(5)
+    print(len(a), total(range(10)), len([1]) + len(pair(1)))
+    var i = 0
+    while len(range(i)) < 3 { i += 1 }
+    for j in 0..5 {
+        let c = range(j)
+        if j == 1 { continue }
+        if len(c) == 3 { break }
+    }
+    print(i)
+}
 fn main() {
+    made()
     var x = 1
     print(x + bump(x), x)
     var xs: [int] = []
@@ -43,7 +77,7 @@ fn main() {
     ps[0].y = 9
     print(ps[0].y, ps[1].x, scoped(10))
 }
-''', "3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
+''', "6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -53,6 +87,9 @@ BAD = [  # source, expected message, exit code
     ('fn f(var a: int) { }\nfn main() { let x = 1\n f(x) }', 'cannot change', 1),
     ('fn f(var a: [int], b: [int]) { }\nfn main() { var x: [int] = []\n f(x, x) }', 'another argument', 1),
     ('fn main() { var x: [int] = []\n parallel for i in 0..9 { push(x, i) } }', 'outer variable', 1),
+    ('fn f(a: [int]) -> [int] { return a }\nfn main() { }', 'cannot return parameter', 1),
+    ('fn f(var a: [int]) -> [int] { return a }\nfn main() { }', 'cannot return parameter', 1),
+    ('fn f() -> [int] { return [1.5] }\nfn main() { }', 'list item', 1),
     ('struct S { a: [int] }\nfn main() { }', 'cannot hold a list', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
     ('fn main() { var x: [int] = []\n print(pop(x)) }', 'empty list', 101),

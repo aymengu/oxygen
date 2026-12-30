@@ -275,6 +275,18 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         if is_list(t): raise Err(e[1], f"'{n}' is changed by a later value here, and lists cannot be copied")
         return s.temp(t, c, e[1]), t
 
+    def own(s, t, name, val, line):
+        """Declare a C variable that owns a list and frees it when it goes out of scope."""
+        cl = s.ctype(t, line)
+        s.emit(f"__attribute__((unused, cleanup(ox_free_{cl}))) {cl} {name} = {val};")
+
+    def take(s, t, c, line):
+        """The value of c, leaving c empty so its cleanup frees nothing."""
+        cl = s.ctype(t, line)
+        r = s.temp(t, c, line)
+        s.emit(f"{c} = ({cl}){{0}};")
+        return r
+
     # returns (C expression, type); side effects are emitted in left-to-right order
     def expr(s, e, hint=None):
         k, line = e[0], e[1]
@@ -386,6 +398,10 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
                 return s.temp(name, "{" + cs + "}", line), name
             ret = s.fns[name][1]
             if ret is None: s.emit(f"fn_{name}({cs});"); return '', None
+            if is_list(ret):
+                s.n += 1; r = f"t{s.n}"
+                s.own(ret, r, f"fn_{name}({cs})", line)
+                return r, ret
             return s.temp(ret, f"fn_{name}({cs})", line), ret
         if name in ('write', 'key', 'sleep', 'random', 'clear', 'home'):
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
@@ -472,21 +488,22 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         if k == 'let':
             _, _, n, mut, ty, e = st
             if ty is not None: s.ctype(ty, line)
-            if is_list(ty):
+            if is_list(ty) and e[0] != 'call':
                 if e[0] != 'array': raise Err(line, "start a list with [] or [a, b, c]; lists cannot be copied")
                 items = [s.value(x, e[2][i+1:]) for i, x in enumerate(e[2])]
                 for _, t in items: s.want(t, ty[1], line, "list item")
                 cl = s.ctype(ty, line); s.declare(n, ty, mut, line)
-                s.emit(f"__attribute__((cleanup(ox_free_{cl}))) {cl} o_{n} = {{0}};")
+                s.own(ty, f"o_{n}", "{0}", line)
                 for c, _ in items: s.emit(f"ox_push_{cl}(&o_{n}, {c});")
                 return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
-            if is_list(t): raise Err(line, "lists cannot be copied")
+            if is_list(t) and e[0] != 'call': raise Err(line, "lists cannot be copied")
             if t is None: raise Err(line, "nothing to store: that function returns no value")
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
-            s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
+            if is_list(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
+            else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
         elif k == 'assign':
             _, _, target, op, e = st
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
@@ -501,8 +518,11 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
             s.want(t, lt, line, "assignment")
-            if is_list(lt): raise Err(line, "lists cannot be copied")
-            s.emit(f"{l} = {v};")
+            if is_list(lt):
+                if e[0] != 'call': raise Err(line, "lists cannot be copied")
+                s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
+                s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
+            else: s.emit(f"{l} = {v};")
         elif k == 'expr': s.expr(st[2])
         elif k == 'if':
             c, t = s.expr(st[2]); s.want(t, 'bool', line, "'if' condition")
@@ -548,6 +568,18 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
             if s.par: raise Err(line, "cannot return from inside a parallel loop")
             if st[2] is None:
                 s.want(None, s.ret, line, "return"); s.emit("return;")
+            elif is_list(s.ret):
+                e = st[2]
+                if e[0] == 'array':   # a literal: build a new list
+                    s.n += 1; r = f"t{s.n}"
+                    items = [s.value(x, e[2][i+1:]) for i, x in enumerate(e[2])]
+                    for _, t in items: s.want(t, s.ret[1], line, "list item")
+                    s.own(s.ret, r, "{0}", line)
+                    for c, _ in items: s.emit(f"ox_push_{s.ctype(s.ret, line)}(&{r}, {c});")
+                else:
+                    r, t = s.expr(e); s.want(t, s.ret, line, "return")
+                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': lists cannot be copied")
+                s.emit(f"return {s.take(s.ret, r, line)};")
             else:
                 c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return"); s.emit(f"return {c};")
 
@@ -558,7 +590,6 @@ static inline void ox_free_{name}({name} *l) {{ free(l->data); }}''')
         protos = []
         for n, (params, ret, body, line) in s.fns.items():
             if n in BUILTINS: raise Err(line, f"'{n}' is a built-in")
-            if is_list(ret): raise Err(line, "a function cannot return a list yet; pass it as a 'var' parameter")
             ch = s.var_params[n]
             ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
             protos.append(f"static {s.ctype(ret, line)} fn_{n}({ps})")

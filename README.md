@@ -33,7 +33,15 @@ On Windows, without a C compiler:
 
     fn add_one(var n: int) { n += 1 }   // the caller's variable changes
 
-A list is freed when its variable goes out of scope. Lists cannot yet be copied, returned, or stored in structs or arrays.
+A list is freed when its variable goes out of scope. A function can return a list; it is moved to the caller, not copied:
+
+    fn squares(n: int) -> [int] {
+        var out: [int] = []
+        for i in 0..n { push(out, i * i) }
+        return out
+    }
+
+You can return a local list, a literal or another function's result, but not a parameter. Lists cannot yet be copied, or stored in structs or arrays.
 A variable passed to a `var` parameter cannot also appear in another argument of the same call.
 
 ## Window UI (Windows only)
