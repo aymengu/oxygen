@@ -511,6 +511,10 @@ fn main() {
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
 BAD = [  # source, expected message, exit code
+    ('fn main() { let a = [2, 1]\nsort(a) }', "cannot change", 1),
+    ('fn main() { var a: [bool] = [true]\nsort(a) }', "needs a list or array of int, float or str", 1),
+    ('fn main() { var a = [2, 1]\nfor x in a { sort(a) } }', "cannot change while 'for'", 1),
+    ('fn main() { sort([2, 1]) }', "cannot assign to this", 1),
     ('fn main() { print(float("abc")) }', "not a number", 101),
     ('fn main() { print(float("1e999")) }', "does not fit in float", 101),
     ('fn main() { print(is_float(1)) }', "expected str", 1),

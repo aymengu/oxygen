@@ -355,9 +355,13 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] == 'sort' and s.builtin_sort()) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
+
+    def builtin_sort(s):
+        """sort() is built in unless the program defines that name itself."""
+        return not any('sort' in names for names in (s.fns, s.structs, s.variants))
 
     def check_index(s, e):
         """In a[i][j] or a[i].f[j], j must not change a: element i has already been looked up."""
@@ -539,6 +543,14 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
         if s.par and name in s.serial:
             raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
+        if name == 'sort' and s.builtin_sort():
+            if len(args) != 1: raise Err(line, "'sort' takes 1 value")
+            l, t = s.lvalue(args[0])
+            if not isinstance(t, tuple) or t[1] not in ('int', 'float', 'str'):
+                raise Err(line, f"sort() needs a list or array of int, float or str, not {tname(t)}")
+            data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
+            s.emit(f"if ({count} > 1) qsort({data}, (size_t){count}, sizeof *{data}, ox_cmp_{PRIM[t[1]]});")
+            return '', None
         changes = s.var_params.get(name, set()) if name in s.fns else set()
         vals = []
         for i, a in enumerate(args):
@@ -1003,6 +1015,12 @@ static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional
 }
 static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e = ox_scan_int(s, &v); if (e) ox_die(e, l); return v; }
 static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); }
+static int ox_cmp_int64_t(const void *a, const void *b) { int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return (x > y) - (x < y); }
+static int ox_cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; if (isnan(x) || isnan(y)) return !!isnan(x) - !!isnan(y); return (x > y) - (x < y); }
+static int ox_cmp_ox_str(const void *a, const void *b) {   /* by bytes; a prefix comes first */
+    const ox_str *x = a, *y = b; int c = memcmp(x->p, y->p, (size_t)(x->len < y->len ? x->len : y->len));
+    return c ? c : (x->len > y->len) - (x->len < y->len);
+}
 static inline int64_t ox_digits(ox_str s, int64_t i) { while (i < s.len && s.p[i] >= '0' && s.p[i] <= '9') i++; return i; }
 static inline const char *ox_scan_float(ox_str s, double *out, int l) {   /* -12, 3.5, 1e9, -2.5e-3; returns what is wrong, or 0 */
     int64_t i = s.len && s.p[0] == '-', j = ox_digits(s, i);
