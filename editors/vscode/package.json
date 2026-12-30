@@ -1,0 +1,37 @@
+{
+  "name": "oxygen-language",
+  "displayName": "Oxygen",
+  "description": "Syntax highlighting for Oxygen (.og)",
+  "version": "0.1.0",
+  "publisher": "oxygen",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "oxygen",
+        "aliases": [
+          "Oxygen"
+        ],
+        "extensions": [
+          ".og"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "oxygen",
+        "scopeName": "source.oxygen",
+        "path": "./syntaxes/oxygen.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.oxygen": "oxygen"
+        }
+      }
+    ]
+  }
+}
