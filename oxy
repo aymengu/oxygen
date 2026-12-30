@@ -333,6 +333,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if e[2] > 2**63 - 1: raise Err(line, "integer is too large")
             return f"INT64_C({e[2]})", 'int'
         if k == 'float': return e[2], 'float'
+        if k == 'done': return e[2], e[3]
         if k == 'str':
             lit = e[2].replace('?', '\\?')
             if os.environ.get('OXY_HEAP_STRINGS'):   # for tests: make literals counted, so sanitizers check the counting
@@ -581,6 +582,15 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             return f"{a}.v[{j}]", ta[1]
         raise Err(line, "cannot assign to this")
 
+    def once(s, e):
+        """A copy of an assignment target whose index expressions are already evaluated."""
+        if e[0] == 'field': return (e[0], e[1], s.once(e[2]), e[3])
+        if e[0] != 'index': return e
+        base = s.once(e[2])
+        s.check_index(e)
+        c, t = s.expr(e[3]); s.want(t, 'int', e[1], "index")
+        return ('index', e[1], base, ('done', e[1], s.temp(t, c, e[1]), t))
+
     def block(s, body):
         s.scopes.append({})
         for st in body: s.stmt(st)
@@ -615,7 +625,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.want(t, vt, line, "sum")
                 s.emit(f"{v} = ox_add({v}, {c}, {line});" if t == 'int' else f"{v} += {c};")
                 return
-            if op: e = ('bin', line, op, target, e)
+            if op:
+                target = s.once(target)   # the target is read and then written: run its indexes only once
+                e = ('bin', line, op, target, e)
             c, t = s.expr(e)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
