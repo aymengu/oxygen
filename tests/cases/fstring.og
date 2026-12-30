@@ -1,0 +1,21 @@
+struct P { name: str, n: int }
+enum C { R(int) }
+
+fn twice(x: int) -> int { return x * 2 }
+
+fn main() {
+    let p = P("ann", 3)
+    let xs = [1, 2]
+    print(f"{p.name} is {p.n + 1}")
+    print(f"{twice(4)}|{1.5}|{true}|{p.n > 2}|{xs[1]}")
+    print(f"{{}} {{{p.n}}} \"q\" \\ a\tb")
+    print(f"", f"plain", f"{p.name}")
+    print(len(f"{if p.n > 0 { p.n } else { 0 }}{p.n}"))
+    var out = ""
+    for i in 0..3 { out += f"[{i}]" }
+    print(out)
+    var v: [int] = [1, 2]
+    print(f"{v[0]} then {pop(v)} then {len(v)}")
+    let f = 5
+    print(f, f"{f}")
+}
