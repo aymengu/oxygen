@@ -24,8 +24,9 @@ On Windows, without a C compiler:
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `break`, `continue`
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
+- String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -64,7 +65,9 @@ On Windows, without a C compiler:
 
 `args()` returns the command-line arguments as a `[str]`, without the program name: `oxy run sum.og data.txt`, or `sum data.txt` once built. Put `--` before an argument that looks like an `oxy` option.
 
-`input()` reads one line without its line ending, and returns "" once there is nothing left, so use `eof()` to tell that apart from an empty line. `read_file(path)` returns a whole file as a str. `int(s)` accepts an optional `-` and digits only; `is_int(s)` tells you whether `int(s)` would succeed, so check it first for text you do not control. `float(s)` and `is_float(s)` work the same way for decimals such as `-12`, `3.5` or `2.5e-3`; spaces, `+5`, `.5`, `5.`, `inf`, `nan` and values too large for a float are rejected. A file that cannot be opened, or text that is not a number, stops the program with a panic. `input()` and `key()` both read the keyboard, so do not mix them.
+`input()` reads one line without its line ending, and returns "" once there is nothing left, so use `eof()` to tell that apart from an empty line. `read_file(path)` returns a whole file as a str. `int(s)` accepts an optional `-` and digits only; `is_int(s)` tells you whether `int(s)` would succeed, so check it first for text you do not control. `float(s)` and `is_float(s)` work the same way for decimals such as `-12`, `3.5` or `2.5e-3`; spaces, `+5`, `.5`, `5.`, `inf`, `nan` and values too large for a float are rejected. A file that cannot be opened, or text that is not a number, stops the program with a panic. `write_file(path, text)` creates the file, or replaces what was in it, and panics if it cannot be written. It cannot be used in a parallel loop.
+
+`input()` and `key()` both read the keyboard, so do not mix them.
 
 ## Maps
     var count: {str: int} = {}

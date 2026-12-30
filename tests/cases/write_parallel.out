@@ -1,0 +1,3 @@
+tests/cases/write_parallel.og:4: error: 'save' calls write_file(), which is not allowed inside a parallel loop
+    parallel for i in 0..4 sum n { save(i)
+exit 1

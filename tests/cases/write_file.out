@@ -1,0 +1,4 @@
+5 true x
+0
+panic: cannot write file (line 9)
+exit 101

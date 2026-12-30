@@ -1,0 +1,6 @@
+fn save(i: int) { write_file("x", str(i)) }
+fn main() {
+    var n = 0
+    parallel for i in 0..4 sum n { save(i)
+ n += 1 }
+}
