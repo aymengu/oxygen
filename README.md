@@ -75,7 +75,7 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 `key()` reads keys (1-4 are arrows) and `sleep(ms)` keeps the window responsive.
 
 ## Parallel loops
-`parallel for i in 0..n sum total { total += work(i) }` uses all cores.
+`parallel for i in 0..n sum total { total += work(i) }` uses all cores. The loop, and any function it calls, cannot print, read input or use `random()`, `sleep()` or the window.
 
 ## Tests
     python tests/run.py     # cases, plus snake games on Linux/macOS

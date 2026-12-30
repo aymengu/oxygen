@@ -244,6 +244,7 @@ class Gen:
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = structs, fns, [], {}, {}
         s.ui = False
+        s.serial = serial_functions(fns)
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.reading = set()   # variables a match is borrowing from: they cannot change
 
@@ -536,6 +537,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.own(lt[1], r, f"ox_pop_{cl}(&{l}, {line})", line)
                 return r, lt[1]
             s.want(vt, lt[1], line, "push()"); s.push_c(lt, l, v, line); return '', None
+        if s.par and name in s.serial:
+            raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
         changes = s.var_params.get(name, set()) if name in s.fns else set()
         vals = []
         for i, a in enumerate(args):
@@ -868,6 +871,28 @@ def breaks(body):
     """True if a 'break' in body leaves the loop around it. Inner loops keep their own."""
     return any(st[0] == 'break' or (st[0] == 'if' and (breaks(st[3]) or breaks(st[4])))
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
+
+# built-ins that use the screen, the keyboard or shared state, so threads cannot call them
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof', *UI}
+
+def called(node):
+    """Names of everything called anywhere inside an AST node."""
+    if isinstance(node, tuple) and node and node[0] == 'call': yield node[2]
+    if isinstance(node, (tuple, list)):
+        for x in node: yield from called(x)
+
+def serial_functions(fns):
+    """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
+    calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
+    found, more = {}, True
+    while more:
+        more = False
+        for n, names in calls.items():
+            if n in found: continue
+            for c in names:
+                why = c if c in SERIAL else found.get(c)
+                if why: found[n], more = why, True; break
+    return found
 
 def returns(body):
     """True if execution cannot reach the end of body."""
