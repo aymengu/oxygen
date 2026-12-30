@@ -338,10 +338,53 @@ fn main() {
 }
 ''', 'hello\n-\nhello\nxx!\ny!\nnm\n-\na\nbb!\nbb!\n7\nzz!\n2\nh1\n1!\n')
 
+# enums that own lists: every buffer must be freed exactly once
+OWNING = ('''
+struct Bag { items: [int]
+  name: str }
+struct Holder { e: E }
+enum E { Nums([int]), Words([str], str), Packed(Bag), Nothing }
+fn make() -> [int] { return [1, 2, 3] }
+fn bag() -> Bag { return Bag([4], "b" + "g") }
+fn holder() -> Holder { return Holder(Nums([9])) }
+fn look(e: E) {}
+fn reset(var e: E) { e = Nums(make()) }
+fn main() {
+    var a = Nums([1, 2])
+    a = Nothing
+    a = Words(["x" + "y"], "z" + "w")
+    reset(a)
+    reset(a)
+    look(a)
+    look(Packed(bag()))
+    Nums(make())
+    var h = Holder(Nothing)
+    h.e = Packed(Bag([], "n" + "m"))
+    h.e = Nums([])
+    h = holder()
+    var hs: [Holder] = [holder()]
+    push(hs, Holder(Words([], "q" + "r")))
+    let last = pop(hs)
+    for i in 0..100 {
+        var t = Packed(bag())
+        if i == 50 { break }
+        if i % 2 == 0 { continue }
+        t = Nothing
+    }
+    print("done")
+}
+''', 'done\n')
+
 BAD = [  # source, expected message, exit code
     ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
-    ('enum E { A([int]) }\nfn main() { }', 'can only hold', 1),
-    ('struct S { a: [int] }\nenum E { A(S) }\nfn main() { }', 'cannot hold a list', 1),
+    ('enum E { A([int; 2]) }\nfn main() { }', 'can only hold', 1),
+    ('enum E { A([int]), B }\nfn main() { let a = B\n let b = a }', 'cannot be copied', 1),
+    ('enum E { A([int]) }\nfn main() { var x: [int] = [1]\n let a = A(x) }', 'cannot be copied', 1),
+    ('enum E { A([int]), B }\nfn main() { match B { A(x) {} B {} } }', 'cannot read', 1),
+    ('enum E { A([int]), B }\nfn f() -> E { return B }\nfn main() { }', 'cannot return', 1),
+    ('enum E { A([int]), B }\nfn main() { var x: [E] = [] }', 'cannot hold an enum', 1),
+    ('enum E { A([E]) }\nfn main() { }', 'contains itself', 1),
+    ('enum E { A([int]), B }\nfn g(var e: E) -> int { e = B\n return 0 }\nfn f(e: E, n: int) {}\nfn main() { var e = A([1])\n f(e, g(e)) }', 'cannot be copied', 1),
     ('fn main() { let a = "x" + 1 }', 'matching types', 1),
     ('fn main() { let a = "x" - "y" }', 'does not work on str', 1),
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
@@ -369,7 +412,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n print(x[0].a[g(x)]) }', 'while one of its elements', 1),
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n x[0].a[g(x)] = 2 }', 'while one of its elements', 1),
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn f(s: S, n: int) {}\nfn main() { var x: [S] = [S([1])]\n f(x[0], g(x)) }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a struct', 1),
+    ('struct S { a: [int] }\nfn main() { let x = [S([])] }', 'cannot hold a value', 1),
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
@@ -397,8 +440,11 @@ with tempfile.TemporaryDirectory() as d:
     for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
         r = run(ENUMS[0], d, extra)
         if (r.returncode, r.stdout) != (0, ENUMS[1]): failed += 1; print("FAIL enums", r.returncode, r.stdout, r.stderr[:1500])
+    for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
+        r = run(OWNING[0], d, extra)
+        if (r.returncode, r.stdout) != (0, OWNING[1]): failed += 1; print("FAIL owning", r.returncode, r.stdout, r.stderr[:1500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 5 - failed} of {len(BAD) + 5} language tests passed")
+print(f"{len(BAD) + 7 - failed} of {len(BAD) + 7} language tests passed")
 sys.exit(bool(failed))
