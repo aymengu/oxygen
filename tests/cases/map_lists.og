@@ -1,0 +1,42 @@
+struct Bag { tag: str, items: [int] }
+
+fn build() -> {str: [str]} {
+    var m: {str: [str]} = {}
+    for w in split("bee ant bat cow ape cat", " ") {
+        let k = w[0..1]
+        if not has(m, k) { set(m, k, []) }
+        push(m[k], w)
+    }
+    return m
+}
+fn count(xs: [str]) -> int { return len(xs) }
+fn add(var xs: [str]) { push(xs, "z" + str(1)) }
+
+fn main() {
+    var m = build()
+    print(m)
+    print(count(m["a"]), m["b"][1], len(m["c"]))
+    add(m["c"])
+    sort(m["a"])
+    m["b"][0] += "!"
+    let last = pop(m["b"])
+    print(last, m)
+    for k in m { for w in m[k] { write(w) } }
+    print("")
+    set(m, "a", ["new" + str(2); 2])
+    del(m, "c")
+    print(m)
+    var bags: {int: Bag} = {}
+    for i in 0..40 { set(bags, i, Bag("t" + str(i), [i; 2])) }
+    for i in 0..38 { del(bags, i) }
+    set(bags, 39, Bag("again", []))
+    bags[38].items[0] += 5
+    bags[38].tag += "?"
+    push(bags[39].items, 1)
+    print(bags)
+    var grids: {str: [[int]]} = {}
+    set(grids, "g", [[0; 2]; 2])
+    grids["g"][1][1] += 3
+    print(grids)
+    print(m["nope"])
+}

@@ -1,0 +1,9 @@
+{"b": ["bee", "bat"], "a": ["ant", "ape"], "c": ["cow", "cat"]}
+2 bat 2
+bat {"b": ["bee!"], "a": ["ant", "ape"], "c": ["cow", "cat", "z1"]}
+bee!antapecowcatz1
+{"b": ["bee!"], "a": ["new2", "new2"]}
+{38: Bag("t38?", [43, 38]), 39: Bag("again", [1])}
+{"g": [[0, 0], [0, 3]]}
+panic: missing key (line 41)
+exit 101
