@@ -163,6 +163,38 @@ fn main() {
 }
 ''', "38 3 5 10 78 3\n1 1 2 5 4 8 39\n6 2 0 3\n10 6 2\n14 9 4 3\n9 3 0\n1 3\n6 8 9 1 2\n4 45 3\n3\n3 2\n1000 499500 999 999\n50 3 3\n9 13 7\n")
 
+# local variables, temporaries and returns only: strings in structs, arrays and lists are not counted yet
+STRINGS = ('''
+fn pick(a: bool) -> str {
+    let x = "left"
+    var y = "right"
+    if a { return x }
+    return y[1..4]
+}
+fn swap(var a: str, var b: str) {
+    let t = a
+    a = b
+    b = t
+}
+fn head(s: str) -> str { return s[0..2] }
+fn main() {
+    var s = "hello"
+    s = s
+    s = s[1..len(s)]
+    var u = head("world")
+    swap(s, u)
+    print(s, u, pick(true), pick(false), head(pick(true)), s == "wo")
+    for i in 0..5 {
+        let w = pick(i > 2)[0..1]
+        if i == 1 { continue }
+        if i == 3 { break }
+        u = w
+    }
+    head("unused")
+    print(u, "lit"[1..3])
+}
+''', "wo ello left igh le true\ni it\n")
+
 BAD = [  # source, expected message, exit code
     ('fn main() { var a: [int] = []\n let b = a }', 'cannot be copied', 1),
     ('fn main() { var a: [int] = []\n var b: [int] = []\n a = b }', 'cannot be copied', 1),
@@ -200,17 +232,19 @@ BAD = [  # source, expected message, exit code
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 env = {**os.environ, "OXY_CC": os.environ.get("OXY_CC", "gcc -fsanitize=address,undefined")}
 
-def run(src, d):
+def run(src, d, extra={}):
     path = os.path.join(d, "t.og")
     open(path, "w").write(src)
-    return subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path], capture_output=True, text=True, env=env)
+    return subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path], capture_output=True, text=True, env={**env, **extra})
 
 failed = 0
 with tempfile.TemporaryDirectory() as d:
     r = run(GOOD[0], d)
     if (r.returncode, r.stdout) != (0, GOOD[1]): failed += 1; print("FAIL good", r.returncode, r.stdout, r.stderr[:1500])
+    r = run(STRINGS[0], d, {"OXY_HEAP_STRINGS": "1"})
+    if (r.returncode, r.stdout) != (0, STRINGS[1]): failed += 1; print("FAIL strings", r.returncode, r.stdout, r.stderr[:1500])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 1 - failed} of {len(BAD) + 1} language tests passed")
+print(f"{len(BAD) + 2 - failed} of {len(BAD) + 2} language tests passed")
 sys.exit(bool(failed))

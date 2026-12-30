@@ -211,7 +211,7 @@ class Gen:
 
     def ctype(s, t, line):
         if t is None: return 'void'
-        if isinstance(t, str) and t in PRIM: s.sizes[t] = 16 if t == 'str' else 8; return PRIM[t]
+        if isinstance(t, str) and t in PRIM: s.sizes[t] = 24 if t == 'str' else 8; return PRIM[t]
         if t in s.done:
             if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself")
             return s.done[t]
@@ -253,10 +253,16 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         raise Err(line, "lists cannot be copied" if is_list(t) else f"{t} holds a list and cannot be copied")
 
     def emit(s, x): s.out.append(x)
-    def temp(s, t, val, line):
+    def temp(s, t, val, line, owned=False):
         s.n += 1; n = f"t{s.n}"
-        s.emit(f"__attribute__((unused)) {s.ctype(t, line)} {n} = {val};")
+        if t == 'str': s.hold(n, val, line, owned)
+        else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} {n} = {val};")
         return n
+    def hold(s, name, val, line, owned=False):
+        """A str variable holds one reference and releases it at the end of its scope.
+        owned: val already carries the reference (a new string or a function result)."""
+        s.emit(f"__attribute__((unused, cleanup(ox_release))) {s.ctype('str', line)} {name} = {val};")
+        if not owned: s.emit(f"ox_retain({name});")
     def lookup(s, n, line):
         for sc in reversed(s.scopes):
             if n in sc: return sc[n]
@@ -316,7 +322,9 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         if k == 'float': return e[2], 'float'
         if k == 'str':
             lit = e[2].replace('?', '\\?')
-            return f"(ox_str){{{lit}, sizeof {lit} - 1}}", 'str'
+            if os.environ.get('OXY_HEAP_STRINGS'):   # for tests: make literals counted, so sanitizers check the counting
+                return s.temp('str', f"ox_heap({lit}, sizeof {lit} - 1)", line, True), 'str'
+            return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
         if k == 'var':
             t, mut, c = s.lookup(e[2], line)
@@ -469,7 +477,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 s.n += 1; r = f"t{s.n}"
                 s.own(ret, r, f"fn_{name}({cs})", line)
                 return r, ret
-            return s.temp(ret, f"fn_{name}({cs})", line), ret
+            return s.temp(ret, f"fn_{name}({cs})", line, ret == 'str'), ret
         if name in ('write', 'key', 'sleep', 'random', 'clear', 'home'):
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
             count = 0 if name in ('key', 'clear', 'home') else 1
@@ -571,6 +579,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
             if ty is not None: s.want(t, ty, line, f"'{n}'")
             s.declare(n, t, mut, line)
             if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
+            elif t == 'str': s.hold(f"o_{n}", c, line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
         elif k == 'assign':
             _, _, target, op, e = st
@@ -590,6 +599,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                 if e[0] != 'call': s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
                 s.emit(f"{l} = {v}; {c} = ({s.ctype(lt, line)}){{0}};")
+            elif lt == 'str': s.emit(f"ox_retain({v}); ox_release(&{l}); {l} = {v};")
             else: s.emit(f"{l} = {v};")
         elif k == 'expr': s.expr(st[2])
         elif k == 'if':
@@ -645,7 +655,8 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter '{e[2]}': it cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
-                c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return"); s.emit(f"return {c};")
+                c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return")
+                s.emit(f"return ox_keep({c});" if t == 'str' else f"return {c};")
 
     def program(s):
         for n, (_, line) in s.structs.items():
@@ -686,7 +697,10 @@ RUNTIME = r'''#pragma GCC diagnostic ignored "-Wunused-function"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
-typedef struct { const char *p; int64_t len; } ox_str;
+typedef struct { const char *p; int64_t len; int64_t *rc; } ox_str;   /* rc is 0 for literals */
+static inline void ox_retain(ox_str s) { if (s.rc) ++*s.rc; }
+static inline void ox_release(ox_str *s) { if (s->rc && !--*s->rc) free(s->rc); }
+static inline ox_str ox_keep(ox_str s) { ox_retain(s); return s; }
 static inline bool ox_str_eq(ox_str a, ox_str b) { return a.len == b.len && !memcmp(a.p, b.p, (size_t)a.len); }
 static inline void ox_print(ox_str s) { fwrite(s.p, 1, (size_t)s.len, stdout); }
 static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else fprintf(stderr, "panic: %s (line %d)\n", m, l); fflush(stderr); _Exit(101); }
@@ -698,7 +712,8 @@ OX_OP(ox_mul, __builtin_mul_overflow)
 static inline int64_t ox_div(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a / (uint32_t)b; if (a == INT64_MIN && b == -1) ox_die("integer overflow", l); return a / b; }
 static inline int64_t ox_mod(int64_t a, int64_t b, int l) { if (b == 0) ox_die("division by zero", l); if ((((uint64_t)a | (uint64_t)b) >> 32) == 0) return (uint32_t)a % (uint32_t)b; return b == -1 ? 0 : a % b; }
 static inline int64_t ox_idx(int64_t i, int64_t n, int l) { if ((uint64_t)i >= (uint64_t)n) ox_die("index out of bounds", l); return i; }
-static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a}; }
+static inline ox_str ox_slice(ox_str s, int64_t a, int64_t b, int l) { if (a < 0 || b < a || b > s.len) ox_die("slice out of bounds", l); return (ox_str){s.p + a, b - a, s.rc}; }
+static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
 static inline int64_t ox_int(double x, int l) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) ox_die("float does not fit in int", l); return (int64_t)x; }
 #include <time.h>
 #ifdef _WIN32
@@ -769,7 +784,7 @@ static void ox_text_str(int64_t x, int64_t y, ox_str s, int64_t color) {
     if (!ox_dc) return;
     SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutA(ox_dc, (int)x, (int)y, s.p, (int)s.len);
 }
-static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, (ox_str){b, (int64_t)strlen(b)}, color); }
+static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, (ox_str){b, (int64_t)strlen(b), 0}, color); }
 static void ox_show(void) { if (!ox_win) return; InvalidateRect(ox_win, 0, FALSE); UpdateWindow(ox_win); ox_pump(); }
 static bool ox_running(void) { ox_pump(); return ox_alive; }
 static int64_t ox_key(void) { ox_pump(); return ox_in == ox_out ? 0 : ox_keys[ox_out++ % 64]; }
