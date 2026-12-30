@@ -1,0 +1,73 @@
+enum Shape { Circle(float), Rect(float, float), Empty }
+enum Light {
+    Red
+    Green
+}
+struct Item {
+    shape: Shape
+    n: int
+}
+
+fn area(s: Shape) -> float {
+    match s {
+        Circle(r) { return 3.0 * r * r }
+        Rect(w, h) { return w * h }
+        Empty { return 0.0 }
+    }
+}
+
+fn next(l: Light) -> Light {
+    match l {
+        Red { return Green }
+        Green { return Red }
+    }
+}
+
+fn set(var s: Shape) -> int {
+    s = Empty
+    return 0
+}
+
+fn first(s: Shape, n: int) -> float { return area(s) }
+
+fn main() {
+    var shapes: [Shape] = [Circle(1.0), Rect(2.0, 3.0)]
+    push(shapes, Empty)
+    for i in 0..len(shapes) { print(area(shapes[i])) }
+
+    var s = Rect(4.0, 5.0)
+    print(first(s, set(s)))
+    print(area(s))
+
+    var item = Item(Circle(2.0), 1)
+    match item.shape {
+        Circle(r) {
+            item.shape = Empty
+            print(r)
+        }
+        Rect(w, h) { print(w + h) }
+        Empty { print(0) }
+    }
+    print(area(item.shape))
+
+    var l = Red
+    var n = 0
+    while true {
+        l = next(l)
+        n += 1
+        match l {
+            Red {
+                if n < 4 { continue }
+                break
+            }
+            Green {}
+        }
+    }
+    print(n)
+
+    let arr = [Green; 3]
+    match arr[2] {
+        Green { print("green") }
+        Red { print("red") }
+    }
+}
