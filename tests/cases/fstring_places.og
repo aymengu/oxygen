@@ -1,0 +1,6 @@
+fn main() {
+    let pi = 3.14159265
+    print(f"{pi:.2} {pi:.0f} {-pi * 2.0:.4} {sqrt(16.0):.1}|{pi}")
+    let big = f"{1e308:.17}"
+    print(len(big), f"{float(7):.3}")
+}

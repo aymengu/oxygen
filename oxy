@@ -312,12 +312,20 @@ class Parser:
                 if depth or '\\' in inner: raise Err(line, "in f\"...\" close each { with } and use no quotes inside: put the text in a variable first")
                 if not inner.strip(): raise Err(line, "empty {} in f\"...\": write {{}} for plain braces")
                 if text: parts.append(('str', line, f'"{text}"')); text = ''
+                places = None
+                spec = re.search(r':\s*\.(\d+)f?\s*$', inner)   # {x:.2} is x with 2 decimal places
+                if spec:
+                    places, inner = int(spec[1]), inner[:spec.start()]
+                    if places > 17: raise Err(line, "at most 17 decimal places")
+                    if not inner.strip(): raise Err(line, "put a value before the ':' inside {}")
                 saved = s.t, s.i
                 s.t, s.i = lex(inner, line), 0
                 value = s.expr()
-                if s.kind() not in ('nl', 'eof'): raise Err(line, f"unexpected {s.peek()!r} inside {{}} in f\"...\"")
+                if s.kind() not in ('nl', 'eof'):
+                    hint = ": the only format is decimal places, as in {x:.2}" if s.peek() == ':' else ''
+                    raise Err(line, f"unexpected {s.peek()!r} inside {{}} in f\"...\"" + hint)
                 s.t, s.i = saved
-                parts.append(('call', line, 'str', [value])); i = j
+                parts.append(('call', line, 'str', [value]) if places is None else ('fixed', line, value, places)); i = j
             elif c == '}': raise Err(line, "write }} for a plain } in f\"...\"")
             else: text += c; i += 1
         if text or not parts: parts.append(('str', line, f'"{text}"'))
@@ -658,6 +666,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_heap({lit}, sizeof {lit} - 1)", line, True), 'str'
             return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
+        if k == 'fixed':
+            c, t = s.expr(e[2])
+            if t != 'float': raise Err(line, f"decimal places need a float, not {tname(t)}" + (": write float(x)" if t == 'int' else ''))
+            return s.temp('str', f"ox_str_fixed({c}, {e[3]})", line, True), 'str'
         if k == 'map': raise Err(line, "{} only starts a new map with a type, like  var m: {str: int} = {}")
         if k == 'var':
             if e[2] in s.variants:
@@ -1795,6 +1807,7 @@ static inline double ox_show_float(double v) { return isnan(v) ? __builtin_nan("
 static inline ox_str ox_chr(int64_t v, int l) { if (v < 0 || v > 255) ox_die("chr() needs a byte, 0 to 255", l); char c = (char)v; return ox_heap(&c, 1); }
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
 static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", ox_show_float(v))); }
+static inline ox_str ox_str_fixed(double v, int places) { char b[400]; return ox_heap(b, snprintf(b, sizeof b, "%.*f", places, ox_show_float(v))); }   /* the largest float has 309 digits */
 static int ox_argc; static char **ox_argv;
 static ox_str ox_read(FILE *f, int stop, int l, bool *bad) {   /* up to the byte 'stop', or to the end if stop is EOF; bad: report a failure there instead of stopping */
     size_t n = 0, cap = 64; char *p = malloc(cap); int c;

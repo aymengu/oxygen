@@ -80,7 +80,7 @@ An imported file's functions see the built-ins, that file's own declarations and
 `match` must list every variant exactly once; there is no `else` arm. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
 
 ## Formatting text
-`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. There are no quotes inside `{}` and no format options such as decimal places.
+`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). There are no quotes inside `{}` and no other format options.
 
 ## Comparing
 `==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
