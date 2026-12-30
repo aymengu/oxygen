@@ -23,7 +23,7 @@ On Windows, without a C compiler:
 - `let` is fixed, `var` can change; no shadowing
 - `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `break`, `continue`
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, float, sqrt, input, eof, read_file, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, int, float, sqrt, input, eof, read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 
 ## Enums and match
@@ -43,6 +43,8 @@ On Windows, without a C compiler:
     var total = 0
     while not eof() { total += int(input()) }
     print(total)
+
+`args()` returns the command-line arguments as a `[str]`, without the program name: `oxy run sum.og data.txt`, or `sum data.txt` once built. Put `--` before an argument that looks like an `oxy` option.
 
 `input()` reads one line without its line ending, and returns "" once there is nothing left, so use `eof()` to tell that apart from an empty line. `read_file(path)` returns a whole file as a str. `int(s)` accepts an optional `-` and digits only. A file that cannot be opened, or text that is not a number, stops the program with a panic. `input()` and `key()` both read the keyboard, so do not mix them.
 

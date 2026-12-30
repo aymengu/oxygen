@@ -626,8 +626,21 @@ with tempfile.TemporaryDirectory() as d:
         if r.returncode != 101 or message not in r.stderr: failed += 1; print("FAIL int", repr(text), r.returncode, r.stderr[:500])
     r = run('fn main() { print(read_file("no/such/file")) }', d)
     if r.returncode != 101 or "cannot open file" not in r.stderr: failed += 1; print("FAIL read_file", r.returncode, r.stderr[:500])
+    path = os.path.join(d, "a.og")
+    open(path, "w").write('''fn main() {
+    let a = args()
+    print(len(a))
+    for i in 0..len(a) { print(a[i] + "|") }
+    print(len(args()))
+}
+''')
+    for given, passed in [([], []), (["x", "two words", "", "-o", "--native"], ["x", "two words", "", "-o", "--native"]),
+                          (["--", "--native"], ["--native"]), (["--native", "y"], ["y"])]:
+        r = subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path, *given], capture_output=True, text=True, env=env)
+        want = f"{len(passed)}\n" + "".join(p + "|\n" for p in passed) + f"{len(passed)}\n"
+        if (r.returncode, r.stdout) != (0, want): failed += 1; print("FAIL args", given, r.returncode, r.stdout, r.stderr[:800])
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 19 - failed} of {len(BAD) + 19} language tests passed")
+print(f"{len(BAD) + 23 - failed} of {len(BAD) + 23} language tests passed")
 sys.exit(bool(failed))

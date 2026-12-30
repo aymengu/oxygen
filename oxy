@@ -202,7 +202,7 @@ class Parser:
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
-BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file'}
+BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args'}
 UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
 MAX_BYTES = 1_000_000
 
@@ -587,6 +587,14 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
                     if not f: raise Err(line, f"cannot write {tname(t)}")
                     s.emit(f)
             return '', None
+        if name == 'args':
+            if vals: raise Err(line, "'args' takes 0 values")
+            t = ('list', 'str'); cl = s.ctype(t, line)
+            s.n += 1; r = f"t{s.n}"
+            s.own(t, r, "{0}", line)
+            # the strings point at the program's own arguments, so there is nothing to count or free
+            s.emit(f"for (int i = 1; i < ox_argc; i++) ox_push_{cl}(&{r}, (ox_str){{ox_argv[i], (int64_t)strlen(ox_argv[i]), 0}});")
+            return r, t
         if name in ('input', 'eof', 'read_file'):
             if s.par and name != 'read_file': raise Err(line, f"{name}() is not allowed inside a parallel loop")
             count = 1 if name == 'read_file' else 0
@@ -839,7 +847,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
-                          "int main(void) { ox_guard(); fn_main(); return 0; }", ''])
+                          "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); fn_main(); return 0; }", ''])
 
 def returns(body):
     return any(st[0] == 'return' or (st[0] == 'if' and returns(st[3]) and returns(st[4]))
@@ -880,6 +888,7 @@ static inline ox_str ox_concat(ox_str a, ox_str b, int l) {
 static inline ox_str ox_heap(const char *p, int64_t n) { int64_t *rc = malloc(sizeof *rc + (size_t)n); if (!rc) ox_die("out of memory", 0); *rc = 1; char *d = (char *)(rc + 1); memcpy(d, p, (size_t)n); return (ox_str){d, n, rc}; }
 static inline ox_str ox_str_int(int64_t v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%" PRId64, v)); }
 static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", v)); }
+static int ox_argc; static char **ox_argv;
 static ox_str ox_read(FILE *f, int stop, int l) {   /* up to the byte 'stop', or to the end if stop is EOF */
     size_t n = 0, cap = 64; char *p = malloc(cap); int c;
     if (!p) ox_die("out of memory", l);
@@ -998,8 +1007,15 @@ def find_cc():
 def main():
     a = sys.argv[1:]
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c'):
-        sys.exit("usage: oxy run|build|check|c file.og [-o output] [--native]")
+        sys.exit("usage: oxy run|build|check|c file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
     cmd, path = a[0], a[1]
+    rest, out, native = a[2:], None, False   # our options come first; what follows belongs to the program
+    while rest:
+        if rest[0] == '--native': native = True; rest = rest[1:]
+        elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
+        else: break
+    if rest[:1] == ['--']: rest = rest[1:]
+    if rest and cmd != 'run': sys.exit(f"oxy: unexpected argument '{rest[0]}'")
     if not path.endswith('.og'): sys.exit("oxy: source files end in .og")
     try:
         with open(path, encoding='utf-8-sig') as f: src = f.read()
@@ -1010,13 +1026,13 @@ def main():
     except Err as x: sys.exit(f"{path}:{x.line}: error: {x.msg}")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)
-    exe = a[a.index('-o') + 1] if '-o' in a[:-1] else os.path.splitext(path)[0] + ('.exe' if os.name == 'nt' else '')
+    exe = out if out else os.path.splitext(path)[0] + ('.exe' if os.name == 'nt' else '')
     with tempfile.TemporaryDirectory() as d:
         if cmd == 'run': exe = os.path.join(d, 'out.exe')
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
         opt = ['-O2'] if cmd == 'run' else ['-O3']
-        if '--native' in a: opt.append('-march=native')
+        if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' else ['-lm']
         base = [*find_cc(), '-std=c11', *opt, cfile, '-o', exe, *libs]
@@ -1026,6 +1042,6 @@ def main():
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
             r = subprocess.run(base)
         if r.returncode: sys.exit("oxy: C compiler failed (this is an oxy bug)")
-        if cmd == 'run': sys.exit(subprocess.run([exe]).returncode)
+        if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
 
 if __name__ == '__main__': main()
