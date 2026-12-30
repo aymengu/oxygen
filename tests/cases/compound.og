@@ -1,0 +1,19 @@
+struct C { n: int }
+
+fn main() {
+    var x = 17
+    x %= 5
+    print(x)
+    var y = 0 - 17
+    y %=
+        5
+    print(y)
+    var c = C(100)
+    c.n %= 7
+    print(c.n)
+    var xs: [int] = [10]
+    xs[0] %= 4
+    print(xs[0])
+    var z = random(1)
+    x %= z
+}

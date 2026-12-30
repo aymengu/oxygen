@@ -1,0 +1,6 @@
+2
+-2
+2
+2
+panic: division by zero (line 18)
+exit 101
