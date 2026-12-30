@@ -1,0 +1,36 @@
+/* A block comment at the top.
+   "quotes" and // slashes are fine in it. */
+enum Color { Red, Green }
+struct P { name: str }
+
+fn sign(x: int) -> int { return if x < 0 { -1 } else if x > 0 { 1 } else { 0 } }
+fn loud(s: str) -> str {
+    print("called", s)
+    return upper(s)
+}
+
+fn main() {
+    print(sign(-5), sign(0), sign(9))
+    let n = 3 /* inline */ + 4
+    let word = if n > 5 { "big" + str(n) } else { loud("small") }
+    print(word)
+    var names: [str] = []
+    /* a comment
+       over two lines */
+    for i in 0..4 {
+        push(names, if i % 2 == 0 { "even" + str(i) } else {
+            loud("odd")
+        })
+    }
+    print(names)
+    let p = if n == 0 { P("zero") } else { P("n" + str(n)) }
+    var c = Green
+    c = if c == Green { Red } else { Green }
+    print(p, c, 10 * if n > 0 { 2 } else { 3 } + 1, "/* not a comment */")
+    let a = 1 /*
+    */ let b = 2
+    print(a + b)
+    var z = 0
+    print(if z == 0 { -1 } else { 10 / z })
+    print(10 / z)
+}
