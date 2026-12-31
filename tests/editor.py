@@ -9,7 +9,7 @@ def load(*path):
 
 load("package.json"); load("language-configuration.json")
 grammar = json.dumps(load("syntaxes", "oxygen.tmLanguage.json"))
-oxy = runpy.run_path(os.path.join(root, "oxy"), run_name="oxy")
+oxy = runpy.run_path(os.path.join(root, "oxyc.py"), run_name="oxyc")
 words = set(re.findall(r"[A-Za-z_]\w*", grammar))
 missing = sorted((oxy["KEYWORDS"] | oxy["BUILTINS"] | set(oxy["MATH"])) - words)
 print("FAIL editor: not highlighted: " + ", ".join(missing) if missing else "PASS editor grammar")
