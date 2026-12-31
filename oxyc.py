@@ -66,6 +66,13 @@ class Map(str):
         return m
 
 def is_map(t): return isinstance(t, Map)
+class Set(Map):
+    """The type {key}. It is a map whose values are never seen, so it uses the same code."""
+    def __new__(cls, key):
+        m = str.__new__(cls, f"{{{tname(key)}}}"); m.key, m.val = key, 'bool'
+        return m
+
+def is_set(t): return isinstance(t, Set)
 class App(str):
     """A generic struct with its type parameters filled in, such as Stack[int]."""
     def __new__(cls, base, args):
@@ -315,7 +322,9 @@ class Parser:
     def type(s):
         if s.peek() == 'fn': raise Err(s.line(), "a function type such as fn(int) -> int can only be the type of a parameter")
         if s.eat('{'):
-            k = s.type(); s.need(':'); v = s.type(); s.need('}')
+            k = s.type()
+            if s.eat('}'): return Set(k)
+            s.need(':'); v = s.type(); s.need('}')
             return Map(k, v)
         if s.eat('['):
             e = s.type()
@@ -538,11 +547,14 @@ class Parser:
         return left
 
     def map_literal(s, line):
-        """{} or {k: v, ...}, after the '{'."""
+        """{}, {k: v, ...} or the set {a, b, ...}, after the '{'. A set's pairs have no value."""
         pairs = []; s.skip()
         while not s.eat('}'):
-            key = s.expr(); s.need(':'); s.skip()
-            pairs.append((key, s.expr())); s.skip()
+            key = s.expr()
+            if s.peek() in (',', '}') and all(v is None for _, v in pairs): pairs.append((key, None)); s.skip()
+            else:
+                s.need(':'); s.skip()
+                pairs.append((key, s.expr())); s.skip()
             if not s.eat(','): s.need('}'); break
             s.skip()
         return ('map', line, pairs)
@@ -625,6 +637,7 @@ STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str
        'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
 # generic enums every program has, unless it uses one of their names for something else
 PRELUDE = {'Option': (['T'], [('Some', ['T']), ('None', [])]), 'Result': (['T', 'E'], [('Ok', ['T']), ('Err', ['E'])])}
+SET_INDEX = "a set cannot be indexed: test with  x in s, and change it with add() and del()"
 # float functions from the C library, and how many values each takes
 MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
 MAX_BYTES = 1_000_000
@@ -685,12 +698,13 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
     if t is None: return None
     if isinstance(t, Several): return Several([substitute(x, bound) for x in t.items])
+    if is_set(t): return Set(substitute(t.key, bound))
     if is_map(t): return Map(substitute(t.key, bound), substitute(t.val, bound))
     if isinstance(t, Func): return Func([substitute(x, bound) for x in t.args], substitute(t.ret, bound))
     if isinstance(t, App): return App(t.base, [substitute(x, bound) for x in t.args])
@@ -866,7 +880,7 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
 
     def map_type(s, t, line):
         """Entries are kept in insertion order; 'slots' is a hash table of entry number + 1."""
-        if t.key not in ('int', 'str'): raise Err(line, f"map keys must be int or str, not {tname(t.key)}")
+        if t.key not in ('int', 'str'): raise Err(line, f"{'a set holds' if is_set(t) else 'map keys must be'} int or str, not {tname(t.key)}")
         k, v = s.ctype(t.key, line), s.ctype(t.val, line)
         if is_map(t.val): raise Err(line, "a map cannot hold maps yet")
         n = f"M{len(s.types)}"
@@ -936,7 +950,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def drops(s, t): return s.owns(t) or s.has_str(t)
     def retain(s, t, c, line): s.emit(f"ox_retain_{s.ctype(t, line)}(&{c});")
     def no_copy(s, t, line):
-        raise Err(line, "lists cannot be copied by assignment; copy(xs) makes a second one" if is_list(t) else "maps cannot be copied by assignment; copy(m) makes a second one" if is_map(t) else f"{t} holds a list and cannot be copied by assignment; copy() makes a second one")
+        raise Err(line, "lists cannot be copied by assignment; copy(xs) makes a second one" if is_list(t) else "sets cannot be copied by assignment; copy(s) makes a second one" if is_set(t) else "maps cannot be copied by assignment; copy(m) makes a second one" if is_map(t) else f"{t} holds a list and cannot be copied by assignment; copy() makes a second one")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line, owned=False):
@@ -991,7 +1005,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'insert', 'remove', 'extend') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'add', 'insert', 'remove', 'extend') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
@@ -1207,6 +1221,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, t
         if k == 'index':
             a, ta = s.expr(e[2], look=True)
+            if is_set(ta): raise Err(line, SET_INDEX)
             if is_map(ta):
                 s.check_index(e)
                 at = s.map_at(a, ta, e, line)
@@ -1455,7 +1470,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif is_map(t):
             s.n += 1; i = f"i{s.n}"
             text('{'); s.emit(f"for (int64_t {i} = 0, f{i} = 1; {i} < {c}.used; {i}++) {{ if ({c}.dead[{i}]) continue; if (!f{i}) fputs(\", \", {out}); f{i} = 0;")
-            part(t.key, f"{c}.keys[{i}]"); text(': '); part(t.val, f"{c}.vals[{i}]"); s.emit("}"); text('}')
+            part(t.key, f"{c}.keys[{i}]")
+            if not is_set(t): text(': '); part(t.val, f"{c}.vals[{i}]")
+            s.emit("}"); text('}')
         elif t in s.structs:
             text((t.base if isinstance(t, App) else t) + '('); parts([(ft, f"{c}.f_{f}") for f, ft in s.structs[t][0]]); text(')')
         elif t in s.enums:
@@ -1642,6 +1659,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if len(args) != 1: raise Err(line, f"'{name}' takes 1 value")
             m, mt = s.expr(args[0])
             if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
+            if name == 'values' and is_set(mt): raise Err(line, "a set has no values: use keys()")
             item = mt.key if name == 'keys' else mt.val
             if s.owns(item): raise Err(line, "values() cannot copy values that hold lists: use for k, v in m")
             lt = ('list', item); cl = s.ctype(lt, line); s.n += 1; r, i = f"t{s.n}", f"i{s.n}"
@@ -1695,7 +1713,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.par and name in s.fns and name in s.serial:
             why = s.serial[name]; why = why if why.startswith('a ') else why + '()'
             raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
-        if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
+        if name in ('set', 'get', 'has', 'del', 'add') and s.builtin(name): return s.map_call(name, line, args)
         if name == 'sort' and s.builtin('sort'):
             if len(args) != 1: raise Err(line, "'sort' takes 1 value")
             l, t = s.lvalue(args[0])
@@ -2036,17 +2054,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.emit(f"ox_push_{s.ctype(lt, line)}(&{l}, {x}); }}")
 
     def map_call(s, name, line, args):
-        n = 2 if name in ('has', 'del') else 3
+        n = 2 if name in ('has', 'del', 'add') else 3
         if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
-        if name in ('set', 'del'): m, mt = s.lvalue(args[0])
+        if name in ('set', 'del', 'add'): m, mt = s.lvalue(args[0])
         else: m, mt = s.value(args[0], args[1:])
+        if name == 'add' and not is_set(mt): raise Err(line, f"add() needs a set, not {tname(mt)}" + (": use push()" if is_list(mt) else ""))
         if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
+        if name in ('get', 'set') and is_set(mt): raise Err(line, f"a set has no values: use add(), has() and del(), not {name}()")
         cl = s.ctype(mt, line)
         # the map was found first: if it sits in a list that the key or value then grows, it would move
-        if name in ('set', 'del') and indexed(args[0]) and s.changed_by(args[1:], root_name(args[0])):
+        if name in ('set', 'del', 'add') and indexed(args[0]) and s.changed_by(args[1:], root_name(args[0])):
             raise Err(line, f"'{root_name(args[0])}' is changed while its map is being updated: put the value in a variable first")
         key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
         if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
+        if name == 'add': s.emit(f"ox_set_{cl}(&{m}, {key}, true, {line});"); return '', None
         if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
         if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
         if name == 'set':
@@ -2094,8 +2115,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             try: const = p.fold(k)
             except Err: const = None
             if const is not None:
-                if const in seen: raise Err(line, "this key is already in the map literal")
+                if const in seen: raise Err(line, "this value is already in the set literal" if is_set(mt) else "this key is already in the map literal")
                 seen.add(const)
+            if (v is None) != is_set(mt):
+                raise Err(line, f"a set is written {{a, b}}, without ':'" if is_set(mt) else "a map needs a value for each key, as in  {\"a\": 1}")
+            if v is None: v = ('bool', line, 'true')
             key, kt = s.value(k, [v]); s.want(kt, mt.key, line, 'key in the map')
             s.map_set(mt, m, key, v, line, 'value in the map')
 
@@ -2116,7 +2140,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.par and any(e[2] in sc for sc in s.scopes[:s.par[0]]):
                 raise Err(line, f"parallel loop cannot change outer variable '{e[2]}' (only 'sum' variables, with +=)")
             lock = s.reading.get(e[2])
-            if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading its keys; only a value can, as in {e[2]}[key]")
+            if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading " + ("it" if is_set(t) else f"its keys; only a value can, as in {e[2]}[key]"))
             if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
             if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
@@ -2127,6 +2151,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'index':
             # m[k] changes an entry in place, which a loop over the keys of m allows
             a, ta = s.lvalue(e[2], is_map(s.type_of(e[2])))
+            if is_set(ta): raise Err(line, SET_INDEX)
             if ta == 'str': raise Err(line, "a string cannot be changed")
             if is_map(ta):
                 s.check_index(e)
@@ -2321,7 +2346,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return
             if ty is None and e[0] == 'map' and e[2]:   # the first pair gives the type
                 key, val = e[2][0]
-                mt = Map(s.peek_type(key), s.peek_type(val))
+                mt = Set(s.peek_type(key)) if val is None else Map(s.peek_type(key), s.peek_type(val))
                 s.ctype(mt, line)
                 s.own(mt, f"o_{n}", "{0}", line)
                 s.fill_map(mt, f"o_{n}", e)
@@ -2352,7 +2377,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     return
             if ty is None and e[0] == 'array' and e[2] and e[2][0][0] == 'map' and e[2][0][2]:   # a list of maps
                 key, val = e[2][0][2][0]
-                ty = ('list', Map(s.peek_type(key), s.peek_type(val)))
+                ty = ('list', Set(s.peek_type(key)) if val is None else Map(s.peek_type(key), s.peek_type(val)))
                 s.ctype(ty, line)
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
@@ -2585,6 +2610,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             was = s.reading
             held = root_name(seq)   # a loop over a map only needs its set of keys to stay the same
             pairs = first and is_map(t)
+            if pairs and is_set(t): raise Err(line, "a set gives one value: write  for x in s")
             if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # one name gets the keys
             else: data, count, et = *((f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])), t[1]
             if pairs: et = t.val
@@ -2926,6 +2952,7 @@ def load(path, files):
             """A type written in this file, with its own structs renamed. The main file's types are out of sight."""
             if t is None: return None
             if isinstance(t, Several): return Several([kind(x, line) for x in t.items])
+            if is_set(t): return Set(kind(t.key, line))
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, Func): return Func([kind(x, line) for x in t.args], kind(t.ret, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
