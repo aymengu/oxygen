@@ -1,0 +1,39 @@
+struct Bag { items: [int], name: str }
+struct Node { kids: [int], n: int }
+
+fn filter(xs: [int], keep: fn(int) -> bool) -> [int] {
+    var out: [int] = []
+    for x in xs { if keep(x) { out.push(x) } }
+    return out
+}
+fn apply(f: fn() -> int) -> int { return f() }
+fn count(xs: [int]) -> int { return len(xs) }
+fn inside(wanted: [int], b: Bag) -> [int] {
+    // parameters are borrowed again
+    return filter([1, 2, 3, 4], fn(x: int) -> bool { return x in wanted and x in b.items })
+}
+
+fn main() {
+    var wanted = [2, 3]
+    wanted.push(4)
+    let ages = {"ann": 31}
+    let seen = {1, 4}
+    let bag = Bag([4, 3], "b" + "ag")
+    var grid = [[1, 2], [3]]
+    print(filter([1, 2, 3, 4, 5], fn(x: int) -> bool { return x in wanted }))
+    print(filter([1, 2, 3, 4], fn(x: int) -> bool { return x in seen }))
+    print(inside(wanted, bag))
+    print(apply(fn() -> int { return ages["ann"] + count(wanted) + len(bag.name) }))
+    // nested, and a loop over a borrowed list
+    print(apply(fn() -> int {
+        var total = 0
+        for row in grid { total += apply(fn() -> int { return len(row) + len(grid) + wanted[0] }) }
+        return total
+    }))
+    var keys = [3, 1, 2]
+    let rank = [0, 30, 10, 20]
+    sort_by(keys, fn(k: int) -> int { return rank[k] })
+    print(keys)
+    wanted = filter([1, 2, 9], fn(x: int) -> bool { return x in wanted })
+    print(wanted, bag, grid)
+}

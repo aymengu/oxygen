@@ -627,6 +627,7 @@ class Parser:
             if s.peek() != ')': s.need(',')
         ret = s.result_type() if s.eat('->') else None
         s.lambdas[name] = (params, ret, s.block(), line); s.var_params[name] = set()
+        LAMBDA_NAMES[name] = set(names_in(s.lambdas[name][2])) - {p for p, _ in params}
         return ('var', line, name)
 
     def map_literal(s, line):
@@ -736,14 +737,28 @@ def tname(t):
 
 def is_list(t): return isinstance(t, tuple) and t[0] == 'list'
 
+# anonymous function -> the variable names its body mentions, so that nothing it reads is moved away under it
+LAMBDA_NAMES = {}
+
+def is_use(e, name):
+    """True if the variable node e reads 'name': directly, or as an anonymous function that mentions it."""
+    return e[2] == name or 'lambda$' in e[2] and name in LAMBDA_NAMES.get(e[2].split('.')[-1], ())
+
+def names_in(node):
+    if isinstance(node, tuple) and len(node) > 2 and node[0] == 'var':
+        yield node[2]
+        yield from LAMBDA_NAMES.get(node[2], ())
+    if isinstance(node, (tuple, list)):
+        for x in node: yield from names_in(x)
+
 def uses(e, name):
     """How many times the variable 'name' appears anywhere inside e."""
-    if isinstance(e, tuple) and len(e) > 2 and e[0] == 'var' and e[2] == name: return 1
+    if isinstance(e, tuple) and len(e) > 2 and e[0] == 'var': return int(is_use(e, name))
     return sum(uses(x, name) for x in e) if isinstance(e, (tuple, list)) else 0
 
 def mentions(e, name):
     if isinstance(e, tuple):
-        if len(e) > 2 and e[0] == 'var' and e[2] == name: return True
+        if len(e) > 2 and e[0] == 'var': return is_use(e, name)
         return any(mentions(x, name) for x in e)
     return isinstance(e, list) and any(mentions(x, name) for x in e)
 
@@ -1052,18 +1067,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def local(s, n, line=0):
         return s.find(n, (s.scopes, s.caps, s.outer), line)
     def find(s, n, frame, line):
-        """The entry of variable n, or None. A variable from around an anonymous function becomes one of its captures:
-        it is copied when the function is passed, and read-only inside."""
+        """The entry of variable n, or None. A variable from around an anonymous function becomes one of its captures,
+        read-only inside: a plain value is copied when the function is passed, a list or map is borrowed."""
         scopes, caps, outer = frame
         for sc in reversed(scopes):
             if n in sc: return sc[n]
         e = outer and s.find(n, outer, line)
         if not e: return None
         t = e[0]
-        if not isinstance(t, Func) and s.owns(t):
-            raise Err(line, f"an anonymous function cannot use '{n}' from around it, because it holds a list or map: pass it as a parameter")
-        caps[n] = (t, e[2])
-        scopes[0][n] = (t, False, f'o_env->c_{n}')
+        borrowed = not isinstance(t, Func) and s.owns(t)
+        caps[n] = (t, e[2], borrowed)
+        scopes[0][n] = (t, False, f'(*o_env->c_{n})' if borrowed else f'o_env->c_{n}')
         return scopes[0][n]
     def lookup(s, n, line):
         found = s.local(n, line)
@@ -1642,14 +1656,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             proto = proto.replace('(void)', '(const void *o_vp)') if not params else proto.replace('(', '(const void *o_vp, ', 1)
             env = 'E_' + new.replace('.', '$')
             if caps:
-                s.types.append(f"typedef struct {{ {' '.join(f'{s.ctype(t, at)} c_{v};' for v, (t, _) in caps.items())} }} {env};")
+                s.types.append(f"typedef struct {{ {' '.join(f'{s.ctype(t, at)} {chr(42) if ref else str()}c_{v};' for v, (t, _, ref) in caps.items())} }} {env};")
             s.protos.append(proto)
             s.bodies += [proto + ' {', f'const {env} *o_env = o_vp;' if caps else '(void)o_vp;', *code, '}']
             s.closures[key] = cname, env, caps
         cname, env, caps = s.closures[key]
         if not caps: return cname, '0'
         s.n += 1; var = f"t{s.n}"
-        s.emit(f"{env} {var} = {{{', '.join(c for _, c in caps.values())}}};")
+        vals = [f'({s.ctype(t, 0)} *)&({c})' if ref else c for t, c, ref in caps.values()]
+        s.emit(f"{env} {var} = {{{', '.join(vals)}}};")
         return cname, '&' + var
 
     def captured(s, n):
@@ -2307,7 +2322,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading " + ("it" if is_set(t) else f"its keys; only a value can, as in {e[2]}[key]"))
             if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
-            if not mut and e[2] in s.caps: raise Err(line, f"'{e[2]}' cannot change here: an anonymous function gets a copy of it. Return a value instead")
+            if not mut and e[2] in s.caps: raise Err(line, f"'{e[2]}' is read-only inside an anonymous function: return a value instead")
             if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
@@ -2915,7 +2930,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         fn = 'fn_' + f.replace('.', '$')
         if 'lambda$' in f:
             fn, env = s.closure(f, line)
-            if s.par and any(isinstance(ct, Func) for ct, _ in s.captured(f).values()): raise Err(line, "a function value cannot be used inside a parallel loop")
+            if s.par and any(isinstance(ct, Func) for ct, _, _ in s.captured(f).values()): raise Err(line, "a function value cannot be used inside a parallel loop")
             item = f"{env}, {item}"
         s.emit(f"if ({count} > 1) {{")
         s.emit(f"int64_t {n} = {count};")
