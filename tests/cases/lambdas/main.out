@@ -1,0 +1,9 @@
+[2, 4, 6]
+["a!", "b!"]
+<x>
+<y>
+[Person("al", 25), Person("bo", 40)]
+al
+["a", "bb", "ccc"]
+11 25
+exit 0
