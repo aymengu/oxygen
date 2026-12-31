@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.6 out of 10 for general use by other coders. Updated 2027-01-01: programs can now read and write JSON with `import "json"`, and reading text from variables and fields got much faster. The biggest blockers are: no license (so others have no permission to use it yet), no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.8 out of 10 for general use by other coders. Updated 2027-01-01: programs can now read and write JSON with `import "json"`, reading text from variables and fields got much faster, and there is now a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -603,7 +603,7 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 58% (41/70)**
+**Overall: 60% (42/70)**
 
 | Area | Done |
 |---|---|
@@ -612,7 +612,7 @@ What is left before Oxygen is a stable language that other coders can rely on.
 | Standard library | 66% (10/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
-| Platforms and release | 10% (1/10) |
+| Platforms and release | 20% (2/10) |
 <!-- /progress -->
 
 The percentage counts ticked tasks. It is not a measure of effort, and the open tasks are mostly much bigger than the finished ones, so it looks closer to done than it is.
@@ -689,14 +689,17 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] `parallel for` on several cores with zig ([#39](../../issues/39))
 - [ ] Fast compiling of large programs, measured (reuse of unchanged files)
 
-### Platforms and release · 10% (1/10)
+### Platforms and release · 20% (2/10)
 - [x] Builds and passes tests on Linux
 - [ ] Tests pass on Windows
 - [ ] Tests pass on macOS
 - [ ] Automatic tests running on every change ([#60](../../issues/60))
 - [ ] Window UI beyond Windows
-- [ ] A license, so others are allowed to use it
+- [x] A license, so others are allowed to use it
 - [ ] Install without cloning the repository or setting up Python
 - [ ] Tutorial and library reference
 - [ ] Version numbers, a change log and a promise about breaking changes
 - [ ] Programs written by people outside the project, and their problems fixed
+
+## License
+Oxygen is under the [Apache License 2.0 with LLVM Exceptions](LICENSE) (`Apache-2.0 WITH LLVM-exception`), Copyright 2026-2027 aymeng and contributors. You may use, change and share it, also commercially, and it includes a patent grant. The exception covers the parts of Oxygen that are copied into the programs it builds: you do not have to add its license or notices to your own programs.
