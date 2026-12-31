@@ -1,0 +1,28 @@
+struct P { n: str }
+
+fn find_name(id: int) -> Option[str] {
+    if id == 1 { return Some("an" + "n") }
+    return None
+}
+
+fn half(n: int) -> Result[int, str] {
+    if n % 2 == 0 { return Ok(n / 2) }
+    return Err("odd")
+}
+
+fn main() {
+    var xs: [int] = [3, 1, 2]
+    print(sorted(xs), reversed(xs), xs)
+    let fixed = [5, 4]
+    print(fixed.sorted(), fixed)
+    let words = "b c a".split(" ")
+    print(words.sorted().join(""), reversed(words), words)
+    print(find_name(1).unwrap_or("?"), unwrap_or(find_name(2), "?" + "!"))
+    print(half(8).unwrap_or(0), half(7).unwrap_or(-1))
+    let f: Option[float] = None
+    print(f.unwrap_or(2))
+    let p: Option[P] = Some(P("z" + "z"))
+    var total = ""
+    for i in 0..200 { total = find_name(i % 2).unwrap_or(total) }
+    print(total, p.unwrap_or(P("none")))
+}
