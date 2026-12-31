@@ -200,6 +200,8 @@ class Parser:
             hint = ": use '==' to compare; '=' assigns" if v == '{' and s.peek() == '=' else ''
             if v == '=' and s.peek() in ('[', '<'): hint = ': a list type is written [int]'
             if v == ')' and s.peek() == ',': hint = ': there are no tuples; use a struct'
+            if v in (',', ')') and s.peek() == 'if': hint = ': to choose a value write  if x > 0 { 1 } else { 2 }'
+            if s.peek() == '?': hint = ": there is no '?'; write  if x > 0 { 1 } else { 2 }"
             if s.peek() == 'as' and v != 'as': hint = ": there is no 'as': write float(x) or int(x)"
             raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
     def name(s):
@@ -261,7 +263,8 @@ class Parser:
                 s.need('{'); s.skip(); fields = []
                 while not s.eat('}'):
                     f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
-                if n in structs or n in s.templates or not fields: raise Err(line, f"struct '{n}' is empty or defined twice")
+                if n in structs or n in s.templates: raise Err(line, f"struct '{n}' is defined twice")
+                if not fields: raise Err(line, f"struct '{n}' is empty: it needs at least one field")
                 have = [f for f, _ in fields]
                 for f in have:
                     if have.count(f) > 1: raise Err(line, f"struct '{n}' has the field '{f}' twice")
@@ -282,7 +285,8 @@ class Parser:
                             types.append(s.type())
                             if s.peek() != ')': s.need(',')
                     variants.append((v, types)); s.eat(','); s.skip()
-                if n in s.enums or n in s.enum_templates or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
+                if n in s.enums or n in s.enum_templates: raise Err(line, f"enum '{n}' is defined twice")
+                if not variants: raise Err(line, f"enum '{n}' is empty: it needs at least one variant")
                 if names: s.enum_templates[n] = (names, variants, line)
                 else: s.enums[n] = (variants, line)
             elif s.eat('extern'):   # a C function:  extern "math.h" fn hypot(x: float, y: float) -> float
@@ -3053,6 +3057,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for tag, (v, types) in enumerate(variants):
                 if v in PRIM or v in RESERVED or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
                     raise Err(line, f"'{v}' is already taken")
+                if n in types: raise Err(line, f"'{v}': an enum can hold itself only through a list, as in  {v}([{n}])")
                 if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
                     raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
