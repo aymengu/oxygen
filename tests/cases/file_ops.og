@@ -1,0 +1,21 @@
+// append_file, make_dir, remove_file and rename_file. The run leaves nothing behind.
+fn main() {
+    let dir = "tests/cases/file_ops.tmp"
+    print(make_dir(dir), make_dir(dir), is_dir(dir))
+    print(make_dir(dir + "/a/b"))          // the folder above is missing
+    let log = dir + "/log.txt"
+    append_file(log, "one\n")              // creates it
+    append_file(log, "two\n")
+    write(read_file(log))
+    print(make_dir(log))                   // a file is in the way
+    let moved = dir + "/old.txt"
+    write_file(moved, "stale")
+    print(rename_file(log, moved))         // replaces the old file
+    print(is_file(log), read_file(moved).split("\n"))
+    print(rename_file(log, moved))         // nothing to rename
+    print(remove_file(dir))                // not a file
+    print(remove_file(moved), remove_file(moved), list_dir(dir))
+    // tidy up: remove_file does not remove folders
+    print(rmdir(dir))
+}
+extern "unistd.h" fn rmdir(path: str) -> int
