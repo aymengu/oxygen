@@ -594,7 +594,7 @@ class Gen:
         elif t in s.structs:
             fields, l = s.structs[t]; name = 's_' + re.sub(r'[^\w$]+', '$', t); body, size = '', 0
             for f, ft in fields:
-                if is_map(ft): raise Err(l, "a map cannot be a struct field yet")
+                if is_map(ft) and (ft.val == t or t in s.inside(ft.val)): raise Err(l, "a struct cannot hold itself through a map yet: use a list")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         elif t in s.enums:
             variants, l = s.enums[t]; name = 'e_' + t.replace('.', '$')
@@ -1246,7 +1246,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
             elif (name in s.structs or name in s.variants) and i < len(hints) and s.owns(hints[i]):
-                if is_list(hints[i]) and a[0] in ('array', 'repeat'): vals.append((s.new_list(hints[i], a, line), hints[i]))
+                if is_map(hints[i]) and a[0] == 'map':
+                    s.n += 1; r = f"t{s.n}"
+                    s.own(hints[i], r, "{0}", line); s.fill_map(hints[i], r, a)
+                    vals.append((r, hints[i]))
+                elif is_list(hints[i]) and a[0] in ('array', 'repeat'): vals.append((s.new_list(hints[i], a, line), hints[i]))
                 else:
                     c, t = s.expr(a)
                     if not s.fresh(a) and s.owns(t): s.no_copy(t, line)
@@ -1581,10 +1585,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
-            a, ta = s.lvalue(e[2]); return f"{a}.f_{e[3]}", s.field(ta, e[3], line)
+            a, ta = s.lvalue(e[2], inside); return f"{a}.f_{e[3]}", s.field(ta, e[3], line)
         if k == 'index':
             # m[k] changes an entry in place, which a loop over the keys of m allows
-            a, ta = s.lvalue(e[2], e[2][0] == 'var' and is_map(s.lookup(e[2][2], line)[0]))
+            a, ta = s.lvalue(e[2], is_map(s.type_of(e[2])))
             if ta == 'str': raise Err(line, "a string cannot be changed")
             if is_map(ta):
                 s.check_index(e)
@@ -1599,6 +1603,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             j = s.temp('int', f"ox_idx({i}, {ta[2]}, {line})", line)
             return f"{a}.v[{j}]", ta[1]
         raise Err(line, "cannot assign to this")
+
+    def type_of(s, e):
+        """The type of a variable, field or item, found without emitting code; None for anything else."""
+        if e[0] == 'var': return s.lookup(e[2], e[1])[0]
+        if e[0] == 'field':
+            t = s.type_of(e[2])
+            return dict(s.structs[t][0]).get(e[3]) if isinstance(t, str) and t in s.structs else None
+        if e[0] == 'index':
+            t = s.type_of(e[2])
+            return t.val if is_map(t) else t[1] if isinstance(t, tuple) else None
 
     def map_at(s, m, t, e, line):
         """The entry number of m[key], for maps whose values cannot be copied out with get()."""
@@ -1735,8 +1749,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
                 # m[k] += x on a number: find the entry once, then change it where it is
-                if (target[0] == 'index' and target[2][0] == 'var' and plain(e) and is_map(s.lookup(target[2][2], line)[0])
-                        and s.lookup(target[2][2], line)[0].val in ('int', 'float')):
+                held = s.type_of(target[2]) if target[0] == 'index' else None
+                if plain(e) and is_map(held) and held.val in ('int', 'float'):
                     l, lt = s.lvalue(target)
                     s.scopes[-1]['%old'] = (lt, False, l)
                     v, t = s.expr(('bin', line, op, ('var', line, '%old'), e)); del s.scopes[-1]['%old']
@@ -1745,8 +1759,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     return
                 e = ('bin', line, op, target, e)
             # m[k] = v adds or replaces, like set(). While a loop is reading the keys of m, it only replaces.
-            if (not op and target[0] == 'index' and target[2][0] == 'var' and is_map(s.lookup(target[2][2], line)[0])
-                    and s.reading.get(target[2][2]) != 'keys'):
+            if (not op and target[0] == 'index' and is_map(s.type_of(target[2]))
+                    and s.reading.get(root_name(target[2])) != 'keys'):
                 s.map_call('set', line, [target[2], target[3], e])
                 return
             # left = Bin(op, [left, right]): the old value moves into the new one that replaces it

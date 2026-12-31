@@ -1,0 +1,39 @@
+struct Bank { owners: {str: int}, log: [str], count: int }
+struct Index { words: {str: [int]} }
+
+fn deposit(var b: Bank, who: str, n: int) {
+    b.owners[who] = b.owners.get(who, 0) + n
+    b.count += 1
+    push(b.log, who + " " + str(n))
+}
+fn make() -> Bank { return Bank({"zed" + str(1): 5}, [], 0) }
+
+fn main() {
+    var b = Bank({}, [], 0)
+    deposit(b, "a" + str(1), 10)
+    deposit(b, "bo", 5)
+    deposit(b, "a1", 1)
+    b.owners["bo"] += 100
+    set(b.owners, "cy", get(b.owners, "cy", 0) + 2)
+    del(b.owners, "nobody")
+    print(b.owners, len(b.owners), has(b.owners, "bo"), "a1" in b.owners)
+    for k in b.owners { b.owners[k] *= 2 }
+    for k, v in b.owners { print(k, v) }
+    print(b)
+    print(make(), b.owners.keys())
+
+    var banks: [Bank] = []
+    push(banks, make())
+    push(banks, Bank({"bo": 1}, [], 0))
+    banks[1].owners["bo"] += 1
+    banks[0].owners["new"] = 3
+    print(banks[0].owners, banks[1].owners["bo"])
+
+    var ix = Index({})
+    ix.words["x"] = [1]
+    push(ix.words["x"], 2)
+    set(ix.words, "y", [3])
+    for w, at in ix.words { print(w, at) }
+    ix = Index({"n": []})
+    print(ix)
+}
