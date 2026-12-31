@@ -1,0 +1,6 @@
+fn main() {
+    let xs = [0, 7, -7, 10, -10, 9223372036854775807, -9223372036854775807 - 1]
+    for x in xs { print(x, str(x), f"<{x}>") }
+    print(xs)
+    write(-1, 2); print("")
+}
