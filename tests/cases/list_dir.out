@@ -1,0 +1,9 @@
+[".hidden", "a.og", "b.txt", "sub"]
+.hidden true false
+a.og true false
+b.txt true false
+sub false true
+true false false false
+[".HIDDEN", "A.OG", "B.TXT", "SUB"] 1
+panic: cannot open folder (line 21)
+exit 101
