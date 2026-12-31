@@ -3,7 +3,9 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: a variable can now hold one of your functions (see [Passing functions](#passing-functions)); they still cannot be kept in structs, lists or maps, so the score stays. Also missing: networking of its own, a package manager and a language server; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.4 out of 10 for general use by other coders. Updated 2027-01-01: searching lists now works for any comparable value, several error messages say what to write, and there are now dates and text by character. These are small gains, so the score moves only from 5.3. The biggest blockers are unchanged: no license (so others have no permission to use it yet), no package manager or language server, no JSON or networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+
+Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -71,7 +73,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key). Lists and arrays of any comparable type work, structs, enums and lists included: `Point(1, 2) in path`
 - One statement per line, or separate them with `;`. After the `}` of an `if`, loop or `match` the next one may follow directly
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 - `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
@@ -290,6 +292,16 @@ When functions have type errors, one run reports the first one in each function,
 
 ## Environment variables
 `env("HOME")` returns the value of an environment variable, or `""` when it is not set (also when it is set to nothing). Names of 256 bytes or more give `""`. Your own function called `env` is used instead. On Windows, a value with characters outside the system code page may not come through unchanged.
+
+## Text by character
+`len` and `s[i]` count bytes. `chars(s)` gives the characters as a `[str]`, so `len(chars("né"))` is 2 and `chars("né")[1]` is `"é"`. It builds a new list each time, so keep it in a variable when indexing in a loop, and use `for c in s` just to walk the text. A character here is one Unicode code point: an accent typed as a separate mark counts on its own.
+
+## Dates
+`unix_time()` is the current time as whole seconds since 1970. `format_time(t, pattern)` writes such a time in the local time zone, using `%Y` year, `%m` month, `%d` day, `%H` hour (0 to 23), `%M` minute, `%S` second and `%%` for a percent sign:
+
+    print(format_time(unix_time(), "%Y-%m-%d %H:%M"))
+
+Any other `%` code is a panic. There is no date parsing or date arithmetic yet beyond adding seconds. Set the `TZ` environment variable before starting a program to change its time zone on Linux and macOS.
 
 ## Time
 `time_ms()` returns milliseconds from a clock that never goes backwards. Only differences mean anything: `let start = time_ms()`, then `time_ms() - start`.
@@ -564,13 +576,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 54% (38/70)**
+**Overall: 57% (40/70)**
 
 | Area | Done |
 |---|---|
-| Core language | 75% (15/20) |
+| Core language | 80% (16/20) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 53% (8/15) |
+| Standard library | 60% (9/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -580,7 +592,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 
 **Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
 
-### Core language · 75% (15/20)
+### Core language · 80% (16/20)
 - [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
 - [x] Structs, fixed arrays, lists and maps
 - [x] Enums with values, and `match` that must cover every case
@@ -600,7 +612,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Storing functions in variables, structs and lists
 - [ ] A way for different types to share behaviour (traits or interfaces)
 - [ ] Public and private names in modules
-- [ ] Text by character: length and indexing (`len` counts bytes today)
+- [x] Text by character: length and indexing, with `chars(s)`
 
 ### Safety and correctness · 50% (4/8)
 - [x] Index, overflow, divide-by-zero and shift checks
@@ -612,7 +624,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 53% (8/15)
+### Standard library · 60% (9/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
@@ -622,7 +634,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Folders, paths and reading large files in pieces
 - [ ] Binary data
 - [x] Sets
-- [ ] Dates and clock time
+- [x] Dates and clock time
 - [x] Reading environment variables
 - [x] Running other programs
 - [ ] JSON
