@@ -840,6 +840,8 @@ class Gen:
         s.ui = s.fs = s.proc = False
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
+        s.outer, s.caps = None, {}   # while an anonymous function is compiled: the frame around it, and what it used from there
+        s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
         s.unpacking = None   # the one expression that may give several values
         s.items = {}   # 'for' item -> the list it comes from, for error messages
         s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
@@ -854,8 +856,8 @@ class Gen:
         if isinstance(t, Func):
             args = ', '.join(f"const {s.ctype(a, line)} *" if s.byref(a, line) else s.ctype(a, line) for a in t.args) or 'void'
             ret = s.ctype(t.ret, line); name = f"F{len(s.done)}"
-            s.types.append(f"typedef {ret} (*{name})({args});")
-            s.done[t], s.sizes[t] = name, 8
+            s.types.append(f"typedef struct {{ {ret} (*f)({', '.join(['const void *'] + ([args] if t.args else []))}); const void *e; }} {name};")
+            s.done[t], s.sizes[t] = name, 16
             return name
         if t in s.handles:   # a pointer (or other handle) of a C library
             header, spelled, _ = s.handles[t]
@@ -1047,9 +1049,25 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         owned: val already carries the references (a new string, a function result or a popped value)."""
         s.own(t, name, val, line)
         if not owned: s.retain(t, name, line)
-    def lookup(s, n, line):
-        for sc in reversed(s.scopes):
+    def local(s, n, line=0):
+        return s.find(n, (s.scopes, s.caps, s.outer), line)
+    def find(s, n, frame, line):
+        """The entry of variable n, or None. A variable from around an anonymous function becomes one of its captures:
+        it is copied when the function is passed, and read-only inside."""
+        scopes, caps, outer = frame
+        for sc in reversed(scopes):
             if n in sc: return sc[n]
+        e = outer and s.find(n, outer, line)
+        if not e: return None
+        t = e[0]
+        if not isinstance(t, Func) and s.owns(t):
+            raise Err(line, f"an anonymous function cannot use '{n}' from around it, because it holds a list or map: pass it as a parameter")
+        caps[n] = (t, e[2])
+        scopes[0][n] = (t, False, f'o_env->c_{n}')
+        return scopes[0][n]
+    def lookup(s, n, line):
+        found = s.local(n, line)
+        if found: return found
         if n in s.consts: return s.constant(n)
         if n in s.views: raise Err(line, f"'{n}' is an imported file and has no such constant (to call a function, add '()')")
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
@@ -1072,7 +1090,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return t, False, repr(v) if t == 'float' else v
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64
-    def byref(s, t, line): return s.owns(t) or s.big(t, line)
+    def byref(s, t, line): return not isinstance(t, Func) and (s.owns(t) or s.big(t, line))
     def declare(s, n, t, mut, line, ref=False):
         if n in s.variants or s.prefix + n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
@@ -1262,6 +1280,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 elif {ta, tb} == {'int', 'str'} and any(x[0] == 'index' and s.type_of(x[2]) == 'str' for x in (e[3], e[4])):
                     hint = ': s[i] is a byte number; for one character write s[i..i+1]'
                 raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}" + hint)
+            if isinstance(ta, Func): raise Err(line, "functions cannot be compared")
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
                 if op in ('&', '|', '^'): return s.temp(ta, f"{a} {op} {b}", line), ta
@@ -1572,7 +1591,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """An argument for a parameter of function type: your own function's name, or such a parameter passed on."""
         n = key_name(a)
         if n is None: raise Err(line, f"pass the name of a function here, one of type {want}")
-        if any(n in sc for sc in s.scopes): return s.expr(a)
+        if s.local(n, line): return s.expr(a)
         full = n if '.' in n else s.prefix + n
         if full not in s.fns: raise Err(line, f"'{n}' is not one of your functions: pass the name of one of type {want}" + did_you_mean(n, s.fns))
         params, ret = s.fns[full][0], s.fns[full][1]
@@ -1580,7 +1599,62 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.var_params[full]: raise Err(line, f"'{n}' has a 'var' parameter, so it cannot be passed as a function value")
         if isinstance(ret, Several) or any(isinstance(t, Func) for _, t in params):
             raise Err(line, f"'{n}' returns several values or takes a function, so it cannot be passed as a function value")
-        return 'fn_' + full.replace('.', '$'), Func([t for _, t in params], ret)
+        t = Func([t for _, t in params], ret)
+        if 'lambda$' in full: fn, env = s.closure(full, line)
+        else: fn, env = s.thunk(full, line), '0'
+        return f"(({s.ctype(t, line)}){{{fn}, {env}}})", t
+
+    def thunk(s, n, line):
+        """A named function passed as a value takes the unused captures pointer like any other function value."""
+        name = 'th_' + n.replace('.', '$')
+        if n not in s.thunks:
+            params, ret = s.fns[n][0], s.fns[n][1]
+            ps = ''.join(f", const {s.ctype(t, line)} *a{i}" if s.byref(t, line) else f", {s.ctype(t, line)} a{i}" for i, (_, t) in enumerate(params))
+            call = f"fn_{n.replace('.', '$')}({', '.join(f'a{i}' for i in range(len(params)))})"
+            s.thunks[n] = f"static {s.ctype(ret, line)} {name}(const void *e{ps}) {{ (void)e; {'' if ret is None else 'return '}{call}; }}"
+        return name
+
+    def closure(s, n, line):
+        """Compiles the anonymous function n for the function being compiled now, which decides the types of the
+        variables it uses. Returns its C name and, at this spot, a pointer to their values (or 0)."""
+        key = (n, s.frame)
+        if key not in s.closures:
+            params, ret, body, at = s.fns[n]
+            new = f"{n}$${len(s.closures) + 1}"
+            s.fns[new], s.var_params[new] = s.fns[n], set()
+            cname = 'fn_' + new.replace('.', '$')
+            saved = s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame
+            s.outer = (s.scopes, s.caps, s.outer)
+            s.out, s.scopes, s.caps, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading = [], [{}], {}, ret, 0, None, None, {}, {}
+            s.frame = len(s.closures) + 1
+            s.closures[key] = None
+            try:
+                for p, t in params: s.declare(p, t, False, at, s.byref(t, at))
+                s.block(body)
+                if ret is not None:
+                    if not returns(body, s.builtin('exit')):
+                        raise Err(at, "this anonymous function does not return a value on every path" + (": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''))
+                    s.emit('ox_die("unreachable", 0);')
+                code, caps = s.out, s.caps
+            finally:
+                s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame = saved
+            proto = s.prototype(new)
+            proto = proto.replace('(void)', '(const void *o_vp)') if not params else proto.replace('(', '(const void *o_vp, ', 1)
+            env = 'E_' + new.replace('.', '$')
+            if caps:
+                s.types.append(f"typedef struct {{ {' '.join(f'{s.ctype(t, at)} c_{v};' for v, (t, _) in caps.items())} }} {env};")
+            s.protos.append(proto)
+            s.bodies += [proto + ' {', f'const {env} *o_env = o_vp;' if caps else '(void)o_vp;', *code, '}']
+            s.closures[key] = cname, env, caps
+        cname, env, caps = s.closures[key]
+        if not caps: return cname, '0'
+        s.n += 1; var = f"t{s.n}"
+        s.emit(f"{env} {var} = {{{', '.join(c for _, c in caps.values())}}};")
+        return cname, '&' + var
+
+    def captured(s, n):
+        """The variables that the anonymous function n used, as compiled for the current function."""
+        return s.closures[n, s.frame][2] if (n, s.frame) in s.closures else {}
 
     def call_value(s, c, t, name, args, line):
         if s.par: raise Err(line, f"'{name}' is a function value, which cannot be called inside a parallel loop")
@@ -1591,7 +1665,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             else: v, vt = s.value(a, args[i+1:], want)
             s.want(vt, want, line, f"value {i + 1} of '{name}'")
             vals.append('&' + v if s.byref(vt, line) else v)
-        out = f"{c}({', '.join(vals)})"
+        out = f"{c}.f({', '.join([c + '.e', *vals])})"
         if t.ret is None: s.emit(out + ';'); return '', None
         if s.owns(t.ret):
             s.n += 1; r = f"t{s.n}"
@@ -1711,8 +1785,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def call(s, e, want=None):
         _, line, name, args = e
-        for sc in reversed(s.scopes):
-            if name in sc and isinstance(sc[name][0], Func): return s.call_value(sc[name][2], sc[name][0], name, args, line)
+        found = s.local(name, line)
+        if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -1841,6 +1915,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
                 vals.append((s.new_list(hints[i], a, line), hints[i]))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
+        for a in e[3]:   # a captured value must not change while the call holds its copy
+            if a[0] == 'var' and 'lambda$' in a[2]:
+                for v in s.captured(a[2]):
+                    direct = any(root_name(b) == v for i, b in enumerate(e[3]) if i in s.var_params.get(name, ()))
+                    if direct or s.changed_by(e[3], v): raise Err(line, f"'{v}' is used by the anonymous function, so this call cannot also change it")
         if params is None and name in ('min', 'max', 'pow') and s.builtin(name) and any(t == 'float' for _, t in vals):
             vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
@@ -2228,6 +2307,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading " + ("it" if is_set(t) else f"its keys; only a value can, as in {e[2]}[key]"))
             if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
+            if not mut and e[2] in s.caps: raise Err(line, f"'{e[2]}' cannot change here: an anonymous function gets a copy of it. Return a value instead")
             if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
@@ -2386,7 +2466,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return 'int' if a == b == 'int' else None
         if k == 'var':
             if e[2] in env: return env[e[2]]
-            return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants and not s.generic_variant(e[2]) else None)
+            found = s.local(e[2], e[1])
+            return found[0] if found else (s.variants[e[2]][0] if e[2] in s.variants and not s.generic_variant(e[2]) else None)
         if k == 'field':
             t = s.evident(e[2], env)
             return dict(s.structs[t][0]).get(e[3]) if isinstance(t, str) and t in s.structs else None
@@ -2536,7 +2617,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.scopes.pop(); s.emit("}")
         elif k == 'assign':
             _, _, target, op, e = st
-            if not op and target[0] == 'var' and target[2] not in s.consts and not any(target[2] in sc for sc in s.scopes):
+            if not op and target[0] == 'var' and target[2] not in s.consts and not s.local(target[2], line):
                 near = did_you_mean(target[2], [v for sc in s.scopes for v in sc])
                 raise Err(line, f"unknown variable '{target[2]}'" + (near or f": declare a new one with  var {target[2]} = ..."))
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
@@ -2831,10 +2912,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.n += 1; k, old, i, n = (f"{x}{s.n}" for x in ('keys', 'old', 'i', 'n'))
         item = f"{'&' if s.byref(t[1], line) else ''}{data}[{i}]"
         ck = PRIM[key]
+        fn = 'fn_' + f.replace('.', '$')
+        if 'lambda$' in f:
+            fn, env = s.closure(f, line)
+            if s.par and any(isinstance(ct, Func) for ct, _ in s.captured(f).values()): raise Err(line, "a function value cannot be used inside a parallel loop")
+            item = f"{env}, {item}"
         s.emit(f"if ({count} > 1) {{")
         s.emit(f"int64_t {n} = {count};")
         s.emit(f"ox_key_{ck} *{k} = ox_list_alloc({n}, sizeof *{k}, {line});")
-        s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{ {k}[{i}].key = fn_{f.replace('.', '$')}({item}); {k}[{i}].at = {i}; }}")
+        s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{ {k}[{i}].key = {fn}({item}); {k}[{i}].at = {i}; }}")
         s.emit(f"ox_sort_by_{ck}({k}, {n});")
         s.emit(f"__typeof__(*{data}) *{old} = ox_list_alloc({n}, sizeof *{old}, {line});")
         s.emit(f"memcpy({old}, {data}, (size_t){n} * sizeof *{old});")
@@ -2929,7 +3015,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for n, (_, _, _, line) in s.fns.items():
             if n in RESERVED: raise Err(line, f"'{n}' is a built-in")
         everything = s.everything = s.fns, s.structs, s.enums, s.variants, s.consts
-        s.queue = [(n, s.prototype(n), None, []) for n in s.fns if n not in s.generics]
+        s.queue = [(n, s.prototype(n), None, []) for n in s.fns if n not in s.generics and 'lambda$' not in n]
         if not testing:
             if 'main' not in s.fns: raise Err(1, "missing fn main()")
             if s.fns['main'][0] or s.fns['main'][1] or 'main' in s.generics: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
@@ -2942,6 +3028,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             n, proto, context, types = s.queue[at]; at += 1; protos.append(proto)
             params, ret, body, line = everything[0][n]
             s.ret, s.scopes = ret, [{}]
+            s.outer, s.caps, s.frame = None, {}, -at   # a new frame for each function
             s.loops, s.par, s.unpacking, s.items, s.reading = 0, None, None, {}, {}   # an error may have left these set
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
@@ -2969,7 +3056,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.emit("ox_die(\"unreachable\", 0);")
                 s.emit("}")
             except Err as x:
-                if 'lambda$' in n and x.msg.startswith('unknown variable'): x.msg += ": an anonymous function cannot use the variables around it, so pass the value as a parameter"
                 errors.setdefault((x.line, x.msg), Err(x.line, f"{x.msg} ({context})") if context else x)
                 s.done = {t: c for t, c in s.done.items() if c is not None}   # types cut off halfway
             except Exception:
@@ -2984,7 +3070,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include "{h}"' if os.path.isfile(os.path.join(s.folder, h)) else f'#include <{h}>' for h in s.includes)]
         run = "fn_main();"
         if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
-        return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos), *s.out,
+        return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos + s.protos), *s.thunks.values(), *s.out, *s.bodies,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + run + " return 0; }", ''])
 
 def qualify(node, prefix, local, kind):
