@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3 out of 10 for general use by other coders. Updated 2026-12-31.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -373,3 +373,96 @@ A variable passed to a `var` parameter cannot also appear in another argument of
     python tests/run.py     # cases, plus snake games on Linux/macOS
     python tests/lang.py    # lists and var parameters (needs gcc with sanitizers)
     python tests/fuzz.py    # damaged sources must give errors, not crashes
+
+## Roadmap to 1.0
+What is left before Oxygen is a stable language that other coders can rely on.
+
+<!-- progress -->
+**Overall: 34% (21/61)**
+
+| Area | Done |
+|---|---|
+| Core language | 56% (9/16) |
+| Safety and correctness | 50% (4/8) |
+| Standard library | 18% (2/11) |
+| Tools | 30% (3/10) |
+| Speed | 33% (2/6) |
+| Platforms and release | 10% (1/10) |
+<!-- /progress -->
+
+The percentage counts ticked tasks. It is not a measure of effort, and the open tasks are mostly much bigger than the finished ones, so it looks closer to done than it is.
+
+**Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
+
+### Core language · 56% (9/16)
+- [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
+- [x] Structs, fixed arrays, lists and maps
+- [x] Enums with values, and `match` that must cover every case
+- [x] Strings, slices and f-strings
+- [x] Several return values
+- [x] Imports across files
+- [x] Passing named functions as parameters
+- [x] Generic functions
+- [x] Generic structs
+- [ ] Generic enums, such as `Option[T]` and `Result[T]`
+- [ ] A standard way to return and pass on errors, instead of only a panic
+- [ ] Anonymous functions and closures
+- [ ] Storing functions in variables, structs and lists
+- [ ] A way for different types to share behaviour (traits or interfaces)
+- [ ] Public and private names in modules
+- [ ] Text by character: length and indexing (`len` counts bytes today)
+
+### Safety and correctness · 50% (4/8)
+- [x] Index, overflow, divide-by-zero and shift checks
+- [x] Lists and maps freed without a garbage collector, with copy and move rules
+- [x] Sanitizer tests for lists and `var` parameters
+- [x] Fuzzer: damaged source gives an error, not a compiler crash
+- [ ] Fuzzer that runs valid random programs under sanitizers
+- [ ] Type check generic code that is never used
+- [ ] A written language specification
+- [ ] A review of the ownership rules against that specification
+
+### Standard library · 18% (2/11)
+- [x] Math, sorting and common string functions
+- [x] Reading and writing whole files, command-line arguments, input
+- [ ] Calls into C
+- [ ] Folders, paths and reading large files in pieces
+- [ ] Binary data
+- [ ] Sets
+- [ ] Dates and clock time
+- [ ] Running other programs and reading environment variables
+- [ ] JSON
+- [ ] Networking
+- [ ] General threads, beyond `parallel for`
+
+### Tools · 30% (3/10)
+- [x] `run`, `build` and `check` commands
+- [x] Errors with the file, line and a hint
+- [x] VS Code syntax highlighting
+- [ ] Errors with the column
+- [ ] Several errors in one run
+- [ ] Code formatter
+- [ ] `oxy test` for users' own tests
+- [ ] Debugging that steps through `.og` lines
+- [ ] Language server: completion and errors while typing
+- [ ] Package manager
+
+### Speed · 33% (2/6)
+- [x] Native executables through a C compiler
+- [x] Benchmarks against C, C++, Rust and Python
+- [ ] Every benchmark within 10% of C ([#76](../../issues/76))
+- [ ] Maps as fast as C++ ([#96](../../issues/96))
+- [ ] `parallel for` on several cores with zig ([#39](../../issues/39))
+- [ ] Fast compiling of large programs, measured (reuse of unchanged files)
+
+### Platforms and release · 10% (1/10)
+- [x] Builds and passes tests on Linux
+- [ ] Tests pass on Windows
+- [ ] Tests pass on macOS
+- [ ] Automatic tests running on every change ([#60](../../issues/60))
+- [ ] Window UI beyond Windows
+- [ ] A license, so others are allowed to use it
+- [ ] Install without cloning the repository or setting up Python
+- [ ] Tutorial and library reference
+- [ ] Version numbers, a change log and a promise about breaking changes
+- [ ] Programs written by people outside the project, and their problems fixed
