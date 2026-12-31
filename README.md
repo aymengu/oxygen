@@ -59,7 +59,17 @@ Slicing a list or an array gives a new list, so changing one does not change the
     q, r = divmod(q, 2)          // or into existing variables
     let _, rest = divmod(9, 2)   // _ skips a value
 
-The values can be ints, floats, bools, strs, and structs and enums without lists. The caller has to take them apart: they cannot be stored or passed on as one value, except by `return divmod(a, b)` in a function with the same return types. There is no extra run-time cost beyond returning a struct.
+The values can be of any type a function can return, lists and maps included:
+
+    fn evens(n: int) -> ([int], int) {
+        var out: [int] = []
+        for i in 0..n { if i % 2 == 0 { out.push(i) } }
+        return out, len(out)
+    }
+
+    let xs, count = evens(10)
+
+A local list or map is moved out, not copied, so returning the same one twice is an error. The other values are worked out first, which is why `len(out)` can follow `out`. A parameter cannot be returned: use `copy(x)`. The caller has to take them apart: they cannot be stored or passed on as one value, except by `return divmod(a, b)` in a function with the same return types. There is no extra run-time cost beyond returning a struct.
 
 ## Method calls
 `x.f(a, b)` is the same as `f(x, a, b)`, for your own functions and for built-ins, so calls can be chained:

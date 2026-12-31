@@ -1,0 +1,56 @@
+struct Bag { items: [str] }
+
+fn evens(n: int) -> ([int], int) {
+    var out: [int] = []
+    for i in 0..n {
+        if i % 2 == 0 { out.push(i) }
+    }
+    return out, len(out)
+}
+
+fn split_words(line: str) -> ([str], {str: int}, str) {
+    var words = split(line, " ")
+    var count: {str: int} = {}
+    for w in words { count[w] = get(count, w, 0) + 1 }
+    return words, count, words[0]
+}
+
+fn pair(n: int) -> (Bag, [[int]]) {
+    var names = ["a" + str(n)]
+    return Bag(names), [[n; 2]]
+}
+
+fn again(n: int) -> ([int], int) { return evens(n) }
+
+fn built() -> (int, [int]) {
+    var xs = [1, 2]
+    return 7, xs
+}
+
+fn main() {
+    let xs, n = evens(7)
+    print(xs, n)
+
+    var words, count, first = split_words("b a b")
+    words.push(first)
+    print(words, count, first)
+
+    var ys: [int] = [99]
+    var m = 0
+    for i in 0..3 {
+        ys, m = again(i * 4)
+    }
+    print(ys, m)
+
+    words, _, first = split_words("z y")
+    print(words, first)
+
+    let bag, grid = pair(5)
+    print(bag, grid)
+    let _, only = evens(3)
+    print(only)
+    evens(4)
+    split_words("q")
+    let k, zs = built()
+    print(k, zs)
+}
