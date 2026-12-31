@@ -561,6 +561,11 @@ def runtime_sized(e):
     if e[0] == 'repeat': return not isinstance(e[3], int) or runtime_sized(e[2])
     return e[0] == 'array' and any(runtime_sized(x) for x in e[2])
 
+def jagged(e):
+    """Rows of different lengths, as in [[1, 2], [3]], which only lists can hold."""
+    if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
+    return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
+
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views):
         s.consts, s.views = consts, views
@@ -1753,7 +1758,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         kind = node[0]
         if kind == 'call' and len(node) == 4:
             name, args = node[2], node[3]
-            if name in ('push', 'pop', 'insert', 'remove', 'extend') and name not in s.fns and args and is_n(args[0]): return True
+            if name in ('push', 'pop', 'insert', 'remove', 'extend') and name not in s.fns and args:
+                target = args[0]
+                while target[0] == 'index': target = target[2]   # grid[y].push(x) needs grid to be a list of lists
+                if is_n(target): return True
             if name in s.fns: wants = [t for _, t in s.fns[name][0]]
             elif name in s.structs: wants = [t for _, t in s.structs[name][0]]
             elif name in s.variants: wants = s.variants[name][2]
@@ -1772,7 +1780,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def list_of(s, e):
         """The list type for an untyped [a, b, c] or [x; n]."""
         items = e[2] if e[0] == 'array' else [e[2]]
-        if items[0][0] in ('array', 'repeat') and items[0][2] != []: return ('list', s.list_of(items[0]))
+        if items[0][0] in ('array', 'repeat'):
+            row = next((x for x in items if x[2] != []), None)   # an empty row takes its type from another
+            if row is None: raise Err(e[1], "empty rows need a type, like  var grid: [[int]] = [[], []]")
+            return ('list', s.list_of(row))
         if any(x[0] == 'float' for x in items): return ('list', 'float')
         return ('list', s.peek_type(items[0]))
 
@@ -1803,7 +1814,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return
             # [a, b, c] is a fixed-size array, unless the code below uses it as a list or its size is only known at run time
             if (ty is None and (e[0] == 'array' and e[2] and e[2][0][0] != 'map' or e[0] == 'repeat' and e[2][0] != 'map')
-                    and (runtime_sized(e) or s.needs_list(n, s.rest))):
+                    and (runtime_sized(e) or jagged(e) or s.needs_list(n, s.rest))):
                 ty = s.list_of(e)
                 s.ctype(ty, line)
                 s.own(ty, f"o_{n}", "{0}", line)

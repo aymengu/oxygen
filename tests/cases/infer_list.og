@@ -8,6 +8,7 @@ fn made() -> [str] {
 }
 
 fn main() {
+    rows()
     var xs = [1, 2]
     xs.push(3)
     print(xs, total(xs))
@@ -56,4 +57,15 @@ fn main() {
         b[0] = 5
         print(a, b)
     }
+}
+
+fn rows() {
+    var g = [[1], [2]]
+    g[0].push(3)
+    print(g)
+    let tri = [[1], [1, 1], [1, 2, 1]]
+    print(tri)
+    var buckets = [[], [5]]
+    buckets[0].push(4)
+    print(buckets)
 }
