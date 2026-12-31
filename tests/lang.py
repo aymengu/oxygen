@@ -659,6 +659,10 @@ BAD = [  # source, expected message, exit code
     ('enum Option[T] { Some(T), None }\nfn main() { let x = Some(1)\n let y: Option[str] = x }', 'expected Option[str], got Option[int]', 1),
     ('fn main() { print(int("12a")) }', 'not a number: "12a"', 101),
     ('fn main() { print(int("' + 'é' * 40 + '")) }', 'é' * 30 + '"...', 101),
+    ('fn app(f: fn()) { f() }\nfn main() { var n = 0\napp(fn() { n += 1 }) }', 'gets a copy of it', 1),
+    ('fn app(f: fn()) { f() }\nfn main() { var xs = [1]\nxs.push(2)\napp(fn() { print(xs) }) }', 'holds a list or map', 1),
+    ('fn app(var s: str, f: fn()) { s = "x"\nf() }\nfn main() { var s = "a"\napp(s, fn() { print(s) }) }', 'cannot also change it', 1),
+    ('fn app(f: fn(int) -> int) -> bool { return f == f }\nfn main() {}', 'functions cannot be compared', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

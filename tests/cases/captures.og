@@ -1,0 +1,47 @@
+struct P { name: str, age: int }
+
+fn filter[T](xs: [T], keep: fn(T) -> bool) -> [T] {
+    var out: [T] = []
+    for x in xs { if keep(x) { out.push(x) } }
+    return out
+}
+
+fn map_all(xs: [int], f: fn(int) -> int) -> [int] {
+    var out: [int] = []
+    for x in xs { out.push(f(x)) }
+    return out
+}
+
+
+fn apply(f: fn(int) -> int, x: int) -> int { return f(x) }
+fn pass_on(f: fn(int) -> int) -> [int] { return map_all([1, 2], fn(v: int) -> int { return f(v) + 100 }) }
+fn each(f: fn()) { f() }
+fn double(x: int) -> int { return x * 2 }
+
+fn count(n: int) -> int {
+    if n == 0 { return 0 }
+    return apply(fn(x: int) -> int { return x + n }, count(n - 1))
+}
+
+fn main() {
+    let limit = 2
+    print(filter([1, 5, 10], fn(x: int) -> bool { return x > limit }))
+    var k = 3
+    print(map_all([1, 2], fn(x: int) -> int { return x * k }))
+    k = 4
+    print(map_all([1, 2], fn(x: int) -> int { return x * k }))
+    let who = "bo" + "b"
+    print(filter(["ann", who], fn(x: str) -> bool { return x == who }))
+    // nested: the inner one uses a variable of main and one of the outer one
+    print(map_all([1], fn(x: int) -> int { return apply(fn(y: int) -> int { return y + k + x }, x) }))
+    print(pass_on(double), pass_on(fn(v: int) -> int { return v * k }))
+    let p = P("zed" + who, 7)
+    each(fn() { print(p.name, p.age) })
+    for i in 0..3 { each(fn() { write(f"{i}{who};") }) }
+    print("")
+    var ps = [P("a", 30), P("b", 10), P("c", 22)]
+    let target = 20
+    sort_by(ps, fn(q: P) -> int { return abs(q.age - target) })
+    print(ps)
+    print(count(100), apply(double, 5))
+}
