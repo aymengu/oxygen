@@ -187,7 +187,7 @@ class Several(str):
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
-    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
+    def __init__(s, toks, load=None): s.lambdas, s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = {}, load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -330,6 +330,7 @@ class Parser:
                 if s.peek() in ('class', 'impl'): hint = ": there are no classes; use 'struct', and write fn f(x: Name) to call x.f()"
                 raise Err(line, "only 'fn', 'struct', 'enum', 'let' and 'extern' are allowed at top level" + hint)
             s.skip()
+        fns.update(s.lambdas)
         return structs, fns
 
     def fold(s, e):
@@ -615,6 +616,19 @@ class Parser:
             if absent: left = ('not', line, left)
         return left
 
+    def anonymous(s, line):
+        """fn(x: int) -> int { ... } written where a function is passed. It becomes an ordinary function of the file."""
+        if s.peek() != '(': raise Err(line, "functions are declared at the top level; one written inside another has no name: fn(x: int) -> int { ... }")
+        name = f"lambda${int(line)}_{len(s.lambdas)}"
+        s.lambdas[name] = None   # takes the name before the body, which may hold more of these
+        s.next(); params = []
+        while not s.eat(')'):
+            p = s.name(); s.need(':'); params.append((p, s.param_type()))
+            if s.peek() != ')': s.need(',')
+        ret = s.result_type() if s.eat('->') else None
+        s.lambdas[name] = (params, ret, s.block(), line); s.var_params[name] = set()
+        return ('var', line, name)
+
     def map_literal(s, line):
         """{}, {k: v, ...} or the set {a, b, ...}, after the '{'. A set's pairs have no value."""
         pairs = []; s.skip()
@@ -638,6 +652,7 @@ class Parser:
         elif s.eat('('): e = s.expr(); s.need(')')
         elif s.eat('if'): e = s.choice(line)
         elif s.eat('{'): e = s.map_literal(line)
+        elif s.eat('fn'): e = s.anonymous(line)
         elif s.eat('['):
             if s.eat(']'): e = ('array', line, [])
             else:
@@ -1040,6 +1055,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
         if (line, n) in DOTTED: raise Err(line, f"unknown variable '{n}' (if it is a file, add import \"{n}\" at the top)")
+        if 'lambda$' in n: raise Err(line, "an anonymous function can only be passed to a parameter of type fn(...), or be the key of sort_by")
         if n in s.fns: raise Err(line, f"'{n}' is a function: call it with ( ), or pass it to a parameter of type fn(...)")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
     def folded(s, e):
@@ -2953,6 +2969,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.emit("ox_die(\"unreachable\", 0);")
                 s.emit("}")
             except Err as x:
+                if 'lambda$' in n and x.msg.startswith('unknown variable'): x.msg += ": an anonymous function cannot use the variables around it, so pass the value as a parameter"
                 errors.setdefault((x.line, x.msg), Err(x.line, f"{x.msg} ({context})") if context else x)
                 s.done = {t: c for t, c in s.done.items() if c is not None}   # types cut off halfway
             except Exception:
@@ -3775,7 +3792,7 @@ def main():
                 # no caret under the first thing on a line: that would say no more than the line number
                 at = col - 1 - (len(lines[line - 1]) - len(lines[line - 1].lstrip()))
                 if col and at > 0: shown += "\n    " + ''.join(ch if ch == '\t' else ' ' for ch in text[:at]).ljust(at) + "^"
-            msg = re.sub(r'\$\$\d+', '', x.msg)   # the numbers of generic copies
+            msg = re.sub(r"'(?:\w+\.)?lambda\$[\d_]+'", 'this anonymous function', re.sub(r'\$\$\d+', '', x.msg))   # the numbers of generic copies
             print(f"{where}: error: {msg}{shown}", file=sys.stderr)
         if len(found) > 1: print(f"{len(found)} errors" + (" (stopped there)" if len(found) >= MAX_ERRORS else ""), file=sys.stderr)
         sys.exit(1)

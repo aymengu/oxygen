@@ -1,0 +1,11 @@
+let STEP = 10
+
+fn apply(x: int, f: fn(int) -> int) -> int { return f(x) }
+
+fn bumped(x: int) -> int {
+    return apply(x, fn(n: int) -> int { return n + STEP })
+}
+
+fn shortest_first(var xs: [str]) {
+    xs.sort_by(fn(s: str) -> int { return len(s) })
+}

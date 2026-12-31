@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `oxy fmt` fixes indentation, compile errors point at the column, and there are sets. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: a function can now be written where it is passed, `oxy fmt` fixes indentation, and compile errors point at the column. The score is unchanged because what holds it back most is still there: no closures, no networking of its own, no debugger or package manager, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -79,7 +79,14 @@ A parameter can take a function. Pass one of your own functions by name:
 
     map_all([1, 2, 3], double)       // [2, 4, 6]
 
-The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a plain C function pointer, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a variable of a struct, list or map, or returned, and there are no closures or anonymous functions. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
+The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a plain C function pointer, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a variable of a struct, list or map, or returned, and there are no closures. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
+
+A function can also be written where it is passed, without a name:
+
+    map_all([1, 2, 3], fn(x: int) -> int { return x * 10 })
+    sort_by(people, fn(p: Person) -> int { return p.age })
+
+It takes the same form as any other function and has no run-time cost. It can use the file's constants and functions, but **not the variables around it** (that is a closure, planned in [#138](../../issues/138)), nor the type parameters of a generic function. It can only be written as an argument of a parameter of function type, or as the key of `sort_by`.
 
 ## Generic functions
 A function can work on any type. Name the type parameters in `[ ]`:
@@ -514,11 +521,11 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 50% (34/68)**
+**Overall: 50% (35/69)**
 
 | Area | Done |
 |---|---|
-| Core language | 66% (12/18) |
+| Core language | 68% (13/19) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 53% (8/15) |
 | Tools | 63% (7/11) |
@@ -530,7 +537,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 
 **Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
 
-### Core language · 66% (12/18)
+### Core language · 68% (13/19)
 - [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
 - [x] Structs, fixed arrays, lists and maps
 - [x] Enums with values, and `match` that must cover every case
@@ -544,7 +551,8 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Generic enums declared in imported files, and enums or maps inside variants
 - [x] Built-in `Option` and `Result`
 - [x] A standard way to return and pass on errors (`try`), instead of only a panic
-- [ ] Anonymous functions and closures
+- [x] Anonymous functions that use nothing around them
+- [ ] Closures: functions that use the variables around them ([#138](../../issues/138))
 - [ ] Storing functions in variables, structs and lists
 - [ ] A way for different types to share behaviour (traits or interfaces)
 - [ ] Public and private names in modules

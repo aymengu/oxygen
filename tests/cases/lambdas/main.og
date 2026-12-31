@@ -1,0 +1,32 @@
+import "tools"
+
+struct Person { name: str, age: int }
+
+fn map_all[T](xs: [T], f: fn(T) -> T) -> [T] {
+    var out: [T] = []
+    for x in xs { out.push(f(x)) }
+    return out
+}
+
+fn each(xs: [str], f: fn(str)) {
+    for x in xs { f(x) }
+}
+
+fn main() {
+    print(map_all([1, 2, 3], fn(x: int) -> int { return x * 2 }))
+    print(map_all(["a", "b"], fn(s: str) -> str { return s + "!" }))
+    each(["x", "y"], fn(s: str) {
+        print(f"<{s}>")
+    })
+    var people = [Person("bo", 40), Person("al", 25)]
+    sort_by(people, fn(p: Person) -> int { return p.age })
+    print(people)
+    people.sort_by(fn(p: Person) -> str { return p.name })
+    print(people[0].name)
+    var words = ["ccc", "a", "bb"]
+    tools.shortest_first(words)
+    print(words)
+    print(tools.bumped(1), tools.apply(5, fn(n: int) -> int {
+        return tools.apply(n, fn(m: int) -> int { return m * m })
+    }))
+}
