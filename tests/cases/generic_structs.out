@@ -1,0 +1,9 @@
+Stack(["ab", "c"]) 2
+c Stack(["ab"])
+Stack([4]) true
+Pair(1, "xy") Pair("xy", 1) 2
+10
+Tree(1, [Tree(2, []), Tree(3, [Tree(4, [])])])
+Game(Stack([1, 2, 3]), [Pair("k1", 9)])
+[Stack([1.5]), Stack([2.5, 3])] Stack([2.5, 3])
+exit 0

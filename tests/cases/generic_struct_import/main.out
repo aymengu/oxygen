@@ -1,0 +1,2 @@
+lib.Box(1, []) lib.Box(P(2), []) lib.Box(lib.Id(3), []) P(4) lib.Box(P(5), [])
+exit 0

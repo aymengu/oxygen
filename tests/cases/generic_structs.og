@@ -1,0 +1,41 @@
+// generic structs
+struct Pair[A, B] { a: A, b: B }
+struct Stack[T] { items: [T] }
+struct Tree[T] { value: T, kids: [Tree[T]] }
+struct Game { scores: Stack[int], tags: [Pair[str, int]] }
+
+fn push_on[T](var s: Stack[T], x: T) { s.items.push(x) }
+fn take[T](var s: Stack[T]) -> T { return s.items.pop() }
+fn size[T](s: Stack[T]) -> int { return len(s.items) }
+fn flip[A, B](p: Pair[A, B]) -> Pair[B, A] { return Pair(p.b, p.a) }
+fn empty_ints() -> Stack[int] { return Stack([]) }
+fn total[T](t: Tree[T]) -> T {
+    var sum = t.value
+    for k in t.kids { sum += total(k) }
+    return sum
+}
+
+fn main() {
+    var s: Stack[str] = Stack([])
+    s.push_on("a" + "b")
+    push_on(s, "c")
+    print(s, size(s))
+    let top = take(s)
+    print(top, s)
+    var n = empty_ints()
+    n.push_on(4)
+    print(n, n == Stack([4]))
+    let p = Pair(1, "x" + "y")
+    print(p, flip(p), p.a + 1)
+    let t = Tree(1, [Tree(2, []), Tree(3, [Tree(4, [])])])
+    print(total(t))
+    print(t)
+    var g = Game(Stack([1, 2]), [])
+    g.scores.push_on(3)
+    g.tags.push(Pair("k" + "1", 9))
+    print(g)
+    var many = [Stack([1.5])]
+    many.push(Stack([2.5]))
+    many[1].push_on(3.0)
+    print(many, copy(many[1]))
+}

@@ -1,0 +1,5 @@
+struct Box[T] { item: T, all: [Box[T]] }
+struct Id { n: int }
+fn wrap[T](x: T) -> Box[T] { return Box(x, []) }
+fn id(n: int) -> Box[Id] { return wrap(Id(n)) }
+fn open_box[T](b: Box[T]) -> T { return b.item }
