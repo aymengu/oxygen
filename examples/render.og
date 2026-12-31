@@ -1,0 +1,233 @@
+// A small software renderer: triangles, a depth buffer and flat lighting.
+//   render [model.obj]                 spin the model in the terminal (q quits)
+//   render --ppm out.ppm [model.obj]   write one frame as an image
+// Without a model it draws a torus.
+
+struct Vec { x: float, y: float, z: float }
+struct Tri { a: int, b: int, c: int }
+struct Mesh { points: [Vec], faces: [Tri] }
+struct Image { w: int, h: int, light: [float], depth: [float] }
+
+fn sub(a: Vec, b: Vec) -> Vec { return Vec(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn dot(a: Vec, b: Vec) -> float { return a.x * b.x + a.y * b.y + a.z * b.z }
+fn cross(a: Vec, b: Vec) -> Vec { return Vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+fn unit(a: Vec) -> Vec {
+    let n = sqrt(dot(a, a))
+    if n == 0 { return a }
+    return Vec(a.x / n, a.y / n, a.z / n)
+}
+
+fn torus(rings: int, sides: int) -> Mesh {
+    var m = Mesh([], [])
+    for i in 0..rings {
+        let u = float(i) * 6.283185307179586 / float(rings)
+        for j in 0..sides {
+            let v = float(j) * 6.283185307179586 / float(sides)
+            let r = 1 + 0.45 * cos(v)
+            m.points.push(Vec(r * cos(u), 0.45 * sin(v), r * sin(u)))
+            let a = i * sides + j
+            let b = (i + 1) % rings * sides + j
+            let c = (i + 1) % rings * sides + (j + 1) % sides
+            let d = i * sides + (j + 1) % sides
+            m.faces.push(Tri(a, c, b))
+            m.faces.push(Tri(a, d, c))
+        }
+    }
+    return m
+}
+
+// Reads the "v" and "f" lines of a Wavefront OBJ file; faces with more corners become fans.
+fn parse_obj(text: str) -> Result[Mesh, str] {
+    var m = Mesh([], [])
+    for line in split(text, "\n") {
+        let words = split(trim(line), " ")
+        if len(words) < 4 { continue }
+        var parts: [str] = []
+        for w in words { if w != "" { parts.push(w) } }
+        if parts[0] == "v" {
+            if not (is_float(parts[1]) and is_float(parts[2]) and is_float(parts[3])) { return Err(f"bad point: {line}") }
+            m.points.push(Vec(float(parts[1]), float(parts[2]), float(parts[3])))
+        } else if parts[0] == "f" {
+            var corners: [int] = []
+            for i in 1..len(parts) {
+                let id = split(parts[i], "/")[0]
+                if not is_int(id) { return Err(f"bad face: {line}") }
+                var n = int(id)
+                n = if n < 0 { len(m.points) + n } else { n - 1 }
+                if n < 0 or n >= len(m.points) { return Err(f"face uses a missing point: {line}") }
+                corners.push(n)
+            }
+            for i in 2..len(corners) { m.faces.push(Tri(corners[0], corners[i - 1], corners[i])) }
+        }
+    }
+    if len(m.faces) == 0 { return Err("no faces in the file") }
+    return Ok(m)
+}
+
+// Moves the model to the origin and scales it to radius 1.4, the size of the torus.
+fn fit(var m: Mesh) {
+    var lo = Vec(1e30, 1e30, 1e30)
+    var hi = Vec(-1e30, -1e30, -1e30)
+    for p in m.points {
+        lo = Vec(min(lo.x, p.x), min(lo.y, p.y), min(lo.z, p.z))
+        hi = Vec(max(hi.x, p.x), max(hi.y, p.y), max(hi.z, p.z))
+    }
+    let mid = Vec((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2)
+    var far = 0.0
+    for p in m.points { far = max(far, dot(sub(p, mid), sub(p, mid))) }
+    let k = if far > 0 { 1.4 / sqrt(far) } else { 1.0 }
+    for i in 0..len(m.points) {
+        let d = sub(m.points[i], mid)
+        m.points[i] = Vec(d.x * k, d.y * k, d.z * k)
+    }
+}
+
+fn turn(p: Vec, a: float, b: float) -> Vec {
+    let x = p.x * cos(a) + p.z * sin(a)
+    let z = p.z * cos(a) - p.x * sin(a)
+    return Vec(x, p.y * cos(b) - z * sin(b), p.y * sin(b) + z * cos(b))
+}
+
+// Twice the signed area of the triangle (a, b, (x, y)) on the screen.
+fn edge(a: Vec, b: Vec, x: float, y: float) -> float { return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) }
+
+// Corners are on the screen: x and y in pixels, z is 1 / distance, so larger is nearer.
+fn triangle(var img: Image, a: Vec, b: Vec, c: Vec, shade: float) {
+    let area = edge(a, b, c.x, c.y)
+    if area == 0 { return }
+    let x0 = max(int(floor(min(a.x, min(b.x, c.x)))), 0)
+    let x1 = min(int(ceil(max(a.x, max(b.x, c.x)))) + 1, img.w)
+    let y0 = max(int(floor(min(a.y, min(b.y, c.y)))), 0)
+    let y1 = min(int(ceil(max(a.y, max(b.y, c.y)))) + 1, img.h)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let px = float(x) + 0.5
+            let py = float(y) + 0.5
+            let wa = edge(b, c, px, py) / area
+            let wb = edge(c, a, px, py) / area
+            let wc = 1 - wa - wb
+            if wa < 0 or wb < 0 or wc < 0 { continue }
+            let z = wa * a.z + wb * b.z + wc * c.z
+            let i = y * img.w + x
+            if z > img.depth[i] {
+                img.depth[i] = z
+                img.light[i] = shade
+            }
+        }
+    }
+}
+
+// aspect: how tall a pixel is compared with its width (about 2 for a terminal cell).
+fn render(m: Mesh, var img: Image, a: float, b: float, aspect: float) {
+    for i in 0..img.w * img.h {
+        img.light[i] = -1
+        img.depth[i] = 0
+    }
+    let lamp = unit(Vec(-0.5, 0.7, -0.6))
+    let scale = min(float(img.w), float(img.h) * aspect) * 1.1
+    var world: [Vec] = []
+    var screen: [Vec] = []
+    for p in m.points {
+        let q = turn(p, a, b)
+        let inv = 1 / (q.z + 4)
+        world.push(q)
+        screen.push(Vec(float(img.w) / 2 + q.x * scale * inv, float(img.h) / 2 - q.y * scale * inv / aspect, inv))
+    }
+    for f in m.faces {
+        var n = unit(cross(sub(world[f.b], world[f.a]), sub(world[f.c], world[f.a])))
+        // light whichever side faces the camera, so the winding in the file does not matter
+        if dot(n, sub(world[f.a], Vec(0, 0, -4))) > 0 { n = Vec(-n.x, -n.y, -n.z) }
+        triangle(img, screen[f.a], screen[f.b], screen[f.c], 0.1 + 0.9 * max(dot(n, lamp), 0.0))
+    }
+}
+
+fn blank(w: int, h: int) -> Image { return Image(w, h, [0.0; w * h], [0.0; w * h]) }
+
+fn text_frame(img: Image) -> str {
+    let ramp = ".,-~:;=!*#$@"
+    var out = ""
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let l = img.light[y * img.w + x]
+            if l < 0 { out += " " }
+            else {
+                let k = min(int(l * float(len(ramp))), len(ramp) - 1)
+                out += ramp[k..k + 1]
+            }
+        }
+        out += "\n"
+    }
+    return out
+}
+
+fn ppm(img: Image) -> str {
+    var out = f"P3\n{img.w} {img.h}\n255\n"
+    for l in img.light {
+        let v = if l < 0 { 20 } else { int(l * 255) }
+        out += f"{v} {v} {v}\n"
+    }
+    return out
+}
+
+fn load(path: str) -> Mesh {
+    if path == "" { return torus(48, 24) }
+    let text = read_file(path)
+    match parse_obj(text) {
+        Ok(m) {
+            let out = copy(m)
+            return out
+        }
+        Err(why) {
+            eprint(f"render: {path}: {why}")
+            exit(1)
+        }
+    }
+}
+
+fn main() {
+    let argv = args()
+    var out = ""
+    var path = ""
+    if len(argv) > 1 and argv[0] == "--ppm" {
+        out = argv[1]
+        if len(argv) > 2 { path = argv[2] }
+    } else if len(argv) > 0 { path = argv[0] }
+    var m = load(path)
+    fit(m)
+    if out != "" {
+        var img = blank(640, 480)
+        render(m, img, 0.6, 0.7, 1.0)
+        write_file(out, ppm(img))
+        return
+    }
+    var img = blank(78, 30)
+    var a = 0.0
+    clear()
+    while key() != "q"[0] {
+        render(m, img, a, a * 0.6, 2.0)
+        home()
+        write(text_frame(img))
+        a += 0.05
+        sleep(30)
+    }
+}
+
+fn test_obj() {
+    match parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1/1 2/2 3/3 -1\n") {
+        Ok(m) { assert(len(m.points) == 4 and len(m.faces) == 2, "a quad is two triangles") }
+        Err(why) { assert(false, why) }
+    }
+    match parse_obj("f 1 2 3\n") {
+        Ok(m) { assert(false, "missing points") }
+        Err(why) { assert(contains(why, "missing point"), why) }
+    }
+}
+
+fn test_depth() {
+    var img = blank(8, 8)
+    for i in 0..64 { img.light[i] = -1 }
+    triangle(img, Vec(0, 0, 0.5), Vec(8, 0, 0.5), Vec(0, 8, 0.5), 0.9)
+    triangle(img, Vec(0, 0, 0.2), Vec(8, 0, 0.2), Vec(0, 8, 0.2), 0.1)   // behind
+    assert(img.light[9] == 0.9, "the near triangle stays")
+    assert(img.light[63] == -1, "outside stays empty")
+}

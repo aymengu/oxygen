@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.9 out of 10 for general use by other coders. Updated 2026-12-31: a function written where it is passed can now use every variable around it, lists and maps included, so `filter(words, fn(w: str) -> bool { return w in stop_words })` just works. What holds it back most: no networking of its own, no debugger or package manager, functions cannot be stored, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.9 out of 10 for general use by other coders. Updated 2026-12-31: a fuzzy file finder and a small 3D renderer (about 100 and 200 lines, see below) were written in Oxygen as a test, and both work without changes to the compiler. The score is unchanged: there is still no networking of its own, debugger or package manager, functions cannot be stored, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -42,6 +42,13 @@ On Windows, without a C compiler:
 `parallel for` needs a compiler with OpenMP, such as gcc. zig does not include it, so with zig these loops run on one core and `oxy` prints a warning.
 
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
+
+## Example programs
+    python oxy build examples/fuzzy.og      # then:  ./fuzzy [folder]     type to filter, Enter picks, Esc quits
+    python oxy build examples/render.og     # then:  ./render [model.obj]     q quits
+    ./render --ppm frame.ppm model.obj      # one 640 x 480 frame as an image
+
+`fuzzy -q words folder` prints the ten best matches without the screen. `render` draws a spinning torus or a Wavefront OBJ model with a depth buffer and flat lighting. Both were tried on Linux only.
 
 For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
 
