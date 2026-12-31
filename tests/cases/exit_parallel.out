@@ -1,3 +1,4 @@
-tests/cases/exit_parallel.og:3: error: exit() is not allowed inside a parallel loop
+tests/cases/exit_parallel.og:3:36: error: exit() is not allowed inside a parallel loop
     parallel for i in 0..4 sum n { exit(1)
+                                   ^
 exit 1

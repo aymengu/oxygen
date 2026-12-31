@@ -20,15 +20,23 @@ CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=',
 
 SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is the one being compiled
 
-def lex(src, start=1):
+class Pos(int):
+    """A line number that also remembers the column, so an error can point at the spot. It counts as the line."""
+    def __new__(cls, line, col):
+        p = super().__new__(cls, line); p.col = col
+        return p
+
+def lex(src, start=1, at=None):
+    """at: the position to give every token, for the code inside {} in an f-string."""
     out, pos, line, depth = [], 0, start, []
+    def here(): return at if at is not None else Pos(line, pos - src.rfind('\n', 0, pos))
     def newline():
         if (not depth or depth[-1] == '{') and out and out[-1][1] not in CONTINUES and out[-1][0] != 'nl':
-            out.append(('nl', '\n', line))
+            out.append(('nl', '\n', here()))
     while pos < len(src):
         if src.startswith('/*', pos):
             end = src.find('*/', pos + 2)
-            if end < 0: raise Err(line, "the comment is not closed: add */")
+            if end < 0: raise Err(here(), "the comment is not closed: add */")
             rows = src.count('\n', pos, end)
             if rows: newline()
             pos, line = end + 2, line + rows
@@ -39,19 +47,20 @@ def lex(src, start=1):
             hint = {'!': "write 'not', not '!'",
                     "'": 'strings use double quotes', '#': 'comments start with //',
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
-            raise Err(line, f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
-        pos, k, v = m.end(), m.lastgroup, m.group()
-        if k == 'ws': continue
+            raise Err(here(), f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
+        k, v = m.lastgroup, m.group()
         if k == 'nl':
-            newline(); line += 1
+            newline(); line += 1; pos = m.end()
             continue
+        where, pos = here(), m.end()
+        if k == 'ws': continue
         if k == 'name' and v in KEYWORDS: k = 'kw'
         if v == ';': k = 'nl'
-        if v in ('&&', '||'): raise Err(line, f"there is no '{v}': write '{'and' if v == '&&' else 'or'}', not '{v}'")
+        if v in ('&&', '||'): raise Err(where, f"there is no '{v}': write '{'and' if v == '&&' else 'or'}', not '{v}'")
         if v in ('(', '[', '{'): depth.append(v)
         if v in (')', ']', '}') and depth: depth.pop()
-        out.append((k, v, line))
-    out += [('nl', '\n', line), ('eof', '', line)]
+        out.append((k, v, where))
+    out += [('nl', '\n', here()), ('eof', '', here())]
     return out
 
 # ---------- parser ----------
@@ -512,7 +521,7 @@ class Parser:
                     if zero and align == '<': raise Err(line, "zeros go in front, so {x:<08} is not possible")
                     if not inner.strip(): raise Err(line, "put a value before the ':' inside {}")
                 saved = s.t, s.i
-                s.t, s.i = lex(inner, line), 0
+                s.t, s.i = lex(inner, line, line), 0
                 value = s.expr()
                 if s.kind() not in ('nl', 'eof'):
                     hint = ": the formats are {x:8}, {x:<8}, {x:>8}, {x:08} and {x:.2}" if s.peek() == ':' else ''
@@ -2394,7 +2403,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = s.expr(e, ty)
             if s.owns(t) and not s.fresh(e): s.no_copy(t, line)
             if t is None: raise Err(line, "nothing to store: that function returns no value")
-            if ty is not None: s.want(t, ty, line, f"'{n}'")
+            if ty is not None: s.want(t, ty, e[1], f"'{n}'")
             s.declare(n, t, mut, line)
             if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
             elif s.counted(t): s.hold(t, f"o_{n}", c, line)
@@ -2508,7 +2517,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = new or s.expr(e, s.place_type(target) if int_literal(e) or s.builds(e) else None)
             v = s.temp(t, c, line) if t is not None else None
             l, lt = s.lvalue(target)
-            s.want(t, lt, line, "assignment")
+            s.want(t, lt, e[1], "assignment")
             if s.owns(lt):
                 if not new and not s.fresh(e): s.no_copy(lt, line)
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l});")
@@ -2519,7 +2528,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             else: s.emit(f"{l} = {v};")
         elif k == 'expr': s.unpacking = st[2]; s.expr(st[2])
         elif k == 'if':
-            c, t = s.expr(st[2]); s.want(t, 'bool', line, "'if' condition")
+            c, t = s.expr(st[2]); s.want(t, 'bool', st[2][1], "'if' condition")
             s.emit(f"if ({c}) {{"); s.block(st[3]); s.emit("} else {"); s.block(st[4]); s.emit("}")
         elif k == 'match':
             c, t = s.expr(st[2])
@@ -2561,7 +2570,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit("}")
         elif k == 'while':
             s.emit("for (;;) {")
-            c, t = s.expr(st[2]); s.want(t, 'bool', line, "'while' condition")
+            c, t = s.expr(st[2]); s.want(t, 'bool', st[2][1], "'while' condition")
             s.emit(f"if (!{c}) break;")
             s.loops += 1; s.block(st[3]); s.loops -= 1; s.emit("}")
         elif k == 'for':
@@ -2698,7 +2707,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}', which the caller still owns: return copy({e[2]})")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
-                c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return")
+                c, t = s.expr(st[2], s.ret); s.want(t, s.ret, st[2][1], "return")
                 if s.counted(t): s.retain(t, c, line)   # the caller's reference
                 s.emit(f"return {c};")
 
@@ -3693,9 +3702,17 @@ def main():
             number, line = divmod(x.line, SPAN)
             file, src = files[number]
             lines = src.split('\n')
-            shown = f"\n    {lines[line - 1].strip()}" if 0 < line <= len(lines) else ""
+            shown, where = "", f"{file}:{line}"
+            col = getattr(x.line, 'col', 0)
+            if col: where += f":{col}"
+            if 0 < line <= len(lines):
+                text = lines[line - 1].strip()
+                shown = f"\n    {text}"
+                # no caret under the first thing on a line: that would say no more than the line number
+                at = col - 1 - (len(lines[line - 1]) - len(lines[line - 1].lstrip()))
+                if col and at > 0: shown += "\n    " + ''.join(ch if ch == '\t' else ' ' for ch in text[:at]).ljust(at) + "^"
             msg = re.sub(r'\$\$\d+', '', x.msg)   # the numbers of generic copies
-            print(f"{file}:{line}: error: {msg}{shown}", file=sys.stderr)
+            print(f"{where}: error: {msg}{shown}", file=sys.stderr)
         if len(found) > 1: print(f"{len(found)} errors" + (" (stopped there)" if len(found) >= MAX_ERRORS else ""), file=sys.stderr)
         sys.exit(1)
     except RecursionError: sys.exit(f"oxy: {path}: an expression or block is nested too deeply; split it up")

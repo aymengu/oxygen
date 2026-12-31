@@ -28,4 +28,7 @@ check("env kept in a list", "run", "fn main() { var xs: [str] = []; for i in 0..
 check("env name from a slice", "run", "fn main() { let s = \"OXY_DEMOxx\"; print(env(s[0..8])) }\n", 0, "hi there")
 check("env needs a str", "check", "fn main() { print(env(1)) }\n", 1, "'env' takes 1 str")
 check("own env wins", "run", "fn env(x: int) -> int { return x }\nfn main() { print(env(7)) }\n", 0, "7")
+check("column and caret", "check", "fn main() {\n    print(1 + nope)\n}\n", 1, "t.og:2:15: error: unknown variable 'nope'", "    print(1 + nope)\n              ^")
+check("type error points at the value", "check", "fn main() {\n    let x: int = \"s\"\n}\n", 1, "t.og:2:18: error:", "\n                 ^")
+check("column inside an f-string", "check", "fn main() {\n    print(f\"v={zz}\")\n}\n", 1, "t.og:2:11: error:")
 sys.exit(1 if failed else 0)
