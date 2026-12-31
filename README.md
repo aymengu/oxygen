@@ -3,12 +3,12 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `Option` and `Result` are built in, and `try` passes an error on in one word, so checking errors no longer takes a `match` at every step. This raises the score from 4. What holds it back most now is networking and running other programs, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `Option` and `Result` are built in, and `try` passes an error on in one word, so checking errors no longer takes a `match` at every step. This raises the score from 4. A program can also compile in its own `.c` file, which opens up C libraries that `extern` cannot declare directly; the score stays at 4.5. What holds it back most now is networking and running other programs, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | No closures or traits; the built-in file functions do not return `Result` yet |
-| Checked indexing, overflow and divide-by-zero | No package manager; calls into C have no byte buffers or out parameters |
+| Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
 | Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start ([#60](https://github.com/aymengu/oxygen/issues/60)), so tests run only by hand |
@@ -150,6 +150,14 @@ The function must return the same enum: a `Result` with the same error type (the
 `extern` names the C header and, after `link`, a library to link. The C compiler checks the declaration against the header when the program is built (`oxy check` does not), so a missing function or a pointer declared as an int stops the build. Values and results may be int, float, bool, str or a handle (below). C sizes can differ: an int passed to a C `int` is cut to 32 bits without a check.
 
 A str is copied on the way in and on the way out, so C never holds an Oxygen string. A str with a zero byte, or a C function returning NULL where a str is expected, is a panic. Memory that a C function allocates for its result is not freed. A C function cannot be called in a `parallel for`. C code is outside Oxygen's checks: it can crash the program, and a function that keeps a pointer to a str it was given will break.
+
+### Your own C files
+A header next to the program can be named like any other, and `link` with a name ending in `.c` compiles that file into the program:
+
+    extern "shim.h" link "shim.c" fn divide(a: int, b: int) -> int
+    extern "shim.h" fn remainder_of_last() -> int
+
+This is the way to reach what `extern` cannot declare yet: write a small C function that deals with the pointers, buffers or structs, and give Oxygen numbers, strs and handles. Both files must be in the program's folder. The `.c` file is built as C11, so define `_DEFAULT_SOURCE` at its top if it needs POSIX functions. An Oxygen `int` is `int64_t` and a `float` is `double`: use those types in the helper.
 
 ### C handles
 Name a C type to hold objects that a library hands out:
@@ -473,13 +481,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 43% (29/66)**
+**Overall: 44% (30/67)**
 
 | Area | Done |
 |---|---|
 | Core language | 66% (12/18) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 35% (5/14) |
+| Standard library | 40% (6/15) |
 | Tools | 50% (5/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -519,12 +527,13 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 35% (5/14)
+### Standard library · 40% (6/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
 - [x] C handles, such as `FILE *`
-- [ ] Calls into C with byte buffers, out parameters and your own `.c` files ([#117](../../issues/117))
+- [x] Your own `.c` files compiled into the program
+- [ ] Calls into C with byte buffers and out parameters, without a C helper ([#117](../../issues/117))
 - [ ] Folders, paths and reading large files in pieces
 - [ ] Binary data
 - [ ] Sets

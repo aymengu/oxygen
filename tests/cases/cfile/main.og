@@ -1,0 +1,19 @@
+extern "shim.h" type Buffer = "Buffer *"
+extern "shim.h" link "shim.c" fn divide(a: int, b: int) -> int
+extern "shim.h" fn remainder_of_last() -> int
+extern "shim.h" fn buffer_new(size: int) -> Buffer
+extern "shim.h" fn buffer_set(b: Buffer, at: int, byte: int)
+extern "shim.h" fn buffer_sum(b: Buffer) -> int
+extern "shim.h" fn buffer_hex(b: Buffer) -> str
+extern "shim.h" fn buffer_free(b: Buffer)
+
+fn main() {
+    print(divide(17, 5), remainder_of_last())
+    let b = buffer_new(4)
+    buffer_set(b, 0, 222)
+    buffer_set(b, 1, 0)
+    buffer_set(b, 2, 190)
+    buffer_set(b, 3, 239)
+    print(buffer_sum(b), buffer_hex(b))
+    buffer_free(b)
+}
