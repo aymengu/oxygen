@@ -63,6 +63,66 @@ def lex(src, start=1, at=None):
     out += [('nl', '\n', here()), ('eof', '', here())]
     return out
 
+# ---------- formatter ----------
+def indent_source(src):
+    """src with each line indented by the brackets around it, and no spaces at line ends. Nothing inside a line changes."""
+    out, stack, comment, last = [], [], False, None   # stack: (bracket, line it opened on); last: the last token of code
+    for number, line in enumerate(src.split('\n')):
+        line = line.rstrip('\r')
+        inside, text = comment, line.strip(' \t')
+        tokens, pos = [], 0
+        while pos < len(line):
+            if comment:
+                end = line.find('*/', pos)
+                if end < 0: break
+                comment, pos = False, end + 2
+            elif line.startswith('/*', pos): comment, pos = True, pos + 2
+            else:
+                m = TOKEN.match(line, pos)
+                if not m: raise Err(Pos(number + 1, pos + 1), f"unexpected character {line[pos]!r}")
+                pos = m.end()
+                if m.lastgroup != 'ws': tokens.append(m.group())
+        closing = 0   # closers at the start of the line belong to the line that opened them
+        while closing < len(tokens) and tokens[closing] in (')', ']', '}'): closing += 1
+        for _ in range(closing):
+            if not stack: raise Err(number + 1, f"there is nothing for this '{tokens[0]}' to close")
+            stack.pop()
+        depth = len({opened for _, opened in stack})   # brackets opened on one line indent once
+        if last in CONTINUES and last not in ('(', '[', '{', ',') and (not stack or stack[-1][0] == '{') and not closing: depth += 1
+        for t in tokens[closing:]:
+            if t in ('(', '[', '{'): stack.append((t, number))
+            elif t in (')', ']', '}'):
+                if not stack: raise Err(number + 1, f"there is nothing for this '{t}' to close")
+                stack.pop()
+        if tokens: last = tokens[-1]
+        out.append(line if inside else '    ' * depth + text if text else '')   # the inside of a /* */ stays as it is
+    if stack: raise Err(stack[-1][1] + 1, f"this '{stack[-1][0]}' is never closed")
+    while out and not out[-1]: out.pop()
+    return ''.join(line + '\n' for line in out)
+
+def fmt(paths, check):
+    """oxy fmt: rewrites each file, or with --check only says which ones would change."""
+    status = 0
+    for path in paths:
+        try:
+            with open(path, 'rb') as f: raw = f.read()
+            src = raw.decode('utf-8-sig')
+            plain = src.replace('\r\n', '\n')
+            tokens = [t[:2] for t in lex(plain)]
+            done = indent_source(plain)
+            if [t[:2] for t in lex(done)] != tokens: raise Err(1, "formatting would change the program, so the file was left alone (this is an oxy bug)")
+            if '\r\n' in src: done = done.replace('\n', '\r\n')
+            new = (b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b'') + done.encode('utf-8')
+            if new == raw: continue
+            if check: print(f"{path}: not formatted"); status = 1; continue
+            real = os.path.realpath(path)
+            with tempfile.NamedTemporaryFile(dir=os.path.dirname(real), delete=False) as f: f.write(new)
+            shutil.copymode(real, f.name); os.replace(f.name, real)   # never leaves a half-written file
+            print(f"formatted {path}")
+        except (OSError, UnicodeDecodeError) as x: print(f"oxy: {path}: {x}", file=sys.stderr); status = 1
+        except Err as x: print(f"{path}:{int(x.line)}: error: {x.msg}", file=sys.stderr); status = 1
+    return status
+
 # ---------- parser ----------
 # bit operators bind tighter than comparisons, so  x & 1 == 0  means  (x & 1) == 0
 PREC = {'or':1,'and':2,'in':4,'==':4,'!=':4,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
@@ -3676,8 +3736,12 @@ def find_cc():
 
 def main():
     a = sys.argv[1:]
+    if a[:1] == ['fmt']:
+        paths = [x for x in a[1:] if x != '--check']
+        if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
+        sys.exit(fmt(paths, '--check' in a))
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
     cmd, path = a[0], a[1]
     rest, out, native = a[2:], None, False   # our options come first; what follows belongs to the program
     while rest:

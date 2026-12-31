@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: compile errors now give the column and point at the spot, there are sets, and a program can run other programs and compile in its own `.c` files. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `oxy fmt` fixes indentation, compile errors point at the column, and there are sets. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -30,6 +30,7 @@ From a clone, without installing:
     python oxy check file.og               # type check only
     python oxy c file.og                   # show the generated C
     python oxy test file.og                # run its test_ functions
+    python oxy fmt file.og                 # fix its indentation
 
 On Windows, without a C compiler:
 
@@ -226,6 +227,9 @@ Each error names the file, line and column, shows that line, and often says what
 Columns count characters from 1, and a tab counts as one. A mistake inside `{ }` in an f-string is reported at the start of the f-string. There is no `^` when the column is the first thing on the line.
 
 When functions have type errors, one run reports the first one in each function, up to 10 of them, so they can be fixed together. A syntax error (such as a missing bracket) or a bad declaration stops at the first.
+
+## Formatting code
+`oxy fmt file.og ...` rewrites files with each line indented by four spaces per level of brackets (one more after a line that ends in an operator), and removes spaces at line ends and empty lines at the end. It does not change anything inside a line, or inside a `/* */` comment after its first line, and it never changes what the program means. `oxy fmt --check file.og` changes nothing, names the files that are not formatted and exits with status 1, which suits a script or a commit hook.
 
 ## Writing tests
     fn add(a: int, b: int) -> int { return a + b }
@@ -510,14 +514,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 49% (33/67)**
+**Overall: 50% (34/68)**
 
 | Area | Done |
 |---|---|
 | Core language | 66% (12/18) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 53% (8/15) |
-| Tools | 60% (6/10) |
+| Tools | 63% (7/11) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
 <!-- /progress -->
@@ -573,13 +577,14 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 60% (6/10)
+### Tools · 63% (7/11)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
 - [x] Errors with the column
 - [x] Several errors in one run
-- [ ] Code formatter
+- [x] Code formatter: indentation (`oxy fmt`)
+- [ ] Code formatter: spacing inside lines
 - [x] `oxy test` for users' own tests
 - [ ] Debugging that steps through `.og` lines
 - [ ] Language server: completion and errors while typing
