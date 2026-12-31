@@ -3212,7 +3212,9 @@ static void ox_seed_init(void) {   /* a new seed each run, so outside input cann
     if (!f || fread(ox_seed, 1, sizeof ox_seed, f) != sizeof ox_seed) { ox_seed[0] = (uint64_t)time(0); ox_seed[1] = (uint64_t)(uintptr_t)&f ^ (uint64_t)clock(); }
     if (f) fclose(f);
 }
-static inline uint64_t ox_hash_int64_t(int64_t k) { uint64_t x = (uint64_t)k ^ ox_seed[0]; x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u; x = (x ^ (x >> 27)) * 0x94d049bb133111ebu; return x ^ (x >> 31); }
+static inline uint64_t ox_hash_int64_t(int64_t k) {   /* 8 keys in a row share a randomly placed run of slots, so ids stay close in memory */
+    uint64_t x = ((uint64_t)k >> 3) ^ ox_seed[0]; x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u; x = (x ^ (x >> 27)) * 0x94d049bb133111ebu; return (x ^ (x >> 31)) + ((uint64_t)k & 7) * 0x100000001u;
+}
 #define OX_ROT(x, b) (((x) << (b)) | ((x) >> (64 - (b))))
 #define OX_ROUND do { v0 += v1; v1 = OX_ROT(v1, 13) ^ v0; v0 = OX_ROT(v0, 32); v2 += v3; v3 = OX_ROT(v3, 16) ^ v2; v0 += v3; v3 = OX_ROT(v3, 21) ^ v0; v2 += v1; v1 = OX_ROT(v1, 17) ^ v2; v2 = OX_ROT(v2, 32); } while (0)
 static inline uint64_t ox_hash_ox_str(ox_str s) {   /* SipHash-1-3 */

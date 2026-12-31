@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31: one run now reports type errors from several functions, and more habits from other languages get a hint. This makes fixing a program quicker, but does not move the score. What holds it back most is the lack of a standard way to handle errors (needs generic enums, [#121](../../issues/121)), networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31: maps with dense int keys, such as ids and counters, are now much faster (2.5 times with two million keys, see [bench](bench/README.md#maps)). That does not move the score. What holds it back most is the lack of a standard way to handle errors (needs generic enums, [#121](../../issues/121)), networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -361,7 +361,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str. `keys(m)` and `values(m)` give new lists in the order the keys were added (`values` not for values that hold lists). `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
+Keys are int or str. Int keys that are close together, such as ids and counters, are stored close together, which keeps large maps fast. `keys(m)` and `values(m)` give new lists in the order the keys were added (`values` not for values that hold lists). `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
 
 A small table can be written where a map is declared or returned:
 

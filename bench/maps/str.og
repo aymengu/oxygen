@@ -1,0 +1,8 @@
+fn main() {
+    var m: {str: int} = {}
+    for i in 0..2000000 {
+        let k = str(i % 50000)
+        set(m, k, get(m, k, 0) + 1)
+    }
+    print(len(m), get(m, "7", 0))
+}
