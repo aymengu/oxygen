@@ -532,6 +532,9 @@ def did_you_mean(name, known):
     close = difflib.get_close_matches(name, list(known), 1)
     return f" (did you mean '{close[0]}'?)" if close else ""
 
+def plain(e):
+    """A name or a literal: working it out calls nothing and changes nothing."""
+    return e[0] in ('var', 'int', 'float', 'str')
 def int_literal(e):
     return e[0] == 'int' or (e[0] == 'neg' and e[2][0] == 'int')
 
@@ -649,25 +652,23 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         loop = f"for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ {drops}}} " if drops else ""
         drop_gone = (f"ox_free_{k}(&m->keys[at]); " if t.key == 'str' else "") + drop_v
         s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; uint8_t *dead; int64_t *slots; int64_t len, used, cap; }} {n};   /* len live entries of used; 2 * cap slots */
-static inline int64_t *ox_slot_{n}(const {n} *m, {k} key) {{ uint64_t mask = (uint64_t)m->cap * 2 - 1, i = ox_hash_{k}(key) & mask; while (m->slots[i] && (m->dead[m->slots[i] - 1] || !ox_eq_{k}(m->keys[m->slots[i] - 1], key))) i = (i + 1) & mask; return &m->slots[i]; }}
-static inline int64_t ox_find_{n}(const {n} *m, {k} key) {{ return m->len ? *ox_slot_{n}(m, key) - 1 : -1; }}
-static void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping the order, and grows if more than half are live */
+static inline int64_t *ox_slot_{n}(const {n} *m, {k} key, uint64_t h) {{   /* a slot is the top half of the hash, then entry number + 1 */\n    uint64_t mask = (uint64_t)m->cap * 2 - 1, i = h & mask, s;\n    while ((s = (uint64_t)m->slots[i]) && (s >> 32 != h >> 32 || (m->used != m->len && m->dead[(uint32_t)s - 1]) || !ox_eq_{k}(m->keys[(uint32_t)s - 1], key))) i = (i + 1) & mask;\n    return &m->slots[i];\n}}\nstatic inline int64_t ox_find_{n}(const {n} *m, {k} key) {{ return m->len ? (int64_t)(uint32_t)*ox_slot_{n}(m, key, ox_hash_{k}(key)) - 1 : -1; }}\nstatic void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping the order, and grows if more than half are live */
     int64_t c = !m->cap ? 8 : m->len > m->cap / 2 ? m->cap * 2 : m->cap, j = 0;
-    if ((uint64_t)c > SIZE_MAX / 2 / (sizeof *m->keys + sizeof *m->vals + 17)) ox_die("out of memory", line);
+    if ((uint64_t)c > 0x80000000u || (uint64_t)c > SIZE_MAX / 2 / (sizeof *m->keys + sizeof *m->vals + 17)) ox_die("out of memory", line);
     for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ m->keys[j] = m->keys[i]; m->vals[j] = m->vals[i]; j++; }}
     {k} *ks = realloc(m->keys, (size_t)c * sizeof *ks); if (!ks) ox_die("out of memory", line); m->keys = ks;
     {v} *vs = realloc(m->vals, (size_t)c * sizeof *vs); if (!vs) ox_die("out of memory", line); m->vals = vs;
     free(m->dead); m->dead = calloc((size_t)c, 1); free(m->slots); m->slots = calloc((size_t)c * 2, sizeof *m->slots); if (!m->dead || !m->slots) ox_die("out of memory", line);
     m->cap = c; m->used = j;
-    for (int64_t i = 0; i < j; i++) *ox_slot_{n}(m, m->keys[i]) = i + 1;
+    for (int64_t i = 0; i < j; i++) {{ uint64_t h = ox_hash_{k}(m->keys[i]); *ox_slot_{n}(m, m->keys[i], h) = (int64_t)(h >> 32 << 32 | (uint64_t)(i + 1)); }}
 }}
 static inline int64_t ox_at_{n}(const {n} *m, {k} key, int line) {{ int64_t at = ox_find_{n}(m, key); if (at < 0) ox_no_key_{k}(key, line); return at; }}
 static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
     int64_t at = ox_find_{n}(m, key);
     if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
     if (m->used == m->cap) ox_rebuild_{n}(m, line);
-    int64_t *slot = ox_slot_{n}(m, key);
-    {keep_k}{keep_v}m->keys[m->used] = key; m->vals[m->used] = val; *slot = ++m->used; m->len++;
+    uint64_t h = ox_hash_{k}(key); int64_t *slot = ox_slot_{n}(m, key, h);
+    {keep_k}{keep_v}m->keys[m->used] = key; m->vals[m->used] = val; *slot = (int64_t)(h >> 32 << 32 | (uint64_t)++m->used); m->len++;
 }}
 static inline void ox_del_{n}({n} *m, {k} key) {{
     int64_t at = ox_find_{n}(m, key);
@@ -1481,12 +1482,32 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
         if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
         if name == 'get' and s.owns(mt.val): raise Err(line, "get() would copy this value; use m[key] to work on it in place, after has(m, key)")
-        if name == 'set': s.map_set(mt, m, key, args[2], line); return '', None
+        if name == 'set':
+            if not s.update_in_place(mt, m, key, args, line): s.map_set(mt, m, key, args[2], line)
+            return '', None
         v, vt = s.value(args[2], [], mt.val)
         s.want(vt, mt.val, line, f"value of {name}()")
         s.n += 1; at = f"t{s.n}"
         s.emit(f"int64_t {at} = ox_find_{cl}(&{m}, {key});")
         return s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {v}", line), mt.val
+
+    def update_in_place(s, mt, m, key, args, line):
+        """set(m, k, get(m, k, d) + x), also written m[k] = m.get(k, d) + x, looks the key up once.
+        Only for names and literals, which cannot change the map while the new value is worked out."""
+        e = args[2]
+        if mt.val not in ('int', 'float') or e[0] != 'bin' or e[3][0] != 'call' or e[3][2] != 'get' or not s.builtin('get'): return False
+        get, x = e[3][3], e[4]
+        same = lambda a, b: a[0] == b[0] and a[2:] == b[2:]
+        if len(get) != 3 or not (same(get[0], args[0]) and same(get[1], args[1]) and all(plain(a) for a in (args[1], get[2], x))): return False
+        d, dt = s.value(get[2], [], mt.val); s.want(dt, mt.val, line, 'value of get()')
+        cl = s.ctype(mt, line)
+        at = s.temp('int', f"ox_find_{cl}(&{m}, {key})", line)
+        old = s.temp(mt.val, f"{at} >= 0 ? {m}.vals[{at}] : {d}", line)
+        s.scopes[-1]['%old'] = (mt.val, False, old)
+        v, vt = s.expr(('bin', line, e[2], ('var', line, '%old'), x)); del s.scopes[-1]['%old']
+        s.want(vt, mt.val, line, 'value of set()')
+        s.emit(f"if ({at} >= 0) {m}.vals[{at}] = {v}; else ox_set_{cl}(&{m}, {key}, {v}, {line});")
+        return True
 
     def map_set(s, mt, m, key, e, line, what='value of set()'):
         cl = s.ctype(mt, line)
@@ -1687,6 +1708,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
+                # m[k] += x on a number: find the entry once, then change it where it is
+                if (target[0] == 'index' and target[2][0] == 'var' and plain(e) and is_map(s.lookup(target[2][2], line)[0])
+                        and s.lookup(target[2][2], line)[0].val in ('int', 'float')):
+                    l, lt = s.lvalue(target)
+                    s.scopes[-1]['%old'] = (lt, False, l)
+                    v, t = s.expr(('bin', line, op, ('var', line, '%old'), e)); del s.scopes[-1]['%old']
+                    s.want(t, lt, line, "assignment")
+                    s.emit(f"{l} = {v};")
+                    return
                 e = ('bin', line, op, target, e)
             # m[k] = v adds or replaces, like set(). While a loop is reading the keys of m, it only replaces.
             if (not op and target[0] == 'index' and target[2][0] == 'var' and is_map(s.lookup(target[2][2], line)[0])
