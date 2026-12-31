@@ -606,6 +606,7 @@ class Gen:
             body = f"{e} v[{t[2]}];"
         elif t in s.structs:
             fields, l = s.structs[t]; name = 's_' + re.sub(r'[^\w$]+', '$', t); body, size = '', 0
+            if isinstance(t, Several): name = f"R{len(s.done)}"   # (int, [int]) and ([int], int) must not share a name
             for f, ft in fields:
                 if is_map(ft) and (ft.val == t or t in s.inside(ft.val)): raise Err(l, "a struct cannot hold itself through a map yet: use a list")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
@@ -1763,6 +1764,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if op == '+' or (not op and (e[0] == 'slice' or (e[0] == 'bin' and e[2] == '+')
                     or (e[0] == 'call' and e[2] in s.fns and is_list(s.fns[e[2]][1])))): return True
         elif kind == 'return' and len(node) == 3 and is_n(node[2]) and is_list(s.ret): return True
+        elif kind == 'return' and len(node) == 3 and isinstance(node[2], tuple) and node[2][0] == 'several' and isinstance(s.ret, Several):
+            if any(is_n(x) and is_list(t) for x, t in zip(node[2][2], s.ret.items)): return True
         elif kind == 'bin' and len(node) == 5 and node[2] == '+' and (is_n(node[3]) or is_n(node[4])): return True
         return any(s.needs_list(n, x) for x in node)
 
@@ -1839,10 +1842,23 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not isinstance(t, Several): raise Err(line, f"the left side has {len(names)} names, but the right side gives one value")
             if len(t.items) != len(names): raise Err(line, f"the left side has {len(names)} names, but the function returns {len(t.items)} values")
             s.n += 1; v = f"t{s.n}"
-            if s.counted(t): s.hold(t, v, c, line)
+            if s.owns(t): s.own(t, v, s.take(t, c, line), line)
+            elif s.counted(t): s.hold(t, v, c, line)
             else: s.emit(f"{s.ctype(t, line)} {v} = {c};")
             parts = [('field', line, ('done', line, v, t), str(i)) for i in range(len(names))]
-            if k == 'unpack':
+            if s.owns(t):   # lists and maps are moved out of the result, one target at a time
+                for i, (n, ft, part) in enumerate(zip(names, t.items, parts)):
+                    if (n == '_') if k == 'unpack' else (n[0] == 'var' and n[2] == '_'): continue
+                    if s.owns(ft):
+                        s.n += 1; held = f"t{s.n}"
+                        s.own(ft, held, s.take(ft, f"{v}.f_{i}", line), line)
+                        part = ('moved', line, held, ft)
+                    if k == 'split': s.stmt(('assign', line, n, '', part))
+                    elif s.owns(ft):
+                        s.declare(n, ft, st[3], line)
+                        s.own(ft, f"o_{n}", s.take(ft, held, line), line)
+                    else: s.stmt(('let', line, n, st[3], None, part))
+            elif k == 'unpack':
                 for n, part in zip(names, parts):
                     if n != '_': s.stmt(('let', line, n, st[3], None, part))
             else:
@@ -2071,7 +2087,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.par: raise Err(line, "cannot return from inside a parallel loop")
             if st[2] is None:
                 s.want(None, s.ret, line, "return"); s.emit("return;")
-            elif isinstance(s.ret, Several) or st[2][0] == 'several':
+            elif (isinstance(s.ret, Several) or st[2][0] == 'several') and not (isinstance(s.ret, Several) and s.owns(s.ret)):
                 e = st[2]
                 if e[0] == 'several':
                     count = len(s.ret.items) if isinstance(s.ret, Several) else 1
@@ -2085,7 +2101,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 def local(n):   # a variable of this function, not a parameter or a borrowed item
                     found = next((sc[n] for sc in s.scopes if n in sc), None)
                     return bool(found) and s.owns(found[0]) and found[2].startswith('o_') and n not in s.reading
-                e = s.move_in(st[2], local, line)
+                e = st[2]
+                if e[0] == 'several':
+                    if len(e[2]) != len(s.ret.items): raise Err(line, f"this function returns {len(s.ret.items)} values, not {len(e[2])}")
+                    items = []
+                    for x, it in zip(e[2], s.ret.items):
+                        if not s.owns(it):   # worked out first, so  return out, len(out)  can still read out
+                            c, t = s.expr(x, it); s.want(t, it, line, "return")
+                            x = ('done', line, s.temp(it, c, line), it)
+                        items.append(x)
+                    e = ('call', line, s.ret, items)
+                e = s.move_in(e, local, line)
+                s.unpacking = e
                 if is_list(s.ret) and e[0] in ('array', 'repeat'): r = s.new_list(s.ret, e, line)   # a literal: build a new list
                 elif is_map(s.ret) and e[0] == 'map':
                     s.n += 1; r = f"t{s.n}"
@@ -2176,7 +2203,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if isinstance(ret, Several):
                 for t in ret.items:
                     s.ctype(t, line)
-                    if s.owns(t): raise Err(line, "several return values cannot include a list or map yet: put them in a struct")
                 s.structs[ret] = ([(str(i), t) for i, t in enumerate(ret.items)], line)
         for n, (variants, line) in s.enums.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
