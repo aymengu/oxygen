@@ -68,7 +68,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - Bit operators on ints: `& | ^ ~ << >>` (and `&= |= ^= <<= >>=`). They bind tighter than comparisons, so `x & 1 == 0` means `(x & 1) == 0`. `<<` drops the bits that fall off, `>>` keeps the sign, and a shift outside 0 to 63 panics
 - `if` can give a value: `let sign = if x < 0 { -1 } else if x > 0 { 1 } else { 0 }`. Each branch is one expression, `else` is required, and the value cannot be a list or map
 - Comments are `// to the end of the line` or `/* over several lines */` (they do not nest)
-- `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key)
+- `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key). Lists and arrays of any comparable type work, structs, enums and lists included: `Point(1, 2) in path`
 - One statement per line, or separate them with `;`. After the `}` of an `if`, loop or `match` the next one may follow directly
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
@@ -400,11 +400,11 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
     sort_by(people, age)        // or people.sort_by(age)
 
-`sum(xs)` adds up a list or array of int or float (0 when empty; an int sum panics on overflow). `min(xs)` and `max(xs)` with one value give the smallest or largest item, and panic when there are none. Your own function with one of these names is used instead.
+`sum(xs)` adds up a list or array of int or float (0 when empty; an int sum panics on overflow). `min(xs)` and `max(xs)` with one value give the smallest or largest item of a list of int, float or str, and panic when there are none. With two values, `min(a, b)` and `max(a, b)` take strs too. Your own function with one of these names is used instead.
 
-`contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array of int, float, str or bool has the value `x`.
+`contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array has the value `x`, compared as `==` does (values holding maps cannot be compared).
 
-`find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `find(xs, x)` gives the position of the first `x` in a list or array of int, float, str or bool, or -1. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
+`find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `find(xs, x)` gives the position of the first `x` in a list or array, or -1. `join(words, ", ")` puts a list or array of str into one str with the separator between them. If your program defines its own `find` or `join`, that one is used instead.
 
 `replace(s, from, to)` returns a new str with every `from` changed to `to`, left to right; `from` cannot be empty. `reverse(xs)` turns a `var` list or array around in place. If your program defines its own `replace` or `reverse`, that one is used instead.
 

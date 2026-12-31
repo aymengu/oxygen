@@ -1145,8 +1145,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.want(dt, ct[1], line, what)
         data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
         found = s.temp('int', '-1', line) if position else s.temp('bool', 'false', line); s.n += 1; i = f"t{s.n}"
-        same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
-        s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {found} = {i if position else 'true'}; break; }}")
+        hit = f"{found} = {i if position else 'true'}; break;"
+        if isinstance(dt, str) and dt in PRIM:
+            same = f"ox_str_eq({data}[{i}], {d})" if dt == 'str' else f"{data}[{i}] == {d}"
+            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) if ({same}) {{ {hit} }}")
+        else:   # structs, enums and lists: compared as == does
+            s.n += 1; eq = f"t{s.n}"
+            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{ bool {eq} = true;")
+            s.equal(ct[1], f"{data}[{i}]", d, eq, line)
+            s.emit(f"if ({eq}) {{ {hit} }} }}")
         return found, 'int' if position else 'bool'
 
     def check_index(s, e):
@@ -1257,13 +1264,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'bin':
             op = e[2]
             if op == 'in':
-                a, ta = s.value(e[3], [e[4]])
+                want = s.peek_type(e[4]) if e[3][0] in ('array', 'repeat') else None
+                if isinstance(want, tuple) and is_list(want[1]): a, ta = s.new_list(want[1], e[3], line), want[1]   # [1, 2] in rows
+                else: a, ta = s.value(e[3], [e[4]])
                 b, tb = s.expr(e[4], look=True)
                 if is_map(tb):
                     s.want(ta, tb.key, line, "key before 'in'")
                     return s.temp('bool', f"ox_find_{s.ctype(tb, line)}(&{b}, {a}) >= 0", line), 'bool'
-                if tb != 'str' and (not isinstance(tb, tuple) or tb[1] not in ('int', 'float', 'str', 'bool')):
-                    raise Err(line, f"'in' needs a str, a map, or a list or array of int, float, str or bool, not {tname(tb)}")
+                if tb != 'str' and not isinstance(tb, tuple):
+                    raise Err(line, f"'in' needs a str, a map, a list or an array, not {tname(tb)}")
                 return s.search(b, tb, a, ta, e[3], line, "value before 'in'")
             if op == '+':   # two lists (or a list and an array) joined into a new list
                 if e[3][0] in ('array', 'repeat') and e[4][0] not in ('array', 'repeat') and is_list(s.peek_type(e[4])):
@@ -1940,6 +1949,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     vals.append((c, t))
             elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
                 vals.append((s.new_list(hints[i], a, line), hints[i]))
+            elif i == 1 and name in ('find', 'contains') and s.builtin(name) and isinstance(vals[0][1], tuple) and not is_map(vals[0][1]):
+                elem = vals[0][1][1]   # the value looked for is written as an item: [3] in a list of lists, None, 1 among floats
+                if is_list(elem) and a[0] in ('array', 'repeat'): vals.append((s.new_list(elem, a, line), elem))
+                else: vals.append(s.value(a, args[i+1:], elem if s.builds(a) else None))
             else: vals.append(s.value(a, args[i+1:], hints[i] if i < len(hints) else None))
         for a in e[3]:   # a captured value must not change while the call holds its copy
             if a[0] == 'var' and 'lambda$' in a[2]:
@@ -2047,12 +2060,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if (name == 'sum' or (name in ('min', 'max') and len(vals) == 1)) and s.builtin(name):
             if len(vals) != 1: raise Err(line, "'sum' takes 1 value")
             c, t = vals[0]
-            if not isinstance(t, tuple) or t[1] not in ('int', 'float'):
-                raise Err(line, f"{name}() needs a list or array of int or float, not {tname(t)}")
+            if not isinstance(t, tuple) or is_map(t) or t[1] not in (('int', 'float') if name == 'sum' else ('int', 'float', 'str')):
+                raise Err(line, f"{name}() needs a list or array of int{' or float' if name == 'sum' else ', float or str'}, not {tname(t)}")
             elem = t[1]
             data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
             s.n += 1; i = f"t{s.n}"
             x = f"{data}[{i}]"
+            if elem == 'str':   # find where it is first, so the str is taken once
+                s.emit(f'if ({count} == 0) ox_die("{name}() of an empty list", {line});')
+                best = s.temp('int', '0', line)
+                s.emit(f"for (int64_t {i} = 1; {i} < {count}; {i}++) if (ox_str_cmp({x}, {data}[{best}]) {'<' if name == 'min' else '>'} 0) {best} = {i};")
+                return s.temp('str', f"{data}[{best}]", line), 'str'
             if name == 'sum':
                 r = s.temp(elem, '0', line)
                 step = f"{r} += {x};" if elem == 'float' else f"{r} = ox_add({r}, {x}, {line});"
@@ -2068,24 +2086,25 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             count = 1 if name == 'abs' else 2
             if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
             c, t = vals[0]
-            if t not in ('int', 'float'): raise Err(line, f"{name}() needs int or float, not {tname(t)}")
+            if t not in (('int', 'float') if name == 'abs' else ('int', 'float', 'str')): raise Err(line, f"{name}() needs int{' or float' if name == 'abs' else ', float or str'}, not {tname(t)}")
             if name == 'abs':
                 return s.temp(t, f"fabs({c})" if t == 'float' else f"{c} < 0 ? ox_sub(0, {c}, {line}) : {c}", line), t
             d, dt = vals[1]
             if dt != t: raise Err(line, f"'{name}' needs matching types, got {tname(t)} and {tname(dt)}")
             if t == 'float': return s.temp(t, f"f{name}({c}, {d})", line), t
+            if t == 'str': return s.temp(t, f"ox_str_cmp({c}, {d}) {'<' if name == 'min' else '>'} 0 ? {c} : {d}", line), t
             return s.temp(t, f"{c} {'<' if name == 'min' else '>'} {d} ? {c} : {d}", line), t
         if name == 'contains' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'contains' takes 2 values")
             (c, ct), (d, dt) = vals
-            if ct != 'str' and (not isinstance(ct, tuple) or ct[1] not in ('int', 'float', 'str', 'bool')):
-                raise Err(line, f"contains() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
+            if ct != 'str' and not isinstance(ct, tuple):
+                raise Err(line, f"contains() needs a str, a list or an array, not {tname(ct)}" + (": use has(m, key)" if is_map(ct) else ""))
             return s.search(c, ct, d, dt, args[1], line, "contains()")
         if name == 'find' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'find' takes 2 values")
             (c, ct), (d, dt) = vals
-            if isinstance(ct, tuple) and ct[1] in ('int', 'float', 'str', 'bool'): return s.search(c, ct, d, dt, args[1], line, "find()", True)
-            if ct != 'str': raise Err(line, f"find() needs a str, or a list or array of int, float, str or bool, not {tname(ct)}")
+            if isinstance(ct, tuple) and not is_map(ct): return s.search(c, ct, d, dt, args[1], line, "find()", True)
+            if ct != 'str': raise Err(line, f"find() needs a str, a list or an array, not {tname(ct)}")
             s.want(dt, 'str', line, "find()")
             return s.temp('int', f"ox_find({c}, {d})", line), 'int'
         if name == 'join' and s.builtin(name):
