@@ -1,0 +1,3 @@
+tests/cases/hint_self_enum.og:1:1: error: 'Node': an enum can hold itself only through a list, as in  Node([Tree])
+    enum Tree { Leaf, Node(Tree, Tree) }
+exit 1
