@@ -261,6 +261,8 @@ Holding itself directly (`next: Node`) is an error, since the value would have n
 `==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
 
 ## Printing
+A float is written with 15 significant digits, or 16 or 17 when that is needed to read back the same value, so `float(str(x)) == x` and `0.1 + 0.2` prints as `0.30000000000000004`. Use `{x:.2}` for a fixed number of decimals.
+
 `print`, `write` and `eprint` take any value. A str on its own is written as it is; inside a list, struct, enum or map it is quoted:
 
     print([1, 2], Point(1.5, 2.0), Circle(3.0))   // [1, 2] Point(1.5, 2) Circle(3)
