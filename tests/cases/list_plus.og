@@ -1,0 +1,39 @@
+struct Bag { items: [str] }
+fn tail() -> [int] { return [8, 9] }
+fn take(var xs: [int]) -> [int] { return [pop(xs)] }
+fn join2(a: [int], b: [int]) -> [int] { return a + b }
+fn main() {
+    var a = [1, 2]
+    var xs: [int] = [1, 2]
+    let b = xs + [3]
+    let c: [int] = [0] + xs + tail() + xs
+    xs += [4]
+    xs += xs
+    xs = xs + tail()
+    xs += a
+    print(b, c, xs)
+    print(join2(xs[0..2], xs[2..4]), len(xs + xs))
+    var ys: [int] = [5, 6]
+    print(ys + take(ys), ys)
+
+    var s: [str] = ["s" + str(1)]
+    let s2 = s + ["t" + str(2)] + s
+    s += s2
+    print(s, s2)
+
+    var grid: [[str]] = [["g" + str(1)]]
+    var g2 = grid + grid
+    grid += grid
+    g2[0] += ["more"]
+    g2[1] += g2[0]
+    print(grid, g2)
+
+    var bags = [Bag(["b" + str(1)])]
+    bags += [Bag([])]
+    bags[1].items += bags[0].items
+    let all = bags + bags
+    var m: {str: [int]} = {"k": []}
+    m["k"] += [1]
+    m["k"] += [2]
+    print(all, m)
+}

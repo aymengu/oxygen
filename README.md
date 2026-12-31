@@ -270,7 +270,7 @@ A `let` or `var` without a type, such as `var xs = [Bag([])]`, is a list when it
 
     fn add_one(var n: int) { n += 1 }   // the caller's variable changes
 
-`extend(xs, ys)` adds a copy of every item of `ys`, a list or array of the same type, to the end of `xs` (not for items that hold lists).
+`a + b` is a new list with the items of both (`xs + [x]`). `xs += ys`, or `extend(xs, ys)`, adds a copy of every item of `ys`, a list or array of the same type, to the end of `xs`.
 
 A list is freed when its variable goes out of scope. A function can return a list; it is moved to the caller, not copied:
 
