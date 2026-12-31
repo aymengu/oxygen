@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | Generic functions only: no generic structs, closures or traits |
+| Learning, scripts, command-line tools, puzzles, small terminal games | Generic functions and structs only: no generic enums, closures or traits |
 | Checked indexing, overflow and divide-by-zero | No package manager, libraries or calls into C |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
@@ -85,7 +85,20 @@ A function can work on any type. Name the type parameters in `[ ]`:
 
 One copy is compiled for each set of types, so there is no run-time cost and nothing to declare about `T`. Each copy is type checked like ordinary code: `a + b` works for int, float and str, and a call with a bool is an error that says `in add with T = bool`. The ownership rules apply to each copy too, so `return xs[0]` is an error when the items are lists.
 
-Every type parameter must appear in a parameter, and a generic function that is never called is not type checked. There are no generic structs or enums yet, and a generic function cannot itself be passed as a function value or to `sort_by`.
+Every type parameter must appear in a parameter, and a generic function that is never called is not type checked. There are no generic enums yet, and a generic function cannot itself be passed as a function value or to `sort_by`.
+
+## Generic structs
+A struct can have type parameters too:
+
+    struct Stack[T] { items: [T] }
+
+    fn push_on[T](var s: Stack[T], x: T) { s.items.push(x) }
+
+    var s: Stack[str] = Stack([])      // an empty one needs the type
+    s.push_on("a")
+    let p = Pair(1, "x")               // worked out from the values
+
+The type is written `Stack[int]`. When a variable, parameter or return type gives it, the constructor uses that; otherwise it is worked out from the values. Each set of types becomes an ordinary struct, with the same copy and move rules. A generic struct that is never used is not type checked.
 
 ## Swapping and slicing
     a, b = b, a                    // swap

@@ -1,0 +1,6 @@
+import "lib"
+struct P { x: int }
+fn main() {
+    let a: lib.Box[int] = lib.Box(1, [])
+    print(a, lib.wrap(P(2)), lib.id(3), lib.open_box(lib.wrap(P(4))), lib.Box(P(5), []))
+}
