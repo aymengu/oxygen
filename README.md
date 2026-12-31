@@ -175,7 +175,7 @@ Holding itself directly (`next: Node`) is an error, since the value would have n
 
 Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `s` in place.
 
-`sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. If your program defines its own `sort`, that one is used instead.
+`sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. Each type has its own compiled sort, and long lists of int use a radix sort, which needs a temporary buffer of the same size (without the memory for it, they are sorted in place). If your program defines its own `sort`, that one is used instead.
 
 `sort_by(xs, key)` sorts a `var` list or array of anything by a key: `key` is the name of your own function that takes one item and returns an int, float or str. Items with equal keys keep their order, and `key` is called once for each item.
 

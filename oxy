@@ -1185,7 +1185,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not isinstance(t, tuple) or t[1] not in ('int', 'float', 'str'):
                 raise Err(line, f"sort() needs a list or array of int, float or str, not {tname(t)}")
             data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
-            s.emit(f"if ({count} > 1) qsort({data}, (size_t){count}, sizeof *{data}, ox_cmp_{PRIM[t[1]]});")
+            s.emit(f"ox_sort_{PRIM[t[1]]}({data}, {count});")
             return '', None
         if name == 'sort_by' and s.builtin(name): return s.sort_by(line, args)
         if name == 'reverse' and s.builtin(name):
@@ -1914,7 +1914,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.emit(f"int64_t {n} = {count};")
         s.emit(f"ox_key_{ck} *{k} = ox_list_alloc({n}, sizeof *{k}, {line});")
         s.emit(f"for (int64_t {i} = 0; {i} < {n}; {i}++) {{ {k}[{i}].key = fn_{f.replace('.', '$')}({item}); {k}[{i}].at = {i}; }}")
-        s.emit(f"qsort({k}, (size_t){n}, sizeof *{k}, ox_by_{ck});")
+        s.emit(f"ox_sort_by_{ck}({k}, {n});")
         s.emit(f"__typeof__(*{data}) *{old} = ox_list_alloc({n}, sizeof *{old}, {line});")
         s.emit(f"memcpy({old}, {data}, (size_t){n} * sizeof *{old});")
         drop = f" ox_free_ox_str(&{k}[{i}].key);" if key == 'str' else ''
@@ -2340,12 +2340,63 @@ static inline const char *ox_scan_int(ox_str s, int64_t *out) {   /* an optional
 }
 static inline int64_t ox_parse_int(ox_str s, int l) { int64_t v; const char *e = ox_scan_int(s, &v); if (e) ox_die_text(e, s, l); return v; }
 static inline bool ox_is_int(ox_str s) { int64_t v; return !ox_scan_int(s, &v); }
-static int ox_cmp_int64_t(const void *a, const void *b) { int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return (x > y) - (x < y); }
-static int ox_cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; if (isnan(x) || isnan(y)) return !!isnan(x) - !!isnan(y); return (x > y) - (x < y); }
-static int ox_cmp_ox_str(const void *a, const void *b) { return ox_str_cmp(*(const ox_str *)a, *(const ox_str *)b); }
-#define OX_BY(T) typedef struct { T key; int64_t at; } ox_key_##T; \
-    static int ox_by_##T(const void *a, const void *b) { const ox_key_##T *x = a, *y = b; int c = ox_cmp_##T(&x->key, &y->key); return c ? c : (x->at > y->at) - (x->at < y->at); }
-OX_BY(int64_t) OX_BY(double) OX_BY(ox_str)
+/* sort() and sort_by(): a quicksort written for each type, so comparing is not a call through a pointer. It turns into a
+   heap sort if the pivots are bad, so it is never quadratic. */
+#define OX_SORT(N, T, LT) \
+static inline bool ox_lt_##N(T x, T y) { return LT; } \
+static void ox_sift_##N(T *a, int64_t i, int64_t n) { \
+    T v = a[i]; \
+    for (int64_t c; (c = 2 * i + 1) < n; i = c) { if (c + 1 < n && ox_lt_##N(a[c], a[c + 1])) c++; if (!ox_lt_##N(v, a[c])) break; a[i] = a[c]; } \
+    a[i] = v; \
+} \
+static void ox_quick_##N(T *a, int64_t n, int depth) { \
+    while (n > 16) { \
+        if (!depth--) { \
+            for (int64_t i = n / 2; i--;) ox_sift_##N(a, i, n); \
+            while (--n > 0) { T t = a[0]; a[0] = a[n]; a[n] = t; ox_sift_##N(a, 0, n); } \
+            return; \
+        } \
+        T *m = a + (n - 1) / 2, *z = a + n - 1, t; \
+        if (ox_lt_##N(*m, *a)) { t = *m; *m = *a; *a = t; } \
+        if (ox_lt_##N(*z, *m)) { t = *m; *m = *z; *z = t; if (ox_lt_##N(*m, *a)) { t = *m; *m = *a; *a = t; } } \
+        T p = *m; int64_t i = -1, j = n; \
+        for (;;) { do i++; while (ox_lt_##N(a[i], p)); do j--; while (ox_lt_##N(p, a[j])); if (i >= j) break; t = a[i]; a[i] = a[j]; a[j] = t; } \
+        j++;   /* recurse into the smaller side only, so the stack stays small */ \
+        if (j < n - j) { ox_quick_##N(a, j, depth); a += j; n -= j; } else { ox_quick_##N(a + j, n - j, depth); n = j; } \
+    } \
+    for (int64_t i = 1; i < n; i++) { T v = a[i]; int64_t j = i; for (; j && ox_lt_##N(v, a[j - 1]); j--) a[j] = a[j - 1]; a[j] = v; } \
+} \
+static void ox_sort_##N(T *a, int64_t n) { \
+    int64_t i = 1; while (i < n && !ox_lt_##N(a[i], a[i - 1])) i++; \
+    if (i >= n) return;   /* already in order */ \
+    int depth = 0; for (int64_t k = n; k > 1; k >>= 1) depth += 2; \
+    ox_quick_##N(a, n, depth); \
+}
+OX_SORT(small_int, int64_t, x < y)
+OX_SORT(double, double, x < y || (isnan(y) && !isnan(x)))
+OX_SORT(ox_str, ox_str, ox_str_cmp(x, y) < 0)
+static void ox_sort_int64_t(int64_t *a, int64_t n) {   /* long lists of ints: radix sort, one pass for each byte that differs */
+    int64_t i = 1; while (i < n && a[i] >= a[i - 1]) i++;
+    if (i >= n) return;
+    int64_t *tmp = n < 512 ? 0 : malloc((size_t)n * sizeof *tmp);
+    if (!tmp) { ox_sort_small_int(a, n); return; }   /* short, or no memory to spare */
+    int64_t count[8][256] = {{0}}, *from = a, *to = tmp;
+    const uint64_t sign = (uint64_t)1 << 63;   /* flipping it puts negative numbers first */
+    for (i = 0; i < n; i++) { uint64_t u = (uint64_t)a[i] ^ sign; for (int b = 0; b < 8; b++) count[b][(u >> (8 * b)) & 255]++; }
+    for (int b = 0; b < 8; b++) {
+        int64_t *c = count[b], at = 0;
+        if (c[(((uint64_t)a[0] ^ sign) >> (8 * b)) & 255] == n) continue;
+        for (int v = 0; v < 256; v++) { int64_t here = c[v]; c[v] = at; at += here; }
+        for (i = 0; i < n; i++) to[c[(((uint64_t)from[i] ^ sign) >> (8 * b)) & 255]++] = from[i];
+        int64_t *t = from; from = to; to = t;
+    }
+    if (from != a) memcpy(a, from, (size_t)n * sizeof *a);
+    free(tmp);
+}
+#define OX_BY(T, LT) typedef struct { T key; int64_t at; } ox_key_##T; OX_SORT(by_##T, ox_key_##T, LT)
+OX_BY(int64_t, x.key < y.key || (x.key == y.key && x.at < y.at))   /* ties keep their order */
+OX_BY(double, ox_lt_double(x.key, y.key) || (!ox_lt_double(y.key, x.key) && x.at < y.at))
+OX_BY(ox_str, ox_str_cmp(x.key, y.key) < 0 || (ox_str_cmp(x.key, y.key) == 0 && x.at < y.at))
 static uint64_t ox_seed[2];
 static void ox_seed_init(void) {   /* a new seed each run, so outside input cannot be chosen to collide */
     FILE *f = fopen("/dev/urandom", "rb");
