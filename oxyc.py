@@ -889,8 +889,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if tb != 'str' and (not isinstance(tb, tuple) or tb[1] not in ('int', 'float', 'str', 'bool')):
                     raise Err(line, f"'in' needs a str, a map, or a list or array of int, float, str or bool, not {tname(tb)}")
                 return s.search(b, tb, a, ta, e[3], line, "value before 'in'")
+            if op == '+':   # two lists (or a list and an array) joined into a new list
+                if e[3][0] in ('array', 'repeat') and e[4][0] not in ('array', 'repeat') and is_list(s.peek_type(e[4])):
+                    lt = s.peek_type(e[4]); a, ta = s.new_list(lt, e[3], line), lt
+                else: a, ta = s.expr(e[3])
+                if is_list(ta):
+                    s.ctype(ta, line); s.n += 1; r = f"t{s.n}"
+                    s.own(ta, r, "{0}", line)
+                    s.clone(ta, a, r, line)   # before the right side, which may change the left one
+                    b, tb = (s.new_list(ta, e[4], line), ta) if e[4][0] in ('array', 'repeat') else s.expr(e[4])
+                    if not (isinstance(tb, tuple) and tb[1] == ta[1]): raise Err(line, f"'+' needs a list of {tname(ta[1])} on both sides, got {tname(ta)} and {tname(tb)}" + (": write xs + [item]" if tb == ta[1] else ""))
+                    s.append_copies(ta, r, b, tb, line)
+                    return r, ta
             # for == the left value must stay as it was while the right one is worked out
-            a, ta = s.value(e[3], [e[4]]) if op in ('==', '!=') else s.expr(e[3])
+            if op != '+': a, ta = s.value(e[3], [e[4]]) if op in ('==', '!=') else s.expr(e[3])
             if op in ('and', 'or'):
                 s.want(ta, 'bool', line, f"'{op}'")
                 r = s.temp('bool', a, line)
@@ -1023,7 +1035,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def fresh(s, e):
         """True if e builds a new value, which can be moved into place."""
-        return e[0] in ('moved', 'call', 'slice') or (e[0] == 'var' and e[2] in s.variants)
+        return e[0] in ('moved', 'call', 'slice', 'bin') or (e[0] == 'var' and e[2] in s.variants)
 
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
@@ -1206,18 +1218,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, lt
         if name == 'extend' and s.builtin(name):
             if len(args) != 2: raise Err(line, "'extend' takes 2 values")
-            new = s.literal_for(args[0], args[1])
-            c, t = new or s.expr(args[1])
-            l, lt = s.lvalue(args[0])
-            if not is_list(lt): raise Err(line, f"extend() needs a list, not {tname(lt)}")
-            if not (isinstance(t, tuple) and t[1] == lt[1]): raise Err(line, f"extend() needs a list or array of {tname(lt[1])}, not {tname(t)}")
-            if s.owns(lt[1]): raise Err(line, f"extend() cannot copy {tname(t)} yet: its items hold lists or maps")
-            data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
-            if root_name(args[0]) == root_name(args[1]) and is_list(t):   # xs.extend(xs): growing xs moves its items
-                c = s.copy_items(t, data, count, line); data, count = f"{c}.data", f"{c}.len"
-            s.n += 1; i = f"i{s.n}"
-            keep = f"ox_retain_{s.ctype(lt[1], line)}(&{data}[{i}]); " if s.counted(lt[1]) else ""
-            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{ {keep}ox_push_{s.ctype(lt, line)}(&{l}, {data}[{i}]); }}")
+            s.extend(args[0], args[1], line, "extend()")
             return '', None
         adds = name == 'push' or (name == 'insert' and s.builtin(name))
         if adds or name == 'pop' or (name == 'remove' and s.builtin(name)):
@@ -1541,6 +1542,27 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'int': return s.temp('int', f"ox_int({c}, {line})", line), 'int'
         return s.temp('float', f"sqrt({c})", line), 'float'
 
+    def extend(s, target, source, line, what):
+        """extend(xs, ys), xs += ys: adds a separate copy of every item of ys to the end of xs."""
+        new = s.literal_for(target, source)
+        c, t = new or s.expr(source)
+        l, lt = s.lvalue(target)
+        if not is_list(lt): raise Err(line, f"{what} needs a list, not {tname(lt)}")
+        if not (isinstance(t, tuple) and t[1] == lt[1]):
+            raise Err(line, f"{what} needs a list or array of {tname(lt[1])}, not {tname(t)}" + (": to add one item use push() or += [item]" if t == lt[1] else ""))
+        if root_name(target) == root_name(source) and is_list(t):   # xs += xs: growing xs moves its items
+            s.n += 1; r = f"t{s.n}"
+            s.own(t, r, "{0}", line); s.clone(t, c, r, line); c = r
+        s.append_copies(lt, l, c, t, line)
+
+    def append_copies(s, lt, l, c, t, line):
+        """Pushes onto the list l (of type lt) a copy of each item of the list or array c (of type t)."""
+        data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
+        s.n += 1; i, x = f"i{s.n}", f"x{s.n}"
+        s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{ {s.ctype(lt[1], line)} {x} = {{0}};")
+        s.clone(lt[1], f"{data}[{i}]", x, line)   # push() takes over what the copy holds
+        s.emit(f"ox_push_{s.ctype(lt, line)}(&{l}, {x}); }}")
+
     def map_call(s, name, line, args):
         n = 2 if name in ('has', 'del') else 3
         if len(args) != n: raise Err(line, f"'{name}' takes {n} values")
@@ -1717,7 +1739,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill_map(mt, f"o_{n}", e)
                 s.declare(n, mt, mut, line)
                 return
-            if is_list(ty) and e[0] not in ('call', 'slice'):
+            if is_list(ty) and e[0] not in ('call', 'slice', 'bin'):
                 if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
@@ -1804,6 +1826,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     vals.append(c)
                 l, _ = s.lvalue(target)
                 for c in vals: s.emit(f"ox_append(&{l}, {c}, {line});")
+                return
+            more = e if op == '+' else None
+            if (not op and e[0] == 'bin' and e[2] == '+' and target[0] == 'var' and e[3][0] == 'var' and e[3][2] == target[2]
+                    and not s.changed_by(e[4], target[2])): more = e[4]
+            if more is not None and is_list(s.type_of(target)):
+                s.extend(target, more, line, "+=" if op else "'+'")
                 return
             if op:
                 target = s.once(target)   # the target is read and then written: run its indexes only once
@@ -2003,7 +2031,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.fill_map(s.ret, r, e)
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
-                    if e[0] not in ('var', 'call', 'slice'): s.no_copy(t, line)
+                    if e[0] not in ('var', 'call', 'slice', 'bin'): s.no_copy(t, line)
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}': it cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
