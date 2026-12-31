@@ -186,6 +186,22 @@ class Parser:
                     variants.append((v, types)); s.eat(','); s.skip()
                 if n in s.enums or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
                 s.enums[n] = (variants, line)
+            elif s.eat('extern'):   # a C function:  extern "math.h" fn hypot(x: float, y: float) -> float
+                if s.kind() != 'str' or not re.fullmatch(r'"[\w+-]+(?:[./][\w+-]+)*"', s.peek()) or not s.peek().endswith('.h"'):
+                    raise Err(line, 'name the C header first, as in  extern "math.h" fn hypot(x: float, y: float) -> float')
+                header, lib = s.next()[1:-1], None
+                if s.peek() == 'link':
+                    s.next()
+                    if s.kind() != 'str' or not re.fullmatch(r'"\w[\w.+-]*"', s.peek()): raise Err(line, 'write the library name after link, as in  link "z"')
+                    lib = s.next()[1:-1]
+                s.need('fn'); n = s.name(); s.need('('); params = []
+                while not s.eat(')'):
+                    p = s.name(); s.need(':'); params.append((p, s.type()))
+                    if s.peek() != ')': s.need(',')
+                ret = s.type() if s.eat('->') else None
+                if any(t not in PRIM for _, t in params) or (ret is not None and ret not in PRIM): raise Err(line, "a C function can only take and return int, float, bool and str for now")
+                if n in fns: raise Err(line, f"function '{n}' is defined twice")
+                fns[n] = (params, ret, [('extern', line, header, lib, n)], line); s.var_params[n] = set()
             elif s.eat('fn'):
                 n = s.name()
                 if s.eat('['):
@@ -206,7 +222,7 @@ class Parser:
                 hint = ": a function starts with 'fn'" if s.peek() in ('def', 'func', 'function') else ''
                 if s.peek() == 'var': hint = ": there are no global variables; 'let' makes a constant"
                 if s.peek() == 'const': hint = ": write 'let' to make a constant"
-                raise Err(line, "only 'fn', 'struct', 'enum' and 'let' are allowed at top level" + hint)
+                raise Err(line, "only 'fn', 'struct', 'enum', 'let' and 'extern' are allowed at top level" + hint)
             s.skip()
         return structs, fns
 
@@ -680,7 +696,8 @@ class Gen:
         s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = Structs(structs, templates), fns, [], {}, {}
-        s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}   # list functions waiting for their item type; print and == functions
+        s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}
+        s.includes, s.libs = {}, {}   # for extern functions, in the order first seen   # list functions waiting for their item type; print and == functions
         s.ui = False
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
@@ -1445,6 +1462,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {name}[int] = {name}(...)")
         return App(name, [bound[n] for n in names]), new
 
+    def extern(s, proto, params, ret, node):
+        """A function that hands its values to a C function. The C compiler checks them against the header."""
+        _, line, header, lib, name = node
+        s.includes[header] = True
+        if lib: s.libs[lib] = True
+        s.emit('#pragma GCC diagnostic push')   # a declaration that does not fit the header must not build
+        for w in ('int-conversion', 'incompatible-pointer-types', 'implicit-function-declaration'): s.emit(f'#pragma GCC diagnostic error "-W{w}"')
+        s.emit(proto + " {")
+        strings = [p for p, t in params if t == 'str']
+        for p in strings: s.emit(f"char *c_{p} = ox_cstr(o_{p}, {line});")   # C gets its own copy
+        call = f"{name}({', '.join(('c_' if t == 'str' else 'o_') + p for p, t in params)})"
+        if ret is None: s.emit(call + ';')
+        elif ret == 'str': s.emit(f"const char *c = {call}; ox_str r = ox_from_c(c, {line});")   # copied before the arguments go
+        else: s.emit(f"{s.ctype(ret, line)} r = {call};")
+        for p in strings: s.emit(f"free(c_{p});")
+        if ret is not None: s.emit("return r;")
+        s.emit("}"); s.emit('#pragma GCC diagnostic pop')
+
     def prototype(s, n):
         params, ret, _, line = s.fns[n]
         ch = s.var_params[n]
@@ -1529,7 +1564,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"ox_assert_fail({msg}, {line});"); s.emit("}")
             return '', None
         if s.par and name in s.fns and name in s.serial:
-            why = s.serial[name]; why = why if why == 'a function value' else why + '()'
+            why = s.serial[name]; why = why if why.startswith('a ') else why + '()'
             raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
         if name == 'sort' and s.builtin('sort'):
@@ -2586,6 +2621,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 found = {k: v for k, v in everything[2].items() if k in need}
                 s.enums = {**s.enums, **found}
                 s.variants = {**s.variants, **{v: everything[3][v] for vs, _ in found.values() for v, _ in vs}}
+            if body and body[0][0] == 'extern':
+                s.extern(proto, params, ret, body[0])
+                continue
             try:
                 s.emit(proto + " {"); s.block(body)
                 if ret is not None:
@@ -2598,7 +2636,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
-        return '\n'.join([runtime, *s.types, *(p + ';' for p in protos), *s.out,
+        c_code = [*(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
+        return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
 
 def qualify(node, prefix, local, kind):
@@ -2715,6 +2754,7 @@ def serial_functions(fns, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
     calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
     found, more = {n: 'a function value' for n, (params, _, _, _) in fns.items() if any(isinstance(t, Func) for _, t in params)}, True
+    found.update({n: 'a C function' for n, (_, _, body, _) in fns.items() if body and body[0][0] == 'extern'})
     while more:
         more = False
         for n, names in calls.items():
@@ -2891,6 +2931,13 @@ static inline ox_str ox_case(ox_str s, char first, int l) {
     return r;
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
+static inline char *ox_cstr(ox_str s, int l) {   /* a copy that ends in a zero byte, for C */
+    if (s.len && memchr(s.p, 0, (size_t)s.len)) ox_die("a str with a zero byte cannot be passed to C", l);
+    char *p = malloc((size_t)s.len + 1); if (!p) ox_die("out of memory", l);
+    if (s.len) memcpy(p, s.p, (size_t)s.len);
+    p[s.len] = 0; return p;
+}
+static inline ox_str ox_from_c(const char *p, int l) { if (!p) ox_die("a C function returned NULL", l); return ox_heap(p, (int64_t)strlen(p)); }
 static ox_str ox_pad(ox_str v, int64_t width, int left, int zero) {   /* width counts characters, not bytes */
     int64_t chars = 0;
     for (int64_t i = 0; i < v.len; i++) chars += (v.p[i] & 0xC0) != 0x80;
@@ -3212,13 +3259,17 @@ def main():
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']
+        linked = re.findall(r'(?m)^/\* ox link (\S+) \*/$', code)
+        libs = [*(f'-l{l}' for l in linked), *libs]
         base = [*find_cc(), '-std=c11', *opt, cfile, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
         r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
         if r.returncode and threads:
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
             r = subprocess.run(base)
-        if r.returncode: sys.exit("oxy: C compiler failed (this is an oxy bug)")
+        if r.returncode:
+            declared = '\n#pragma GCC diagnostic push' in code
+            sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
         if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
 
 if __name__ == '__main__': main()

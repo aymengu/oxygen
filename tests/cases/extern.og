@@ -1,0 +1,16 @@
+// calling C functions
+extern "math.h" link "m" fn hypot(x: float, y: float) -> float
+extern "stdlib.h" fn llabs(x: int) -> int
+extern "stdlib.h" fn atoi(s: str) -> int
+extern "string.h" fn strlen(s: str) -> int
+extern "string.h" fn strstr(s: str, part: str) -> str
+extern "ctype.h" fn toupper(c: int) -> int
+extern "stdio.h" fn puts(s: str) -> int
+fn call(f: fn(int) -> int, x: int) -> int { return f(x) }
+
+fn main() {
+    print(hypot(3, 4), llabs(-7), atoi("12") + 1)
+    var s = "hello" + " world"
+    print(strlen(s[0..5]), strstr(s, "wor"), s)
+    print(chr(toupper(s[0])), call(llabs, -3))
+}

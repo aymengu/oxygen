@@ -8,7 +8,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | Generic functions and structs only: no generic enums, closures or traits |
-| Checked indexing, overflow and divide-by-zero | No package manager, libraries or calls into C |
+| Checked indexing, overflow and divide-by-zero | No package manager; calls into C take only numbers, bools and strings |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
 | Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start, so tests run only by hand |
@@ -99,6 +99,16 @@ A struct can have type parameters too:
     let p = Pair(1, "x")               // worked out from the values
 
 The type is written `Stack[int]`. When a variable, parameter or return type gives it, the constructor uses that; otherwise it is worked out from the values. Each set of types becomes an ordinary struct, with the same copy and move rules. A generic struct that is never used is not type checked.
+
+## Calling C
+    extern "math.h" link "m" fn hypot(x: float, y: float) -> float
+    extern "stdlib.h" fn atoi(s: str) -> int
+
+    print(hypot(3, 4), atoi("12"))
+
+`extern` names the C header and, after `link`, a library to link. The C compiler checks the declaration against the header when the program is built (`oxy check` does not), so a missing function or a pointer declared as an int stops the build. Values and results may be int, float, bool or str. C sizes can differ: an int passed to a C `int` is cut to 32 bits without a check.
+
+A str is copied on the way in and on the way out, so C never holds an Oxygen string. A str with a zero byte, or a C function returning NULL where a str is expected, is a panic. Memory that a C function allocates for its result is not freed. A C function cannot be called in a `parallel for`. C code is outside Oxygen's checks: it can crash the program, and a function that keeps a pointer to a str it was given will break.
 
 ## Swapping and slicing
     a, b = b, a                    // swap
@@ -378,13 +388,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 34% (21/61)**
+**Overall: 35% (22/62)**
 
 | Area | Done |
 |---|---|
 | Core language | 56% (9/16) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 18% (2/11) |
+| Standard library | 25% (3/12) |
 | Tools | 30% (3/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -422,10 +432,11 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 18% (2/11)
+### Standard library · 25% (3/12)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
-- [ ] Calls into C
+- [x] Calls into C with numbers, bools and strings
+- [ ] Calls into C with handles, byte buffers and your own `.c` files ([#117](../../issues/117))
 - [ ] Folders, paths and reading large files in pieces
 - [ ] Binary data
 - [ ] Sets
