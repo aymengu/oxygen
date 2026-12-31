@@ -3,11 +3,11 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.8 out of 10 for general use by other coders. Updated 2026-12-31: a function written where it is passed can now use the variables around it, such as `filter(xs, fn(x: int) -> bool { return x > limit })`, for numbers, bools, strings and plain structs. The score moved up a little (from 4.5) because this was a daily annoyance. What holds it back most is still there: no networking of its own, no debugger or package manager, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.9 out of 10 for general use by other coders. Updated 2026-12-31: a function written where it is passed can now use every variable around it, lists and maps included, so `filter(words, fn(w: str) -> bool { return w in stop_words })` just works. What holds it back most: no networking of its own, no debugger or package manager, functions cannot be stored, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and closures cannot capture lists or maps or be stored; the built-in file functions do not return `Result` yet |
+| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and closures cannot be stored or change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
@@ -92,7 +92,7 @@ It takes the same form as any other function. It can use the file's constants an
     filter(xs, fn(x: int) -> bool { return x > limit })
     sort_by(points, fn(p: Point) -> int { return abs(p.x - target) })
 
-Numbers, bools, strs, arrays, function parameters, and structs and enums without lists or maps are captured **by copy** when the function is passed. The copy is read-only: `total += x` inside is an error, so return a value instead. A list or map cannot be captured yet ([#138](../../issues/138)): pass it as a parameter. A call cannot also change a variable that its anonymous function uses. Nothing is allocated. It cannot use the type parameters of a generic function in its own signature, and it can only be written as an argument of a parameter of function type, or as the key of `sort_by`.
+Numbers, bools, strs, arrays, function parameters, and structs and enums without lists or maps are captured **by copy** when the function is passed. Lists, maps, sets and values holding them are **borrowed**: nothing is copied. Either way the variable is read-only inside (`total += x` or `seen.add(x)` is an error, so return a value instead). A call cannot also change a variable that its anonymous function uses. Nothing is allocated. It cannot use the type parameters of a generic function in its own signature, and it can only be written as an argument of a parameter of function type, or as the key of `sort_by`.
 
 ## Generic functions
 A function can work on any type. Name the type parameters in `[ ]`:
@@ -527,11 +527,11 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 51% (36/70)**
+**Overall: 52% (37/70)**
 
 | Area | Done |
 |---|---|
-| Core language | 70% (14/20) |
+| Core language | 75% (15/20) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 53% (8/15) |
 | Tools | 63% (7/11) |
@@ -543,7 +543,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 
 **Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
 
-### Core language · 70% (14/20)
+### Core language · 75% (15/20)
 - [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
 - [x] Structs, fixed arrays, lists and maps
 - [x] Enums with values, and `match` that must cover every case
@@ -559,7 +559,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] A standard way to return and pass on errors (`try`), instead of only a panic
 - [x] Anonymous functions that use nothing around them
 - [x] Closures that copy numbers, bools, strs and plain structs
-- [ ] Closures that use lists and maps around them ([#138](../../issues/138))
+- [x] Closures that read lists and maps around them
 - [ ] Storing functions in variables, structs and lists
 - [ ] A way for different types to share behaviour (traits or interfaces)
 - [ ] Public and private names in modules
