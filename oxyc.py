@@ -856,6 +856,7 @@ class Gen:
         s.ui = s.fs = s.proc = False
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
+        s.debug, s.at = None, 0   # debug: the source files, for --debug; at: the line being compiled
         s.outer, s.caps = None, {}   # while an anonymous function is compiled: the frame around it, and what it used from there
         s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
         s.unpacking = None   # the one expression that may give several values
@@ -1642,6 +1643,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.outer = (s.scopes, s.caps, s.outer)
             s.out, s.scopes, s.caps, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading = [], [{}], {}, ret, 0, None, None, {}, {}
             s.frame = len(s.closures) + 1
+            line_was, s.at = s.at, at
             s.closures[key] = None
             try:
                 for p, t in params: s.declare(p, t, False, at, s.byref(t, at))
@@ -1653,13 +1655,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 code, caps = s.out, s.caps
             finally:
                 s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame = saved
+                s.at = line_was
             proto = s.prototype(new)
             proto = proto.replace('(void)', '(const void *o_vp)') if not params else proto.replace('(', '(const void *o_vp, ', 1)
             env = 'E_' + new.replace('.', '$')
             if caps:
                 s.types.append(f"typedef struct {{ {' '.join(f'{s.ctype(t, at)} {chr(42) if ref else str()}c_{v};' for v, (t, _, ref) in caps.items())} }} {env};")
             s.protos.append(proto)
-            s.bodies += [proto + ' {', f'const {env} *o_env = o_vp;' if caps else '(void)o_vp;', *code, '}']
+            s.bodies += [*([f'\x01{int(at)}'] if s.debug else []), proto + ' {', f'const {env} *o_env = o_vp;' if caps else '(void)o_vp;', *code, '}', *(['\x010'] if s.debug else [])]
             s.closures[key] = cname, env, caps
         cname, env, caps = s.closures[key]
         if not caps: return cname, '0'
@@ -2519,7 +2522,35 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if any(x[0] == 'float' for x in items): return ('list', 'float')
         return ('list', s.peek_type(items[0]))
 
+    def mark(s, line):
+        """With --debug, notes that the C which follows comes from this line; 0 means from no line. See debug_lines()."""
+        if s.debug: s.emit(f'\x01{int(line)}')
+
     def stmt(s, st):
+        outer, s.at = s.at, st[1]
+        s.mark(s.at)
+        s.statement(st)
+        s.at = outer
+        s.mark(outer)
+
+    def debug_lines(s, code):
+        """Turns the notes left by mark() into #line directives, so a debugger shows and steps through .og files."""
+        out, at = [], None
+        for text in code.split('\n'):
+            if text.startswith('\x01'):
+                number, line = divmod(int(text[1:]), SPAN)
+                path = s.debug[number][0]
+                if line and path != '<built-in>':
+                    at = (line, os.path.abspath(path).replace('\\', '/').replace('"', '\\"'))
+                elif at:   # back to the C file itself
+                    at = None
+                    out.append(f'#line {len(out) + 2} "oxygen.c"')
+                continue
+            if at and text and not text.startswith('#'): out.append(f'#line {at[0]} "{at[1]}"')
+            out.append(text)
+        return '\n'.join(out)
+
+    def statement(s, st):
         k, line = st[0], st[1]
         if k == 'let':
             _, _, n, mut, ty, e = st
@@ -3068,6 +3099,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if body and body[0][0] == 'extern':
                     s.extern(proto, params, ret, body[0])
                     continue
+                s.at = line; s.mark(line)
                 s.emit(proto + " {"); s.block(body)
                 if ret is not None:
                     if not returns(body, s.builtin('exit')):
@@ -3075,6 +3107,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                         raise Err(line, f"'{n}' does not return a value on every path" + hint)
                     s.emit("ox_die(\"unreachable\", 0);")
                 s.emit("}")
+                s.at = 0; s.mark(0)
             except Err as x:
                 errors.setdefault((x.line, x.msg), Err(x.line, f"{x.msg} ({context})") if context else x)
                 s.done = {t: c for t, c in s.done.items() if c is not None}   # types cut off halfway
@@ -3090,8 +3123,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include "{h}"' if os.path.isfile(os.path.join(s.folder, h)) else f'#include <{h}>' for h in s.includes)]
         run = "fn_main();"
         if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
-        return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos + s.protos), *s.thunks.values(), *s.out, *s.bodies,
+        code = '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos + s.protos), *s.thunks.values(), *s.out, *s.bodies,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + run + " return 0; }", ''])
+        return s.debug_lines(code) if s.debug else code
 
 def qualify(node, prefix, local, kind):
     """Inside an imported file, its own functions and structs get the file's name in front. kind does the same for a type."""
@@ -3906,11 +3940,12 @@ def main():
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
         sys.exit(fmt(paths, '--check' in a))
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...")
     cmd, path = a[0], a[1]
-    rest, out, native = a[2:], None, False   # our options come first; what follows belongs to the program
+    rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
     while rest:
         if rest[0] == '--native': native = True; rest = rest[1:]
+        elif rest[0] == '--debug' and cmd in ('build', 'c'): debug = True; rest = rest[1:]
         elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
         else: break
     if rest[:1] == ['--']: rest = rest[1:]
@@ -3921,6 +3956,7 @@ def main():
         program = load(path, files)
         gen = Gen(*program)
         gen.folder = os.path.dirname(path) or '.'
+        gen.debug = files if debug else None
         code = gen.program(cmd == 'test')
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
@@ -3954,6 +3990,7 @@ def main():
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
         opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
+        if debug: opt = ['-g', '-O0', *(['-fno-sanitize=undefined'] if 'zig' in find_cc() else [])]   # zig checks C undefined behaviour at -O0
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']

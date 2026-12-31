@@ -3,14 +3,14 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5 out of 10 for general use by other coders. Updated 2026-12-31: `map`, `filter`, `any`, `all`, `count` and `repeat` are now built in, so common list code no longer needs hand-written loops. The score moves only from 4.9: there is still no networking of its own, debugger or package manager, functions cannot be stored, automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.2 out of 10 for general use by other coders. Updated 2026-12-31: programs can now be debugged in gdb by `.og` line (see [Debugging](#debugging)), and `map`, `filter`, `any`, `all`, `count` and `repeat` are built in. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and closures cannot be stored or change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
-| Clear compile errors, VS Code highlighting | No debugger or language server |
+| Clear compile errors, VS Code highlighting | No language server; debugging is basic (gdb, C-style names) |
 | Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start ([#60](https://github.com/aymengu/oxygen/issues/60)), so tests run only by hand |
 | | Window UI is Windows only; the language can still change |
 
@@ -31,6 +31,7 @@ From a clone, without installing:
     python oxy c file.og                   # show the generated C
     python oxy test file.og                # run its test_ functions
     python oxy fmt file.og                 # fix its indentation
+    python oxy build file.og --debug       # for gdb: see Debugging
 
 On Windows, without a C compiler:
 
@@ -258,6 +259,17 @@ When functions have type errors, one run reports the first one in each function,
 
 ## Formatting code
 `oxy fmt file.og ...` rewrites files with each line indented by four spaces per level of brackets (one more after a line that ends in an operator), and removes spaces at line ends and empty lines at the end. It does not change anything inside a line, or inside a `/* */` comment after its first line, and it never changes what the program means. `oxy fmt --check file.og` changes nothing, names the files that are not formatted and exits with status 1, which suits a script or a commit hook.
+
+## Debugging
+    python oxy build game.og --debug
+    gdb ./game
+    (gdb) break game.og:12        # or an imported file, such as board.og:30
+    (gdb) run
+    (gdb) next                    # one line;  step  goes into a function
+    (gdb) print o_score           # a variable called score
+    (gdb) bt                      # how the program got here
+
+`--debug` turns optimization off and records which `.og` line each piece of the program came from. Names are those of the generated C: a variable `x` is `o_x`, a function `f` is `fn_f`, and a str shows as its pointer `p` and length `len`. The built-in helpers such as `map` appear as lines of `oxygen.c`. Tried with gdb on Linux only.
 
 ## Writing tests
     fn add(a: int, b: int) -> int { return a + b }
@@ -542,14 +554,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 52% (37/70)**
+**Overall: 54% (38/70)**
 
 | Area | Done |
 |---|---|
 | Core language | 75% (15/20) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 53% (8/15) |
-| Tools | 63% (7/11) |
+| Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
 <!-- /progress -->
@@ -607,7 +619,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 63% (7/11)
+### Tools · 72% (8/11)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
@@ -616,7 +628,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Code formatter: indentation (`oxy fmt`)
 - [ ] Code formatter: spacing inside lines
 - [x] `oxy test` for users' own tests
-- [ ] Debugging that steps through `.og` lines
+- [x] Debugging that steps through `.og` lines
 - [ ] Language server: completion and errors while typing
 - [ ] Package manager
 
