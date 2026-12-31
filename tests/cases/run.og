@@ -1,0 +1,26 @@
+fn status(cmd: str) -> (int, str) {
+    return run(["sh", "-c", cmd])
+}
+
+fn main() {
+    print("before")
+    let code, out = run(["echo", "a b", "*", "; x", "\"q\""])
+    print(code, out.trim())
+    let c2, o2 = status("printf hi; exit 3")
+    print(c2, o2, len(o2))
+    var cmd = ["printf", "%s|"]
+    cmd.push("one")
+    cmd.push("two")
+    let c3, o3 = run(cmd)
+    print(c3, o3)
+    let c4, o4 = run(["no-such-program-here"])
+    print(c4, len(o4))
+    let _, big = status("head -c 100000 /dev/zero | tr '\\0' x")
+    print(len(big))
+    var total = 0
+    for i in 0..50 {
+        let _, n = run(["echo", str(i)])
+        total += int(n.trim())
+    }
+    print(total)
+}

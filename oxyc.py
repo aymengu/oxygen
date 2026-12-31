@@ -685,7 +685,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -739,7 +739,7 @@ class Gen:
         s.structs, s.fns, s.types, s.done, s.sizes = Structs(structs, templates), fns, [], {}, {}
         s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}
         s.includes, s.libs = {}, {}   # for extern functions, in the order first seen   # list functions waiting for their item type; print and == functions
-        s.ui = s.fs = False
+        s.ui = s.fs = s.proc = False
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.unpacking = None   # the one expression that may give several values
@@ -1918,6 +1918,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name != 'append_file': return s.temp('bool', call, line), 'bool'
             s.emit(call + ';')
             return '', None
+        if name == 'run' and s.builtin(name):
+            if s.par: raise Err(line, "run() is not allowed inside a parallel loop")
+            at = vals[0][1] if len(vals) == 1 else None
+            if not (isinstance(at, tuple) and at[1] == 'str'): raise Err(line, "'run' takes a list of str: the program, then its arguments, as in  run([\"git\", \"status\"])")
+            s.proc = True
+            t = Several(['int', 'str']); s.structs[t] = ([('0', 'int'), ('1', 'str')], line)
+            cl = s.ctype(t, line); a = vals[0][0]
+            data, count = (f"{a}.data", f"{a}.len") if is_list(at) else (f"{a}.v", at[2])
+            s.n += 1; r = f"r{s.n}"
+            s.emit(f"{cl} {r} = {{0}}; {r}.f_0 = ox_run({data}, {count}, &{r}.f_1, {line});")
+            return s.temp(t, r, line, True), t
         if name == 'env' and s.builtin(name):
             if len(vals) != 1 or vals[0][1] != 'str': raise Err(line, "'env' takes 1 str, the name of an environment variable")
             return s.temp('str', f"ox_env({vals[0][0]})", line), 'str'
@@ -2857,6 +2868,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         if s.fs: runtime += FS_RUNTIME   # dirent.h only when a program asks about files
+        if s.proc: runtime += PROC_RUNTIME
         c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include "{h}"' if os.path.isfile(os.path.join(s.folder, h)) else f'#include <{h}>' for h in s.includes)]
         run = "fn_main();"
         if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
@@ -2966,7 +2978,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','append_file','make_dir','remove_file','rename_file','exit','eprint', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','append_file','make_dir','remove_file','rename_file','run','exit','eprint', *UI}
 
 def key_name(e):
     """The function named by sort_by's second value, written f or file.f."""
@@ -3517,6 +3529,105 @@ static ox_str ox_key_text(void) {   /* the character the last key() read, as typ
     return ox_heap(b, n);
 }
 static void ox_sleep(int64_t ms) { fflush(stdout); ox_pump(); if (ms > 0) Sleep((DWORD)ms); ox_pump(); }
+'''
+
+# run(): no shell is involved, so each argument reaches the program exactly as it is
+PROC_RUNTIME = r'''
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+#endif
+typedef struct { char *p; size_t len, cap; } ox_buf;
+static void ox_buf_add(ox_buf *b, const char *s, size_t n, int l) {
+    if (b->len + n > b->cap) {
+        size_t c = b->cap ? b->cap : 4096; while (c < b->len + n) c *= 2;
+        char *p = realloc(b->p, c); if (!p) ox_die("out of memory", l);
+        b->p = p; b->cap = c;
+    }
+    if (n) memcpy(b->p + b->len, s, n);
+    b->len += n;
+}
+static int64_t ox_run(const ox_str *args, int64_t n, ox_str *out, int l) {
+    if (n < 1) ox_die("run() needs the name of a program", l);
+    char **argv = malloc(((size_t)n + 1) * sizeof *argv); if (!argv) ox_die("out of memory", l);
+    for (int64_t i = 0; i < n; i++) argv[i] = ox_cstr(args[i], l);
+    argv[n] = 0;
+    ox_buf got = {0, 0, 0}; char chunk[4096]; int64_t code = 127;   /* 127: it could not be started */
+    fflush(stdout);
+#ifdef _WIN32
+    ox_buf cmd = {0, 0, 0};
+    for (int64_t i = 0; i < n; i++) {   /* quoted the way C programs take a command line apart */
+        ox_buf_add(&cmd, i ? " \"" : "\"", i ? 2 : 1, l);
+        size_t slashes = 0;
+        for (const char *p = argv[i]; *p; p++) {
+            if (*p == '"') for (size_t k = 0; k <= slashes; k++) ox_buf_add(&cmd, "\\", 1, l);
+            slashes = *p == '\\' ? slashes + 1 : 0;
+            ox_buf_add(&cmd, p, 1, l);
+        }
+        for (size_t k = 0; k < slashes; k++) ox_buf_add(&cmd, "\\", 1, l);
+        ox_buf_add(&cmd, "\"", 1, l);
+    }
+    ox_buf_add(&cmd, "", 1, l);
+    /* batch files go through cmd.exe, which reads arguments as commands: not started */
+    size_t len = strlen(argv[0]); while (len && (argv[0][len - 1] == ' ' || argv[0][len - 1] == '.')) len--;
+    int batch = len >= 4 && (!_strnicmp(argv[0] + len - 4, ".bat", 4) || !_strnicmp(argv[0] + len - 4, ".cmd", 4));
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, 0, TRUE}; HANDLE rd, wr;
+    if (!batch && CreatePipe(&rd, &wr, &inherit, 0)) {
+        SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOA si; PROCESS_INFORMATION pi; memset(&si, 0, sizeof si); si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = wr;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE); si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        BOOL ok = CreateProcessA(0, cmd.p, 0, 0, TRUE, 0, 0, 0, &si, &pi);
+        CloseHandle(wr);
+        if (ok) {
+            DWORD k, status = 127;
+            while (ReadFile(rd, chunk, sizeof chunk, &k, 0) && k) ox_buf_add(&got, chunk, k, l);
+            WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &status);
+            code = (int64_t)status; CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+        }
+        CloseHandle(rd);
+    }
+    free(cmd.p);
+#else
+    int fd[2];
+    if (!pipe(fd)) {
+        posix_spawn_file_actions_t acts; pid_t pid;
+        posix_spawn_file_actions_init(&acts);
+        posix_spawn_file_actions_addclose(&acts, fd[0]);
+        posix_spawn_file_actions_adddup2(&acts, fd[1], 1);
+        posix_spawn_file_actions_addclose(&acts, fd[1]);
+        int failed = posix_spawnp(&pid, argv[0], &acts, 0, argv, environ);
+        posix_spawn_file_actions_destroy(&acts);
+        close(fd[1]);
+        if (!failed) {
+            for (;;) {
+                ssize_t k = read(fd[0], chunk, sizeof chunk);
+                if (k > 0) ox_buf_add(&got, chunk, (size_t)k, l);
+                else if (k == 0 || errno != EINTR) break;
+            }
+            int status = 0; pid_t done;
+            while ((done = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
+            if (done == pid) code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        }
+        close(fd[0]);
+    }
+#endif
+    for (int64_t i = 0; i < n; i++) free(argv[i]);
+    free(argv);
+    *out = ox_heap(got.len ? got.p : "", (int64_t)got.len);
+    free(got.p);
+    return code;
+}
 '''
 
 # ---------- driver ----------
