@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
-import difflib, os, re, shutil, subprocess, sys, tempfile
+import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 
 class Err(Exception):
     def __init__(self, line, msg): self.line, self.msg = line, msg
@@ -3933,6 +3933,39 @@ def find_cc():
     if shutil.which('zig'): return ['zig', 'cc']
     sys.exit("oxy: no C compiler found. Install clang, gcc or zig (or set OXY_CC).")
 
+CACHE_SIZE = 50   # programs kept by  oxy run
+
+def cache_folder():
+    """Where oxy run keeps compiled programs, or None. It is the user's own folder, never a shared one such as /tmp."""
+    if os.environ.get('OXY_NO_CACHE'): return None
+    base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+    if not base or not os.path.isabs(base): return None
+    folder = os.path.join(base, 'oxygen')
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if os.name != 'nt' and (os.stat(folder).st_uid != os.getuid() or os.stat(folder).st_mode & 0o022): return None
+    except OSError: return None
+    return folder
+
+def cache_name(code, command):
+    """A name that changes with anything that changes the program: its C, the flags, the compiler and the machine."""
+    compiler = shutil.which(command[0]) or command[0]
+    try: stamp = (os.path.realpath(compiler), os.stat(compiler).st_size, os.stat(compiler).st_mtime_ns)
+    except OSError: return None
+    what = repr((code, command, stamp, sys.platform, platform.machine()))
+    return hashlib.sha256(what.encode('utf-8', 'surrogatepass')).hexdigest()[:32] + '.exe'
+
+def keep(exe, kept):
+    """Puts a copy of exe in the cache and drops the programs that have not been run for longest. Failing is harmless."""
+    try:
+        part = f"{kept}.{os.getpid()}"
+        shutil.copy2(exe, part)
+        os.replace(part, kept)   # all at once, so another oxy never runs half a file
+        folder = os.path.dirname(kept)
+        old = sorted((os.path.join(folder, f) for f in os.listdir(folder) if f.endswith('.exe')), key=os.path.getmtime)
+        for path in old[:-CACHE_SIZE]: os.remove(path)
+    except OSError: pass
+
 def main():
     a = sys.argv[1:]
     if a[:1] == ['fmt']:
@@ -4000,13 +4033,24 @@ def main():
         libs = [*(f'-l{l}' for l in linked if not l.endswith('.c')), *libs]
         base = [*find_cc(), '-std=c11', *opt, '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
+        # A program that calls C depends on headers, .c files and libraries that may change unseen, so it is always rebuilt.
+        folder = cache_folder() if cmd == 'run' and not native and '\n/* ox extern */\n' not in code else None
+        name = folder and cache_name(code, [*find_cc(), *opt, *libs, str(threads)])   # no paths: the same program anywhere
+        kept = name and os.path.join(folder, name)
+        if kept and os.path.isfile(kept):
+            try:
+                os.utime(kept)
+                sys.exit(subprocess.run([kept, *rest]).returncode)
+            except OSError: pass   # removed or unusable: build it again
         r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
         if r.returncode and threads:
+            kept = None   # not kept, so the warning is repeated and a fixed compiler is picked up
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
             r = subprocess.run(base)
         if r.returncode:
             declared = '\n/* ox extern */\n' in code
             sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, your own .c files, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
+        if kept: keep(exe, kept)
         if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
         if cmd == 'test':   # each test in its own process, so a panic fails only that one
             failed = 0

@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.2 out of 10 for general use by other coders. Updated 2026-12-31: programs can now be debugged in gdb by `.og` line (see [Debugging](#debugging)), and `map`, `filter`, `any`, `all`, `count` and `repeat` are built in. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: running an unchanged program again no longer waits for the C compiler, programs can be debugged in gdb by `.og` line (see [Debugging](#debugging)), and `map`, `filter`, `any`, `all`, `count` and `repeat` are built in. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -41,6 +41,8 @@ On Windows, without a C compiler:
     .\examples\snake_ui.exe
 
 `parallel for` needs a compiler with OpenMP, such as gcc. zig does not include it, so with zig these loops run on one core and `oxy` prints a warning.
+
+`oxy run` keeps the compiled program, so running it again without changes skips the C compiler. On one Linux machine with gcc (median of 7) `tests/cases/maps.og` went from 0.33 s to 0.04 s. The last 50 programs are kept in `~/.cache/oxygen` (`%LOCALAPPDATA%\oxygen` on Windows); set `OXY_NO_CACHE=1` to turn this off. Programs that call C, and `--native` builds, are compiled every time.
 
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
