@@ -1,0 +1,20 @@
+import "json"
+
+fn main() {
+    let text = "{\"name\": \"ann\", \"age\": 31, \"score\": 9.5, \"admin\": false, \"tags\": [\"a\\n\", \"\\u00e9\\ud83d\\ude00\"]}"
+    let user, err = json.parse(text)
+    assert(err == "", err)
+    print(json.get_str(user, "name", "?"), json.get_int(user, "age", 0), json.get_num(user, "score", 0), json.get_bool(user, "admin", true))
+    print(json.get_int(user, "name", -1), json.get_str(user, "missing", "none"))
+    for tag in json.items(json.get(user, "tags")) { print(json.encode(tag)) }
+    match user {
+        json.JObject(fields) { print(len(fields), fields[0].key) }
+        else { print("not an object") }
+    }
+    let made = json.JList([json.JInt(1), json.JNum(2.0), json.JStr("q\"\\"), json.JNull, json.JObject([])])
+    print(json.encode(made))
+    let _, bad = json.parse("{\"a\": 1,\n}")
+    print(bad)
+    let _, lone = json.parse("\"abc\\")
+    print(lone)
+}

@@ -3278,16 +3278,372 @@ HELPERS = {
 }''',
 }
 
+# Modules that come with Oxygen, written in Oxygen. A file of the same name next to the program is used instead.
+MODULES = {'json': r'''// JSON reading and writing:  import "json"
+enum Json { JNull, JBool(bool), JInt(int), JNum(float), JStr(str), JList([Json]), JObject([Field]) }
+struct Field { key: str, value: Json }
+struct Reader { text: str, at: int, error: str }
+
+// The value and "", or JNull and what is wrong.
+fn parse(text: str) -> (Json, str) {
+    var r = Reader(text, 0, "")
+    let v = value(r, 0)
+    space(r)
+    if r.error == "" and r.at < len(text) { fail(r, "text after the value") }
+    if r.error != "" { return JNull, r.error }
+    return v, ""
+}
+
+fn fail(var r: Reader, why: str) {
+    if r.error != "" { return }
+    var line = 1
+    for i in 0..min(r.at, len(r.text)) { if r.text[i] == 10 { line += 1 } }
+    r.error = f"{why} on line {line}"
+}
+
+fn peek(r: Reader) -> int { return if r.at < len(r.text) { r.text[r.at] } else { -1 } }
+
+fn space(var r: Reader) {
+    while r.at < len(r.text) {
+        let c = r.text[r.at]
+        if c != 32 and c != 9 and c != 10 and c != 13 { return }
+        r.at += 1
+    }
+}
+
+fn take(var r: Reader, c: int) -> bool {
+    space(r)
+    if peek(r) != c { return false }
+    r.at += 1
+    return true
+}
+
+fn value(var r: Reader, depth: int) -> Json {
+    space(r)
+    let c = peek(r)
+    if (c == 91 or c == 123) and depth >= 500 {
+        fail(r, "nested too deeply")
+        return JNull
+    }
+    if c == 34 { return JStr(string(r)) }
+    if c == 91 {
+        r.at += 1
+        var items: [Json] = []
+        if take(r, 93) { return JList(items) }
+        while r.error == "" {
+            items.push(value(r, depth + 1))
+            if take(r, 93) { break }
+            if not take(r, 44) { fail(r, "expected ',' or ']'") }
+        }
+        return JList(items)
+    }
+    if c == 123 {
+        r.at += 1
+        var fields: [Field] = []
+        if take(r, 125) { return JObject(fields) }
+        while r.error == "" {
+            space(r)
+            if peek(r) != 34 {
+                fail(r, "expected a key in quotes")
+                break
+            }
+            let key = string(r)
+            if not take(r, 58) { fail(r, "expected ':'") }
+            fields.push(Field(key, value(r, depth + 1)))
+            if take(r, 125) { break }
+            if not take(r, 44) { fail(r, "expected ',' or '}'") }
+        }
+        return JObject(fields)
+    }
+    if word(r, "null") { return JNull }
+    if word(r, "true") { return JBool(true) }
+    if word(r, "false") { return JBool(false) }
+    return number(r)
+}
+
+fn word(var r: Reader, w: str) -> bool {
+    let end = r.at + len(w)
+    if end > len(r.text) or r.text[r.at..end] != w { return false }
+    r.at = end
+    return true
+}
+
+fn digits(var r: Reader) -> int {
+    let start = r.at
+    while peek(r) >= 48 and peek(r) <= 57 { r.at += 1 }
+    return r.at - start
+}
+
+fn number(var r: Reader) -> Json {
+    let start = r.at
+    if peek(r) == 45 { r.at += 1 }
+    let first = peek(r)
+    let whole = digits(r)
+    var ok = whole > 0 and (first != 48 or whole == 1)
+    var exact = true
+    if ok and peek(r) == 46 {
+        r.at += 1
+        exact = false
+        ok = digits(r) > 0
+    }
+    if ok and (peek(r) == 101 or peek(r) == 69) {
+        r.at += 1
+        exact = false
+        if peek(r) == 43 or peek(r) == 45 { r.at += 1 }
+        ok = digits(r) > 0
+    }
+    let s = r.text[start..r.at]
+    if ok and exact and is_int(s) { return JInt(int(s)) }
+    if ok and is_float(s) { return JNum(float(s)) }
+    fail(r, if ok { "number too large" } else { "expected a value" })
+    return JNull
+}
+
+fn hex4(var r: Reader) -> int {
+    var n = 0
+    for i in 0..4 {
+        let c = peek(r)
+        var d = -1
+        if c >= 48 and c <= 57 { d = c - 48 }
+        if c >= 97 and c <= 102 { d = c - 87 }
+        if c >= 65 and c <= 70 { d = c - 55 }
+        if d < 0 {
+            fail(r, "\\u needs 4 hex digits")
+            return 0
+        }
+        n = n * 16 + d
+        r.at += 1
+    }
+    return n
+}
+
+fn utf8(n: int) -> str {
+    if n < 128 { return chr(n) }
+    if n < 2048 { return chr(192 + n / 64) + chr(128 + n % 64) }
+    if n < 65536 { return chr(224 + n / 4096) + chr(128 + n / 64 % 64) + chr(128 + n % 64) }
+    return chr(240 + n / 262144) + chr(128 + n / 4096 % 64) + chr(128 + n / 64 % 64) + chr(128 + n % 64)
+}
+
+fn escape(var r: Reader) -> str {
+    let c = peek(r)
+    r.at += 1
+    if c == 34 { return "\"" }
+    if c == 92 { return "\\" }
+    if c == 47 { return "/" }
+    if c == 110 { return "\n" }
+    if c == 116 { return "\t" }
+    if c == 114 { return "\r" }
+    if c == 98 { return chr(8) }
+    if c == 102 { return chr(12) }
+    if c != 117 {
+        fail(r, "unknown escape")
+        return ""
+    }
+    var n = hex4(r)
+    if n >= 55296 and n < 56320 and word(r, "\\u") {
+        let low = hex4(r)
+        if low >= 56320 and low < 57344 { return utf8(65536 + (n - 55296) * 1024 + low - 56320) }
+        fail(r, "half of a surrogate pair")
+    }
+    if n >= 55296 and n < 57344 { fail(r, "half of a surrogate pair") }
+    return utf8(n)
+}
+
+fn string(var r: Reader) -> str {
+    r.at += 1
+    var out = ""
+    var start = r.at
+    while r.at < len(r.text) {
+        let c = r.text[r.at]
+        if c == 34 {
+            out += r.text[start..r.at]
+            r.at += 1
+            return out
+        }
+        if c < 32 {
+            fail(r, "line break or control character in a str")
+            return out
+        }
+        r.at += 1
+        if c == 92 {
+            out += r.text[start..r.at - 1]
+            out += escape(r)
+            start = r.at
+        }
+    }
+    fail(r, "str is never closed")
+    return out
+}
+
+// The value as JSON text, with no spaces.
+fn encode(v: Json) -> str {
+    var out = ""
+    add_value(v, out)
+    return out
+}
+
+fn add_str(s: str, var out: str) {
+    out += "\""
+    var start = 0
+    for i in 0..len(s) {
+        let c = s[i]
+        if c >= 32 and c != 34 and c != 92 { continue }
+        out += s[start..i]
+        start = i + 1
+        if c == 34 { out += "\\\"" }
+        else if c == 92 { out += "\\\\" }
+        else if c == 10 { out += "\\n" }
+        else if c == 9 { out += "\\t" }
+        else if c == 13 { out += "\\r" }
+        else {
+            out += if c < 16 { "\\u000" } else { "\\u001" }
+            out += "0123456789abcdef"[c % 16..c % 16 + 1]
+        }
+    }
+    out += s[start..len(s)]
+    out += "\""
+}
+
+fn add_value(v: Json, var out: str) {
+    match v {
+        JNull { out += "null" }
+        JBool(b) { out += str(b) }
+        JInt(n) { out += str(n) }
+        JNum(x) {
+            if x - x != 0.0 { out += "null" }
+            else {
+                let s = str(x)
+                out += s
+                if "." not in s and "e" not in s { out += ".0" }
+            }
+        }
+        JStr(s) { add_str(s, out) }
+        JList(items) {
+            out += "["
+            for i, item in items {
+                if i > 0 { out += "," }
+                add_value(item, out)
+            }
+            out += "]"
+        }
+        JObject(fields) {
+            out += "{"
+            for i, f in fields {
+                if i > 0 { out += "," }
+                add_str(f.key, out)
+                out += ":"
+                add_value(f.value, out)
+            }
+            out += "}"
+        }
+    }
+}
+
+// The member of an object, copied; JNull when it is missing. The last of two equal keys wins.
+fn get(v: Json, key: str) -> Json {
+    match v {
+        JObject(fields) {
+            for i in 0..len(fields) {
+                if fields[len(fields) - 1 - i].key == key { return copy(fields[len(fields) - 1 - i].value) }
+            }
+        }
+        else { }
+    }
+    return JNull
+}
+
+// One member of an object by key, or the fallback when it is missing or another kind. Nothing is copied but a str.
+fn get_str(v: Json, key: str, fallback: str) -> str {
+    match v {
+        JObject(fields) {
+            for i in 0..len(fields) {
+                if fields[len(fields) - 1 - i].key == key {
+                    match fields[len(fields) - 1 - i].value {
+                        JStr(s) { return s }
+                        else { return fallback }
+                    }
+                }
+            }
+        }
+        else { }
+    }
+    return fallback
+}
+
+fn get_int(v: Json, key: str, fallback: int) -> int {
+    match v {
+        JObject(fields) {
+            for i in 0..len(fields) {
+                if fields[len(fields) - 1 - i].key == key {
+                    match fields[len(fields) - 1 - i].value {
+                        JInt(n) { return n }
+                        else { return fallback }
+                    }
+                }
+            }
+        }
+        else { }
+    }
+    return fallback
+}
+
+fn get_num(v: Json, key: str, fallback: float) -> float {
+    match v {
+        JObject(fields) {
+            for i in 0..len(fields) {
+                if fields[len(fields) - 1 - i].key == key {
+                    match fields[len(fields) - 1 - i].value {
+                        JInt(n) { return float(n) }
+                        JNum(x) { return x }
+                        else { return fallback }
+                    }
+                }
+            }
+        }
+        else { }
+    }
+    return fallback
+}
+
+fn get_bool(v: Json, key: str, fallback: bool) -> bool {
+    match v {
+        JObject(fields) {
+            for i in 0..len(fields) {
+                if fields[len(fields) - 1 - i].key == key {
+                    match fields[len(fields) - 1 - i].value {
+                        JBool(b) { return b }
+                        else { return fallback }
+                    }
+                }
+            }
+        }
+        else { }
+    }
+    return fallback
+}
+
+// The items of a list, copied; empty for anything else.
+fn items(v: Json) -> [Json] {
+    match v {
+        JList(found) { return copy(found) }
+        else { }
+    }
+    var none: [Json] = []
+    return none
+}
+'''}
+
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
     fns, var_params, exports, views, types, enums, generics, templates, handles = {}, {}, {}, {}, {}, {}, {}, {}, {}
     enum_templates = {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
-    def parse(file, module, loading):
-        with open(file, encoding='utf-8-sig') as f:
-            try: src = f.read()
-            except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
+    def parse(file, module, loading, src=None):
+        if src is None:
+            with open(file, encoding='utf-8-sig') as f:
+                try: src = f.read()
+                except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
         files.append((file, src))
         def imported(name, line):
             """The constants of an imported file, loading it the first time."""
@@ -3295,8 +3651,9 @@ def load(path, files):
             if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
             if name not in exports:
                 other = (folder + '/' if folder else '') + name + '.og'
-                if not os.path.isfile(other): raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
-                exports[name] = parse(other, name, loading | {name})
+                if os.path.isfile(other): exports[name] = parse(other, name, loading | {name})
+                elif name in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
+                else: raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
             return exports[name]
         parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
         structs, own = parser.program()

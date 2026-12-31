@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.4 out of 10 for general use by other coders. Updated 2027-01-01: searching lists now works for any comparable value, there are now `sorted`, `reversed`, `unwrap_or`, dates and text by character, and common habits from other languages get an error that says what to write. These are small gains, so the score has moved only from 5.3, and the last round (`sorted`, `unwrap_or`, hints) did not move it. The biggest blockers are unchanged: no license (so others have no permission to use it yet), no package manager or language server, no JSON or networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.6 out of 10 for general use by other coders. Updated 2027-01-01: programs can now read and write JSON with `import "json"`, and reading text from variables and fields got much faster. The biggest blockers are: no license (so others have no permission to use it yet), no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -319,6 +319,28 @@ Any other `%` code is a panic. There is no date parsing or date arithmetic yet b
 
 A `let` outside any function is a constant. It can be an int, float, bool or str, built from literals and the constants above it (`+ - * / %`, `-`, `not`, and `+` to join strings). It is worked out while compiling, so it costs nothing at run time, and mistakes such as overflow or division by zero are compile errors. An int constant can be an array size or repeat count: `[0; CELLS]`. There are no global variables.
 
+## JSON
+    import "json"
+
+    let user, err = json.parse(read_file("user.json"))
+    if err != "" {
+        eprint(err)                                      // such as: expected ':' on line 3
+        exit(1)
+    }
+    print(json.get_str(user, "name", "?"), json.get_int(user, "age", 0))
+    for tag in json.items(json.get(user, "tags")) { print(json.encode(tag)) }
+
+`parse` returns the value and `""`, or `JNull` and what is wrong. A value is a `json.Json`: `JNull`, `JBool(bool)`, `JInt(int)`, `JNum(float)`, `JStr(str)`, `JList([json.Json])` or `JObject([json.Field])`, where a field has a `key` and a `value`. A whole number that fits in an int is a `JInt`, so large ids keep every digit; other numbers are `JNum`. Objects keep their order.
+
+`get_str`, `get_int`, `get_num` and `get_bool` take an object, a key and a fallback for a key that is missing or holds another kind. `get_int` does not accept `30.0`; `get_num` accepts both kinds of number. `get(value, key)` and `items(value)` return **copies**, so in a hot loop use `match` instead, which copies nothing. A lookup goes through the object's fields one by one.
+
+To write JSON, build a value and call `encode`, which adds no spaces:
+
+    let doc = json.JObject([json.Field("id", json.JInt(7)), json.Field("tags", json.JList([]))])
+    print(json.encode(doc))                              // {"id":7,"tags":[]}
+
+A float that is infinite or not a number is written as `null`. Values nested more than 500 deep are rejected. On one 1-core Linux VM with gcc, parsing a 7.7 MB file took 0.11 s (Python's `json`: 0.07 s) and encoding it 0.06 s (Python: 0.07 s). The module is written in Oxygen and compiled into programs that import it. A `json.og` of your own next to the program is used instead.
+
 ## Modules
     // geometry.og
     fn area(w: int, h: int) -> int { return w * h }
@@ -581,13 +603,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 57% (40/70)**
+**Overall: 58% (41/70)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 60% (9/15) |
+| Standard library | 66% (10/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -629,7 +651,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 60% (9/15)
+### Standard library · 66% (10/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
@@ -642,7 +664,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Dates and clock time
 - [x] Reading environment variables
 - [x] Running other programs
-- [ ] JSON
+- [x] JSON
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
