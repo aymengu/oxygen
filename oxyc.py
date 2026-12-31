@@ -548,6 +548,11 @@ def root_name(e):
     while e[0] in ('field', 'index'): e = e[2]
     return e[2] if e[0] == 'var' else None
 
+def runtime_sized(e):
+    """[x; n] with n known only at run time, here or inside, as in [[0; n]; 2]."""
+    if e[0] == 'repeat': return not isinstance(e[3], int) or runtime_sized(e[2])
+    return e[0] == 'array' and any(runtime_sized(x) for x in e[2])
+
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views):
         s.consts, s.views = consts, views
@@ -1717,8 +1722,39 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def block(s, body):
         s.scopes.append({})
-        for st in body: s.stmt(st)
+        for i, st in enumerate(body):
+            s.rest = body[i+1:]   # where a variable declared here is used
+            s.stmt(st)
         s.scopes.pop()
+
+    def needs_list(s, n, node):
+        """Whether the code in node uses n in a way only a list allows, so that  var n = [1, 2]  should make a list."""
+        if isinstance(node, list): return any(s.needs_list(n, x) for x in node)
+        if not isinstance(node, tuple): return False
+        def is_n(x): return isinstance(x, tuple) and len(x) == 3 and x[0] == 'var' and x[2] == n
+        kind = node[0]
+        if kind == 'call' and len(node) == 4:
+            name, args = node[2], node[3]
+            if name in ('push', 'pop', 'insert', 'remove', 'extend') and name not in s.fns and args and is_n(args[0]): return True
+            if name in s.fns: wants = [t for _, t in s.fns[name][0]]
+            elif name in s.structs: wants = [t for _, t in s.structs[name][0]]
+            elif name in s.variants: wants = s.variants[name][2]
+            else: wants = []
+            if any(is_list(t) and (is_n(a) or a[0] == 'call' and a[2] == 'copy' and len(a[3]) == 1 and is_n(a[3][0])) for a, t in zip(args, wants)): return True
+        elif kind == 'assign' and len(node) == 5 and is_n(node[2]):
+            op, e = node[3], node[4]
+            if op == '+' or (not op and (e[0] == 'slice' or (e[0] == 'bin' and e[2] == '+')
+                    or (e[0] == 'call' and e[2] in s.fns and is_list(s.fns[e[2]][1])))): return True
+        elif kind == 'return' and len(node) == 3 and is_n(node[2]) and is_list(s.ret): return True
+        elif kind == 'bin' and len(node) == 5 and node[2] == '+' and (is_n(node[3]) or is_n(node[4])): return True
+        return any(s.needs_list(n, x) for x in node)
+
+    def list_of(s, e):
+        """The list type for an untyped [a, b, c] or [x; n]."""
+        items = e[2] if e[0] == 'array' else [e[2]]
+        if items[0][0] in ('array', 'repeat') and items[0][2] != []: return ('list', s.list_of(items[0]))
+        if any(x[0] == 'float' for x in items): return ('list', 'float')
+        return ('list', s.peek_type(items[0]))
 
     def stmt(s, st):
         k, line = st[0], st[1]
@@ -1741,6 +1777,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return
             if is_list(ty) and e[0] not in ('call', 'slice', 'bin'):
                 if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
+                s.own(ty, f"o_{n}", "{0}", line)
+                s.fill(ty, f"o_{n}", e, line)
+                s.declare(n, ty, mut, line)
+                return
+            # [a, b, c] is a fixed-size array, unless the code below uses it as a list or its size is only known at run time
+            if (ty is None and (e[0] == 'array' and e[2] and e[2][0][0] != 'map' or e[0] == 'repeat' and e[2][0] != 'map')
+                    and (runtime_sized(e) or s.needs_list(n, s.rest))):
+                ty = s.list_of(e)
+                s.ctype(ty, line)
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)

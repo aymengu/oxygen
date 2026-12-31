@@ -1,0 +1,59 @@
+struct Bag { items: [int] }
+
+fn total(xs: [int]) -> int { return sum(xs) }
+
+fn made() -> [str] {
+    var names = ["ann"]
+    return names
+}
+
+fn main() {
+    var xs = [1, 2]
+    xs.push(3)
+    print(xs, total(xs))
+
+    let fixed = [4, 5]
+    print(total(fixed), fixed)
+
+    var ys = [0]
+    ys += xs
+    print(ys)
+
+    var zs = [1.5]
+    zs = zs + [2.0]
+    print(zs, made())
+
+    var mixed = [1, 2.5]
+    mixed.insert(0, 3)
+    print(mixed)
+
+    let items = [7, 8]
+    print(Bag(copy(items)), items)
+
+    var n = 3
+    var seen = [false; n]
+    seen[1] = true
+    print(seen)
+
+    var grid = [[0; n]; 2]
+    grid[1][2] = 9
+    print(grid)
+
+    var words = ["a" + "b"]
+    words = []
+    words.push("c")
+    print(words)
+
+    // the same name in two blocks: each is decided by its own uses
+    if n > 0 {
+        var a = [1]
+        a.push(2)
+        print(a)
+    }
+    if n > 0 {
+        var a = [1, 2]
+        var b = a
+        b[0] = 5
+        print(a, b)
+    }
+}
