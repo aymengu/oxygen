@@ -8,8 +8,9 @@ class Err(Exception):
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
- |(?P<fstr>f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
+ |(?P<fstr>f"(?:\\[ntr"\\]|\{\{|\{(?!\{)(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|[^{}"\n])*\}|[^{}"\n])*\}|[^"\\\n{])*"|f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
+STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','in','(','[','{','.','->'}
 
@@ -278,7 +279,11 @@ class Parser:
                 names = [n]
                 while s.eat(','): names.append(s.name())
                 s.need('=')
-                return ('unpack', line, names, mut, s.expr())
+                values = [s.expr()]
+                while s.eat(','): values.append(s.expr())
+                if len(values) == 1: return ('unpack', line, names, mut, values[0])
+                if len(values) != len(names): raise Err(line, f"the left side has {len(names)} names, but the right side has {len(values)}")
+                return ('lets', line, names, mut, values)
             ty = s.type() if s.eat(':') else None
             s.need('=')
             return ('let', line, n, mut, ty, s.expr())
@@ -377,9 +382,11 @@ class Parser:
             elif c == '{':
                 depth, j = 1, i + 1
                 while j < len(body) and depth:
+                    quoted = STRING.match(body, j)   # braces inside a str do not count
+                    if quoted: j = quoted.end(); continue
                     depth += {'{': 1, '}': -1}.get(body[j], 0); j += 1
                 inner = body[i+1:j-1]
-                if depth or '\\' in inner: raise Err(line, "in f\"...\" close each { with } and use no quotes inside: put the text in a variable first")
+                if depth or '\\' in STRING.sub('', inner): raise Err(line, "in f\"...\" close each { with }, and use \\ only inside a quoted str")
                 if not inner.strip(): raise Err(line, "empty {} in f\"...\": write {{}} for plain braces")
                 if text: parts.append(('str', line, f'"{text}"')); text = ''
                 places, align, zero, width = None, '', 0, 0
@@ -480,8 +487,10 @@ class Parser:
             else: e = ('var', line, n)
         while True:
             if s.eat('['):
-                l, i = s.line(), s.expr()
-                e = ('slice', l, e, i, s.expr()) if s.eat('..') else ('index', l, e, i)
+                l = s.line()
+                i = ('int', l, 0) if s.peek() == '..' else s.expr()   # a[..j] starts at the beginning
+                if s.eat('..'): e = ('slice', l, e, i, None if s.peek() == ']' else s.expr())   # a[i..] runs to the end
+                else: e = ('index', l, e, i)
                 s.need(']')
             elif s.eat('.'):
                 l, n = s.line(), s.name()
@@ -1012,7 +1021,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 n = root_name(e[2])
                 if n is not None and s.changed_by([e[3], e[4]], n): raise Err(line, f"'{n}' is changed by its own slice bounds")
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "slice start")
-            j, tj = s.expr(e[4]); s.want(tj, 'int', line, "slice end")
+            end = f"{a}.len" if ta == 'str' or is_list(ta) else str(ta[2])
+            j, tj = (end, 'int') if e[4] is None else s.expr(e[4]); s.want(tj, 'int', line, "slice end")
             if ta == 'str': return s.temp('str', f"ox_slice({a}, {i}, {j}, {line})", line), 'str'
             data, count = (f"{a}.data", f"{a}.len") if is_list(ta) else (f"{a}.v", ta[2])
             s.emit(f"if ({i} < 0 || {j} < {i} || {j} > {count}) ox_die_slice({i}, {j}, {count}, {line});")
@@ -1777,6 +1787,47 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif kind == 'bin' and len(node) == 5 and node[2] == '+' and (is_n(node[3]) or is_n(node[4])): return True
         return any(s.needs_list(n, x) for x in node)
 
+    def empty_type(s, n, node, pushes=False):
+        """The type of  var n = []  from the code below: a list type n is passed or returned as, else what is first pushed."""
+        if not pushes:
+            return s.empty_type(n, node, 'wanted') or s.empty_type(n, node, 'pushed')
+        if isinstance(node, tuple):
+            def is_n(x): return isinstance(x, tuple) and len(x) == 3 and x[0] == 'var' and x[2] == n
+            if node[0] == 'call' and len(node) == 4:
+                name, args = node[2], node[3]
+                if pushes == 'pushed':
+                    if name in ('push', 'insert') and name not in s.fns and len(args) > 1 and is_n(args[0]):
+                        item = s.evident(args[-1])
+                        if item is not None: return ('list', item)
+                else:
+                    wants = [t for _, t in s.fns[name][0]] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants else []
+                    for a, t in zip(args, wants):
+                        if is_n(a) and is_list(t): return t
+            elif pushes == 'wanted' and node[0] == 'return' and len(node) == 3 and isinstance(node[2], tuple):
+                if is_n(node[2]) and is_list(s.ret): return s.ret
+                if node[2][0] == 'several' and isinstance(s.ret, Several):
+                    for x, t in zip(node[2][2], s.ret.items):
+                        if is_n(x) and is_list(t): return t
+        if isinstance(node, (tuple, list)):
+            for x in node:
+                found = s.empty_type(n, x, pushes)
+                if found: return found
+
+    def evident(s, e):
+        """The type of a pushed value when it can be told from how it is written; None otherwise."""
+        k = e[0]
+        if k in ('int', 'float', 'str', 'bool'): return k
+        if k in ('pad', 'fixed'): return 'str'
+        if k == 'bin' and e[2] == '+': return 'str' if 'str' in (s.evident(e[3]), s.evident(e[4])) else None
+        if k == 'var': return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants else None)
+        if k == 'call':
+            if e[2] == 'str': return 'str'
+            if e[2] in s.structs: return e[2]
+            if e[2] in s.variants: return s.variants[e[2]][0]
+            if e[2] in s.fns:
+                ret = s.fns[e[2]][1]
+                return None if isinstance(ret, Several) else ret
+
     def list_of(s, e):
         """The list type for an untyped [a, b, c] or [x; n]."""
         items = e[2] if e[0] == 'array' else [e[2]]
@@ -1837,6 +1888,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)
                 return
+            if ty is None and e == ('array', line, []):
+                ty = s.empty_type(n, s.rest)
+                if ty is not None:
+                    s.ctype(ty, line)
+                    s.own(ty, f"o_{n}", "{0}", line)
+                    s.declare(n, ty, mut, line)
+                    return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
             if s.owns(t) and not s.fresh(e): s.no_copy(t, line)
@@ -1846,6 +1904,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
             elif s.counted(t): s.hold(t, f"o_{n}", c, line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
+        elif k == 'lets':
+            _, _, names, mut, values = st
+            for n in names:   # as in a single let, a new name cannot be used on the right
+                if n != '_' and any(mentions(v, n) for v in values): raise Err(line, f"'{n}' is new here and cannot be used on the right")
+            for n, v in zip(names, values):
+                if n == '_': s.unpacking = v; s.expr(v)
+                else: s.stmt(('let', line, n, mut, None, v))
         elif k in ('unpack', 'split'):
             names, value = st[2], st[-1]
             s.unpacking = value

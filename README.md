@@ -40,7 +40,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
-- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` still needs one
+- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
 
 ## Swapping and slicing
@@ -50,7 +50,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 
 With several targets, every value on the right is worked out first, then they are stored from left to right. It works with plain values (numbers, bools, strs, and structs and enums without lists), not with whole lists or maps.
 
-Slicing a list or an array gives a new list, so changing one does not change the other. Bounds outside it panic. Items that hold lists or maps cannot be sliced.
+`a[i..]` runs to the end and `a[..j]` starts at the beginning. `let a, b = 1, 2` declares several names at once. Slicing a list or an array gives a new list, so changing one does not change the other. Bounds outside it panic. Items that hold lists or maps cannot be sliced.
 
 ## Returning several values
     fn divmod(a: int, b: int) -> (int, int) { return a / b, a % b }
@@ -164,7 +164,7 @@ These values are never copied, but a variable can move into the value that repla
 Holding itself directly (`next: Node`) is an error, since the value would have no end. These values are move-only like other values with lists, and `print` and `==` work on them. Freeing, printing and comparing them is recursive, so a chain hundreds of thousands of levels deep can stop with `panic: stack overflow`.
 
 ## Formatting text
-`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). A width pads with spaces to that many characters, for columns: `{x:8}` puts numbers on the right and text on the left, `{x:>8}` and `{x:<8}` choose the side, `{n:05}` pads a number with zeros, and `{x:8.2}` combines a width with decimal places. There are no quotes inside `{}` and no other format options.
+`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). A width pads with spaces to that many characters, for columns: `{x:8}` puts numbers on the right and text on the left, `{x:>8}` and `{x:<8}` choose the side, `{n:05}` pads a number with zeros, and `{x:8.2}` combines a width with decimal places. A str may be quoted inside the braces, as in `f"{words.join(", ")}"`. There are no other format options.
 
 ## Comparing
 `==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
