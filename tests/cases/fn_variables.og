@@ -1,0 +1,29 @@
+fn add(a: int, b: int) -> int { return a + b }
+fn sub(a: int, b: int) -> int { return a - b }
+fn mul(a: int, b: int) -> int { return a * b }
+fn double(x: int) -> int { return x * 2 }
+fn hello() { print("hello") }
+
+fn pick(name: str, x: int, y: int) -> int {
+    var op = add
+    if name == "-" { op = sub }
+    else if name == "*" { op = mul }
+    return op(x, y)
+}
+
+fn apply_twice(f: fn(int) -> int, x: int) -> int {
+    var g = double
+    let first = g(x)
+    g = f
+    return g(first)
+}
+
+fn main() {
+    print(pick("+", 7, 3), pick("-", 7, 3), pick("*", 7, 3))
+    let d = double
+    let same = d
+    print(d(5), same(6), [1, 2].map(d))
+    print(apply_twice(double, 3), apply_twice(fn(x: int) -> int { return x + 100 }, 3))
+    let greet = hello
+    greet()
+}

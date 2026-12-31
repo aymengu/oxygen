@@ -2554,10 +2554,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             out.append(text)
         return '\n'.join(out)
 
+    def named_function(s, e):
+        """For  let op = double : the value of your own function's name, or e unchanged when it is something else."""
+        if e[0] != 'var' or e[2].startswith('lambda$') or s.local(e[2], e[1]) or s.prefix + e[2] not in s.fns or e[2] in s.consts or e[2] in s.variants: return e
+        return ('done', e[1], *s.func_value(e, 'fn(...)', e[1]))
+
     def statement(s, st):
         k, line = st[0], st[1]
         if k == 'let':
             _, _, n, mut, ty, e = st
+            if ty is None: e = s.named_function(e)
             if ty is not None: s.ctype(ty, line)
             if is_map(ty) and e[0] not in ('call', 'try'):
                 if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
@@ -2672,6 +2678,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.scopes.pop(); s.emit("}")
         elif k == 'assign':
             _, _, target, op, e = st
+            if not op and target[0] == 'var' and s.local(target[2], line) and isinstance(s.local(target[2], line)[0], Func): e = s.named_function(e)
             if not op and target[0] == 'var' and target[2] not in s.consts and not s.local(target[2], line):
                 near = did_you_mean(target[2], [v for sc in s.scopes for v in sc])
                 raise Err(line, f"unknown variable '{target[2]}'" + (near or f": declare a new one with  var {target[2]} = ..."))
@@ -3292,11 +3299,18 @@ def called(node):
     if isinstance(node, (tuple, list)):
         for x in node: yield from called(x)
 
+def holds_function(node, prefix, fns):
+    """True if the code keeps one of the program's functions in a variable:  let op = double"""
+    if isinstance(node, tuple) and len(node) == 6 and node[0] == 'let' and isinstance(node[5], tuple) and node[5][:1] == ('var',):
+        if prefix + node[5][2] in fns: return True
+    return isinstance(node, (tuple, list)) and any(holds_function(x, prefix, fns) for x in node)
+
 def serial_functions(fns, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
     calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
     found, more = {n: 'a function value' for n, (params, _, _, _) in fns.items() if any(isinstance(t, Func) for _, t in params)}, True
     found.update({n: 'a C function' for n, (_, _, body, _) in fns.items() if body and body[0][0] == 'extern'})
+    found.update({n: 'a function value' for n, (_, _, body, _) in fns.items() if holds_function(body, n[:n.index('.') + 1] if '.' in n else '', fns)})
     while more:
         more = False
         for n, names in calls.items():
