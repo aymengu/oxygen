@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: running an unchanged program again no longer waits for the C compiler, programs can be debugged in gdb by `.og` line (see [Debugging](#debugging)), and `map`, `filter`, `any`, `all`, `count` and `repeat` are built in. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: maps whose int keys are added in order (ids, counters) are much faster (see [Maps](#maps)); this does not change what is missing, so the score stays. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -477,7 +477,7 @@ A set holds each int or str once. `add(s, x)` puts one in (nothing happens if it
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str. Int keys that are close together, such as ids and counters, are stored close together, which keeps large maps fast. `keys(m)` and `values(m)` give new lists in the order the keys were added (`values` not for values that hold lists). `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
+Keys are int or str. Int keys that are close together, such as ids and counters, are stored close together, which keeps large maps fast. While the keys are consecutive and added in order (`100, 101, 102 ...`) and none is removed, a key is found by its position without hashing. A gap or a `del` falls back to hashing. `keys(m)` and `values(m)` give new lists in the order the keys were added (`values` not for values that hold lists). `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
 
 A small table can be written where a map is declared or returned:
 

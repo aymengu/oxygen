@@ -1,0 +1,22 @@
+// keys in a row are found by position; anything else must still be found by hash
+fn main() {
+    var m: {int: str} = {}
+    print(get(m, 0, "-"), has(m, 5))
+    for i in 10..15 { m[i] = f"v{i}" }
+    print(m[10], m[14], get(m, 9, "-"), get(m, 15, "-"), 12 in m)
+    m[12] = "new"
+    print(m[12], len(m))
+    m[100] = "gap"
+    m[15] = "after"
+    print(m[100], m[15], m[11], get(m, 16, "-"))
+    del(m, 11)
+    print(get(m, 11, "-"), m[14], m[100], len(m))
+    m[11] = "back"
+    print(keys(m))
+
+    var high: {int: int} = {}
+    set(high, 9223372036854775806, 1)
+    set(high, 9223372036854775807, 2)
+    set(high, -9223372036854775807 - 1, 3)   // one past the largest wraps around
+    print(high, get(high, 0, -1))
+}
