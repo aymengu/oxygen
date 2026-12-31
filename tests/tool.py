@@ -31,4 +31,15 @@ check("own env wins", "run", "fn env(x: int) -> int { return x }\nfn main() { pr
 check("column and caret", "check", "fn main() {\n    print(1 + nope)\n}\n", 1, "t.og:2:15: error: unknown variable 'nope'", "    print(1 + nope)\n              ^")
 check("type error points at the value", "check", "fn main() {\n    let x: int = \"s\"\n}\n", 1, "t.og:2:18: error:", "\n                 ^")
 check("column inside an f-string", "check", "fn main() {\n    print(f\"v={zz}\")\n}\n", 1, "t.og:2:11: error:")
+import runpy
+oxy = runpy.run_path(os.path.join(root, "oxyc.py"), run_name="oxyc")
+MESSY = 'fn main() {   \n  let xs = [1,\n2]\n      let y = 1 +\n2\n\tif y > 0 {\n// note\n  /* a {\n     b */\nfoo([\n1\n])\n } else {\n print("}{")\n }\n}\n\n\n'
+NEAT = 'fn main() {\n    let xs = [1,\n        2]\n    let y = 1 +\n        2\n    if y > 0 {\n        // note\n        /* a {\n     b */\n        foo([\n            1\n        ])\n    } else {\n        print("}{")\n    }\n}\n'
+got = oxy["indent_source"](MESSY)
+ok = got == NEAT and oxy["indent_source"](NEAT) == NEAT
+print("PASS" if ok else "FAIL", "fmt indents")
+if not ok: print(got); failed += 1
+check("fmt rewrites", "fmt", "fn main() {\nprint(1)\n}\n", 0, "formatted")
+check("fmt leaves a neat file alone", "fmt", "fn main() {\n    print(1)\n}\n", 0)
+check("fmt refuses unbalanced brackets", "fmt", "fn main() {\n", 1, "is never closed")
 sys.exit(1 if failed else 0)
