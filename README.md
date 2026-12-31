@@ -3,11 +3,11 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: maps whose int keys are added in order (ids, counters) are much faster (see [Maps](#maps)); this does not change what is missing, so the score stays. Still missing: networking of its own, a package manager, a language server and storing functions; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.3 out of 10 for general use by other coders. Updated 2026-12-31: a variable can now hold one of your functions (see [Passing functions](#passing-functions)); they still cannot be kept in structs, lists or maps, so the score stays. Also missing: networking of its own, a package manager and a language server; automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and closures cannot be stored or change what they capture; the built-in file functions do not return `Result` yet |
+| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions cannot be stored in structs or lists, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No language server; debugging is basic (gdb, C-style names) |
@@ -89,7 +89,15 @@ A parameter can take a function. Pass one of your own functions by name:
 
     map_all([1, 2, 3], double)       // [2, 4, 6]
 
-The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a C function pointer and a pointer to the captured values, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a struct, list or map, or returned. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
+The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a C function pointer and a pointer to the captured values, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a struct, list or map, or returned.
+
+A variable can hold one of your functions, so code can choose which to call:
+
+    var op = add
+    if minus { op = subtract }
+    print(op(7, 3))
+
+A `var` can be changed to another function of the same type. It can also hold a function parameter, but not an anonymous function or a built-in, and its type is not written. Code that keeps a function in a variable cannot run in a `parallel for`. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
 
 A function can also be written where it is passed, without a name:
 
