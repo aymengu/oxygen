@@ -728,7 +728,8 @@ MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'lo
 MAX_BYTES = 1_000_000
 # type names from other languages
 TYPE_HINTS = {**dict.fromkeys(['string', 'String', 'char'], 'str'), **dict.fromkeys(['i8', 'i16', 'i32', 'i64', 'u8', 'u32', 'u64', 'usize', 'long', 'Int'], 'int'),
-              **dict.fromkeys(['f32', 'f64', 'double'], 'float'), 'boolean': 'bool'}
+              **dict.fromkeys(['f32', 'f64', 'double'], 'float'), 'boolean': 'bool',
+              **dict.fromkeys(['List[int]', 'Vec[int]', 'list[int]'], '[int]'), **dict.fromkeys(['List[str]', 'Vec[str]', 'list[str]'], '[str]')}
 
 def tname(t):
     if t is None: return 'nothing'
@@ -1286,7 +1287,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
             if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
                 raise Err(line, "comparisons cannot be chained: write  a < b and b < c")
-            if op == '*' and {ta, tb} == {'str', 'int'}: raise Err(line, "a str cannot be multiplied: build it in a loop with +=")
+            if op == '*' and {ta, tb} == {'str', 'int'}: raise Err(line, "a str cannot be multiplied: write repeat(s, n)")
             if ta != tb:
                 hint = ''
                 if op == '+' and 'str' in (ta, tb): hint = ': use str(x), or f"...{x}..."'
@@ -1716,6 +1717,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if isinstance(pt, Func): unify(pt, s.func_value(a, substitute(pt, bound), line)[1], names, bound)
         for n in names:
             if n not in bound: raise Err(line, f"cannot tell what type {n} is in this call of '{name}'")
+        if name == '$.filter' and 'OxT' in bound and s.owns(bound['OxT']):
+            raise Err(line, "filter() copies the items it keeps, so it cannot take items that hold lists or maps: loop and push copy(x)")
         key = (name, *(bound[n] for n in names))
         if key not in s.made:
             if len(s.made) >= 200 or any(len(tname(bound[n])) > 80 for n in names): raise Err(line, f"'{name}' needs too many copies: does it call itself with an ever larger type?")
@@ -1802,6 +1805,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         _, line, name, args = e
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
+        if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants: name = '$.' + name
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -2189,7 +2193,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS)]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*(n for n in s.fns if '$' not in n), *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS | set(HELPERS))]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -2413,6 +2417,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 while target[0] == 'index': target = target[2]   # grid[y].push(x) needs grid to be a list of lists
                 if is_n(target): return True
             if name in s.fns: wants = [t for _, t in s.fns[name][0]]
+            elif '$.' + name in s.fns and name not in s.structs: wants = [t for _, t in s.fns['$.' + name][0]]
             elif name in s.structs: wants = [t for _, t in s.structs[name][0]]
             elif name in s.templates: wants = [t for _, t in s.templates[name][1]]
             elif name in s.variants: wants = [] if s.generic_variant(name) else s.variants[name][2]
@@ -2499,7 +2504,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if e[2] in s.generics: return None
                 ret = s.fns[e[2]][1]
                 return None if isinstance(ret, Several) else ret
-            if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace'): return 'str'
+            if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace', 'repeat'): return 'str'
             if e[2] in ('len', 'int'): return 'int'
             if e[2] in ('float', 'sqrt'): return 'float'
             if e[2] == 'split' or e[2] == 'list_dir' and s.builtin('list_dir'): return ('list', 'str')
@@ -3103,6 +3108,40 @@ def qualify(node, prefix, local, kind):
         return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))
     return tuple(qualify(x, prefix, local, kind) for x in node)
 
+# Built-in functions written in Oxygen. Each is added only to a program that calls it and has nothing of that name.
+# A program's own functions come first: these are kept under '$.' names, and imported files see them too.
+# The ox_ and Ox names keep their variables apart from the program's own constants and types.
+HELPERS = {
+    'map': '''fn map[OxT, OxU](ox_xs: [OxT], ox_f: fn(OxT) -> OxU) -> [OxU] {
+    var ox_out: [OxU] = []
+    for ox_x in ox_xs { ox_out.push(ox_f(ox_x)) }
+    return ox_out
+}''',
+    'filter': '''fn filter[OxT](ox_xs: [OxT], ox_f: fn(OxT) -> bool) -> [OxT] {
+    var ox_out: [OxT] = []
+    for ox_x in ox_xs { if ox_f(ox_x) { ox_out.push(ox_x) } }
+    return ox_out
+}''',
+    'any': '''fn any[OxT](ox_xs: [OxT], ox_f: fn(OxT) -> bool) -> bool {
+    for ox_x in ox_xs { if ox_f(ox_x) { return true } }
+    return false
+}''',
+    'all': '''fn all[OxT](ox_xs: [OxT], ox_f: fn(OxT) -> bool) -> bool {
+    for ox_x in ox_xs { if not ox_f(ox_x) { return false } }
+    return true
+}''',
+    'count': '''fn count[OxT](ox_xs: [OxT], ox_f: fn(OxT) -> bool) -> int {
+    var ox_n = 0
+    for ox_x in ox_xs { if ox_f(ox_x) { ox_n += 1 } }
+    return ox_n
+}''',
+    'repeat': '''fn repeat(ox_s: str, ox_n: int) -> str {
+    var ox_out = ""
+    for ox_i in 0..ox_n { ox_out += ox_s }
+    return ox_out
+}''',
+}
+
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
     fns, var_params, exports, views, types, enums, generics, templates, handles = {}, {}, {}, {}, {}, {}, {}, {}, {}
@@ -3179,6 +3218,14 @@ def load(path, files):
         views[module] = parser.consts   # what the functions of this file can see
         return public, variants
     structs, parser = parse(path, None, {main_name})
+    used = {c for _, _, body, _ in fns.values() for c in called(body)}
+    for name, source in HELPERS.items():
+        if name not in used: continue
+        files.append(('<built-in>', source))
+        helper = Parser(lex(source, (len(files) - 1) * SPAN + 1))
+        _, found = helper.program()
+        fns['$.' + name], var_params['$.' + name], views['$'] = found[name], helper.var_params[name], {}
+        if name in helper.generics: generics['$.' + name] = helper.generics[name]
     return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}, {**parser.templates, **templates}, {**parser.handles, **handles}, enum_templates
 
 def indexed(e):
@@ -3217,8 +3264,8 @@ def serial_functions(fns, types):
         for n, names in calls.items():
             if n in found: continue
             for c in names:
-                if '.' in n and '.' not in c: why = c if c in SERIAL else None   # an imported file sees only built-ins and imports
-                else: why = c if c in SERIAL and c not in fns and c not in types else found.get(c)   # write_file may be the program's own
+                if '.' in n and '.' not in c: why = c if c in SERIAL else found.get('$.' + c)   # an imported file sees only built-ins and imports
+                else: why = c if c in SERIAL and c not in fns and c not in types else found.get(c if c in fns else '$.' + c)   # write_file may be the program's own
                 if why: found[n], more = why, True; break
     return found
 
@@ -3893,7 +3940,8 @@ def main():
                 # no caret under the first thing on a line: that would say no more than the line number
                 at = col - 1 - (len(lines[line - 1]) - len(lines[line - 1].lstrip()))
                 if col and at > 0: shown += "\n    " + ''.join(ch if ch == '\t' else ' ' for ch in text[:at]).ljust(at) + "^"
-            msg = re.sub(r"'(?:\w+\.)?lambda\$[\d_]+'", 'this anonymous function', re.sub(r'\$\$\d+', '', x.msg))   # the numbers of generic copies
+            msg = re.sub(r'\bOx([TU])\b|\box_(?=xs\b|f\b)|\$\.', lambda m: m[1] or '', x.msg)
+            msg = re.sub(r"'(?:\w+\.)?lambda\$[\d_]+'", 'this anonymous function', re.sub(r'\$\$\d+', '', msg))   # the numbers of generic copies
             print(f"{where}: error: {msg}{shown}", file=sys.stderr)
         if len(found) > 1: print(f"{len(found)} errors" + (" (stopped there)" if len(found) >= MAX_ERRORS else ""), file=sys.stderr)
         sys.exit(1)
