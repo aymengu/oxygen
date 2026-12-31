@@ -1,0 +1,19 @@
+struct P { name: str, age: int }
+
+fn even(x: int) -> bool { return x % 2 == 0 }
+
+fn main() {
+    var xs = [1, 2, 3, 4]
+    let limit = 2
+    print(xs.filter(even), xs.map(fn(x: int) -> str { return f"n{x}" }))
+    print(map(xs, fn(x: int) -> float { return float(x) * 1.5 }))
+    print(xs.any(even), xs.all(even), xs.count(fn(x: int) -> bool { return x > limit }))
+    let ps = [P("a" + "b", 3), P("c", 40)]
+    print(ps.filter(fn(p: P) -> bool { return p.age > 10 }).map(fn(p: P) -> str { return p.name }))
+    print(ps.map(fn(p: P) -> [str] { return [p.name] }))
+    var none: [str] = []
+    print(none.filter(fn(s: str) -> bool { return true }), none.any(fn(s: str) -> bool { return true }), none.all(fn(s: str) -> bool { return false }))
+    print(repeat("ab", 3) + "|" + "x".repeat(0) + repeat("x", -1) + "|")
+    let grid = [[1], [2, 3]]
+    print(grid.map(fn(r: [int]) -> int { return sum(r) }), grid.count(fn(r: [int]) -> bool { return len(r) > 1 }))
+}

@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.9 out of 10 for general use by other coders. Updated 2026-12-31: a fuzzy file finder and a small 3D renderer (about 100 and 200 lines, see below) were written in Oxygen as a test, and both work without changes to the compiler. The score is unchanged: there is still no networking of its own, debugger or package manager, functions cannot be stored, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5 out of 10 for general use by other coders. Updated 2026-12-31: `map`, `filter`, `any`, `all`, `count` and `repeat` are now built in, so common list code no longer needs hand-written loops. The score moves only from 4.9: there is still no networking of its own, debugger or package manager, functions cannot be stored, automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)), and there is no license, so others have no permission to use it yet. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -100,6 +100,14 @@ It takes the same form as any other function. It can use the file's constants an
     sort_by(points, fn(p: Point) -> int { return abs(p.x - target) })
 
 Numbers, bools, strs, arrays, function parameters, and structs and enums without lists or maps are captured **by copy** when the function is passed. Lists, maps, sets and values holding them are **borrowed**: nothing is copied. Either way the variable is read-only inside (`total += x` or `seen.add(x)` is an error, so return a value instead). A call cannot also change a variable that its anonymous function uses. Nothing is allocated. It cannot use the type parameters of a generic function in its own signature, and it can only be written as an argument of a parameter of function type, or as the key of `sort_by`.
+
+## Working with lists
+    let big = xs.filter(fn(x: int) -> bool { return x > 10 })
+    let labels = xs.map(fn(x: int) -> str { return f"#{x}" })
+    print(xs.any(is_even), xs.all(is_even), xs.count(is_even))
+    print(repeat("-", 20))              // or "-".repeat(20)
+
+`map`, `filter`, `any`, `all` and `count` take a list or array and a function, named or anonymous. `map` and `filter` return a new list, and `any` and `all` stop at the first answer. `filter` copies what it keeps, so it cannot take items that hold lists or maps. `repeat(s, n)` joins `n` copies of a str (none when `n` is 0 or less). They are written in Oxygen and compiled only into programs that call them; your own function with one of these names is used instead. Like any function that takes a function, the first five cannot be called in a `parallel for`.
 
 ## Generic functions
 A function can work on any type. Name the type parameters in `[ ]`:
