@@ -114,7 +114,7 @@
         },
         {
           "name": "keyword.declaration.oxygen",
-          "match": "\\b(fn|let|var|struct|enum)\\b"
+          "match": "\\b(fn|let|var|struct|enum|extern)\\b"
         },
         {
           "name": "keyword.operator.word.oxygen",
