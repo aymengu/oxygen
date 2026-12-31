@@ -569,7 +569,7 @@ class Gen:
             return s.done[t]
         s.done[t] = None
         if is_map(t): return s.map_type(t, line)
-        if isinstance(t, tuple) and is_map(t[1]): raise Err(line, "a map cannot be stored in a list or array yet")
+        if isinstance(t, tuple) and t[0] != 'list' and is_map(t[1]): raise Err(line, "a map cannot be stored in an array yet: use a list")
         if is_list(t):
             item = t[1]
             # A list of a struct or enum that is not finished yet only needs a pointer to it, so a type can
@@ -1029,6 +1029,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
         if is_list(t[1]) and item[0] in ('array', 'repeat'):
             s.push_c(t, l, s.new_list(t[1], item, item[1]), item[1]); return
+        if is_map(t[1]) and item[0] == 'map':
+            s.push_c(t, l, s.new_map(t[1], item, item[1]), item[1]); return
         c, vt = s.value(item, later, t[1])
         s.want(vt, t[1], item[1], "list item")
         if s.owns(vt) and not s.fresh(item): s.no_copy(vt, item[1])
@@ -1508,6 +1510,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         else: m, mt = s.value(args[0], args[1:])
         if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
         cl = s.ctype(mt, line)
+        # the map was found first: if it sits in a list that the key or value then grows, it would move
+        if name in ('set', 'del') and indexed(args[0]) and s.changed_by(args[1:], root_name(args[0])):
+            raise Err(line, f"'{root_name(args[0])}' is changed while its map is being updated: put the value in a variable first")
         key, kt = s.value(args[1], args[2:]); s.want(kt, mt.key, line, f"key of {name}()")
         if name == 'del': s.emit(f"ox_del_{cl}(&{m}, {key});"); return '', None
         if name == 'has': return s.temp('bool', f"ox_find_{cl}(&{m}, {key}) >= 0", line), 'bool'
@@ -1627,11 +1632,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return t
 
     def literal_for(s, target, e, element=False):
-        """A new list if e is a literal and the target (or its element) is a list, else None."""
-        if e[0] not in ('array', 'repeat'): return None
+        """A new list or map if e is a literal and the target (or its element) is one, else None."""
+        if e[0] not in ('array', 'repeat', 'map'): return None
         t = s.place_type(target)
         if element: t = t[1] if is_list(t) else None
+        if e[0] == 'map': return (s.new_map(t, e, e[1]), t) if is_map(t) else None
         return (s.new_list(t, e, e[1]), t) if is_list(t) else None
+
+    def new_map(s, t, e, line):
+        """A new map built from {k: v, ...}, owned by a temporary."""
+        s.ctype(t, line); s.n += 1; r = f"t{s.n}"
+        s.own(t, r, "{0}", line)
+        s.fill_map(t, r, e)
+        return r
 
     def once(s, e):
         """A copy of an assignment target whose index expressions are already evaluated."""
@@ -1680,6 +1693,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.fill(ty, f"o_{n}", e, line)
                     s.declare(n, ty, mut, line)
                     return
+            if ty is None and e[0] == 'array' and e[2] and e[2][0][0] == 'map' and e[2][0][2]:   # a list of maps
+                key, val = e[2][0][2][0]
+                ty = ('list', Map(s.peek_type(key), s.peek_type(val)))
+                s.ctype(ty, line)
+                s.own(ty, f"o_{n}", "{0}", line)
+                s.fill(ty, f"o_{n}", e, line)
+                s.declare(n, ty, mut, line)
+                return
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
             if s.owns(t) and not s.fresh(e): s.no_copy(t, line)

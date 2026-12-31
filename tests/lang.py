@@ -522,7 +522,7 @@ BAD = [  # source, expected message, exit code
     ('fn main() { var m: {float: int} = {} }'.replace(chr(92)+'n', chr(10)), 'keys must be int or str', 1),
     ('fn main() { var m: {int: {int: int}} = {} }'.replace(chr(92)+'n', chr(10)), 'cannot hold maps', 1),
     ('struct S { m: {str: S} }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot hold itself through a map', 1),
-    ('fn main() { var a: [{int: int}] = [] }'.replace(chr(92)+'n', chr(10)), 'cannot be stored in a list', 1),
+    ('fn main() { var a: [{int: int}; 2] = [] }'.replace(chr(92)+'n', chr(10)), 'cannot be stored in an array', 1),
     ('fn f(m: {int: int}) -> {int: int} { return m }\\nfn main() { }'.replace(chr(92)+'n', chr(10)), 'cannot return parameter', 1),
     ('fn main() { var m: {str: int} = {}\\nprint(m["a"]) }'.replace(chr(92)+'n', chr(10)), 'missing key', 101),
     ('fn main() { let m = {} }'.replace(chr(92)+'n', chr(10)), 'with a type', 1),

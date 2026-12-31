@@ -1,0 +1,31 @@
+struct T { rows: [{str: int}] }
+fn make(n: int) -> {str: int} { return {"n": n} }
+fn all() -> [{str: int}] { return [{"r": 1}, {}] }
+fn bump(var m: {str: int}) { m["n"] = m.get("n", 0) + 1 }
+fn main() {
+    var xs: [{str: int}] = [{"a" + str(1): 1}, {}]
+    push(xs, {"b": 2})
+    push(xs, make(3))
+    insert(xs, 0, {})
+    xs[0]["z" + str(2)] = 9
+    xs[1]["a1"] += 4
+    bump(xs[4])
+    print(xs, len(xs))
+    var last = pop(xs)
+    let first = remove(xs, 0)
+    print(last, first)
+    for m in xs { for k, v in m { print(k, v) } }
+    xs[0] = {"new": 1}
+    xs[1] = make(8)
+    print(xs, all())
+
+    var ys = [{"q": 1}, {"w": 2}]
+    ys[1]["w"] += 1
+    var t = T([])
+    push(t.rows, {"x" + str(3): 1})
+    t.rows[0]["x3"] += 1
+    print(ys, t)
+    var m = {"old": 1}
+    m = {}
+    print(m)
+}
