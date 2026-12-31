@@ -1,0 +1,6 @@
+// a generic call keeps the rule against changing a variable that another argument reads
+fn f[T](var xs: [T], x: T) { xs.push(x) }
+fn main() {
+    var w = ["a" + "b"]
+    f(w, w[0])
+}

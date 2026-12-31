@@ -78,7 +78,7 @@ class Several(str):
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
-    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared = load, toks, 0, {}, {}, {}, {}, set()
+    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics = load, toks, 0, {}, {}, {}, {}, set(), {}   # generics: function -> type parameters
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -163,7 +163,14 @@ class Parser:
                 if n in s.enums or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
                 s.enums[n] = (variants, line)
             elif s.eat('fn'):
-                n = s.name(); s.need('('); params = []; changes = set()
+                n = s.name()
+                if s.eat('['):
+                    names = [s.name()]
+                    while s.eat(','): names.append(s.name())
+                    s.need(']')
+                    if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
+                    s.generics[n] = names
+                s.need('('); params = []; changes = set()
                 while not s.eat(')'):
                     if s.eat('var'): changes.add(len(params))
                     p = s.name(); s.need(':'); params.append((p, s.param_type()))
@@ -593,8 +600,46 @@ def jagged(e):
 
 MORE_BUILTINS = {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH}
 
+def substitute(t, bound):
+    """The type t with each type parameter replaced."""
+    if t is None: return None
+    if isinstance(t, Several): return Several([substitute(x, bound) for x in t.items])
+    if is_map(t): return Map(substitute(t.key, bound), substitute(t.val, bound))
+    if isinstance(t, Func): return Func([substitute(x, bound) for x in t.args], substitute(t.ret, bound))
+    if isinstance(t, tuple): return (t[0], substitute(t[1], bound), *t[2:])
+    return bound.get(t, t)
+
+def substitute_body(node, bound):
+    """The same for the types written on 'let' and 'var' in a function body."""
+    if isinstance(node, list): return [substitute_body(x, bound) for x in node]
+    if not isinstance(node, tuple): return node
+    if len(node) == 6 and node[0] == 'let': return (*node[:4], substitute(node[4], bound), substitute_body(node[5], bound))
+    return tuple(substitute_body(x, bound) for x in node)
+
+def type_names(t):
+    """Every plain type name written inside t."""
+    if t is None: return set()
+    if is_map(t): return type_names(t.key) | type_names(t.val)
+    if isinstance(t, Func): return set().union(type_names(t.ret), *map(type_names, t.args))
+    if isinstance(t, Several): return set().union(*map(type_names, t.items))
+    if isinstance(t, tuple): return type_names(t[1])
+    return {t}
+
+def unify(t, got, names, bound):
+    """Learns type parameters by matching a parameter's type against the type passed. Mismatches are reported by the caller."""
+    if is_map(t):
+        if is_map(got): unify(t.key, got.key, names, bound); unify(t.val, got.val, names, bound)
+    elif isinstance(t, Func):
+        if isinstance(got, Func) and len(got.args) == len(t.args):
+            for a, b in zip(t.args, got.args): unify(a, b, names, bound)
+            if t.ret is not None and got.ret is not None: unify(t.ret, got.ret, names, bound)
+    elif isinstance(t, tuple):
+        if isinstance(got, tuple) and got[0] == t[0]: unify(t[1], got[1], names, bound)
+    elif t in names and got is not None: bound.setdefault(t, got)
+
 class Gen:
-    def __init__(s, structs, fns, var_params, enums, consts, views):
+    def __init__(s, structs, fns, var_params, enums, consts, views, generics):
+        s.generics, s.made, s.queue = generics, {}, []   # made: (function, types) -> the name of that copy
         s.consts, s.views = consts, views
         s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
@@ -1260,6 +1305,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         full = n if '.' in n else s.prefix + n
         if full not in s.fns: raise Err(line, f"'{n}' is not one of your functions: pass the name of one of type {want}" + did_you_mean(n, s.fns))
         params, ret = s.fns[full][0], s.fns[full][1]
+        if full in s.generics: raise Err(line, f"'{n}' is generic: pass an ordinary function that calls it")
         if s.var_params[full]: raise Err(line, f"'{n}' has a 'var' parameter, so it cannot be passed as a function value")
         if isinstance(ret, Several) or any(isinstance(t, Func) for _, t in params):
             raise Err(line, f"'{n}' returns several values or takes a function, so it cannot be passed as a function value")
@@ -1282,10 +1328,62 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, t.ret
         return s.temp(t.ret, out, line, True), t.ret
 
+    def instance(s, name, args, line):
+        """A call to a generic function: works out its types from the arguments and returns the name of the
+        copy made for them, with the arguments that were evaluated on the way."""
+        names, (params, ret, body, at), changes = s.generics[name], s.fns[name], s.var_params[name]
+        if len(args) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(args)}")
+        bound, new = {}, list(args)
+        for i in changes:   # checked on the arguments as written, before they are evaluated
+            root = args[i]
+            while root[0] in ('field', 'index'): root = root[2]
+            if root[0] != 'var': raise Err(line, f"'{name}' changes this value, so pass a variable")
+            if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
+                raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
+        for i, (a, (pn, pt)) in enumerate(zip(args, params)):
+            if isinstance(pt, Func): continue
+            want = None if type_names(pt) & (set(names) - set(bound)) else substitute(pt, bound)
+            if i in changes: t = s.place_type(a)
+            elif is_list(pt) and a[0] in ('array', 'repeat'):
+                if not want and a[0] == 'array' and not a[2]: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
+                t = want or s.list_of(a)
+                new[i] = ('done', line, s.new_list(t, a, line), t)
+            else:
+                v, t = s.value(a, args[i+1:], want)
+                new[i] = ('done', line, v, t)
+            unify(pt, t, names, bound)
+        for a, (pn, pt) in zip(args, params):
+            if isinstance(pt, Func): unify(pt, s.func_value(a, substitute(pt, bound), line)[1], names, bound)
+        for n in names:
+            if n not in bound: raise Err(line, f"cannot tell what type {n} is in this call of '{name}'")
+        key = (name, *(bound[n] for n in names))
+        if key not in s.made:
+            if len(s.made) >= 200 or any(len(tname(bound[n])) > 80 for n in names): raise Err(line, f"'{name}' needs too many copies: does it call itself with an ever larger type?")
+            new_name = s.made[key] = f"{name}$${len(s.made) + 1}"
+            params = [(p, substitute(t, bound)) for p, t in params]
+            ret = substitute(ret, bound)
+            entry = (params, ret, substitute_body(body, bound), at)
+            if isinstance(ret, Several):
+                for t in ret.items: s.ctype(t, line)
+                s.everything[1][ret] = s.structs[ret] = ([(str(i), t) for i, t in enumerate(ret.items)], at)
+            s.everything[0][new_name] = s.fns[new_name] = entry
+            s.var_params[new_name] = changes
+            if name in s.serial: s.serial[new_name] = s.serial[name]
+            what = ', '.join(f"{n} = {tname(bound[n])}" for n in names)
+            s.queue.append((new_name, s.prototype(new_name), f"in {name} with {what}", [bound[n] for n in names]))
+        return s.made[key], new
+
+    def prototype(s, n):
+        params, ret, _, line = s.fns[n]
+        ch = s.var_params[n]
+        ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
+        return f"static {s.ctype(ret, line)} fn_{n.replace('.', '$')}({ps})"
+
     def call(s, e):
         _, line, name, args = e
         for sc in reversed(s.scopes):
             if name in sc and isinstance(sc[name][0], Func): return s.call_value(sc[name][2], sc[name][0], name, args, line)
+        if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.structs:
             params = s.structs[name][0]
         elif name in s.fns: params = s.fns[name][0]
@@ -1865,7 +1963,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                         item = s.evident(args[-1])
                         if item is not None: return ('list', item)
                 else:
-                    wants = [t for _, t in s.fns[name][0]] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants else []
+                    wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants else []
                     for a, t in zip(args, wants):
                         if is_n(a) and is_list(t): return t
             elif pushes == 'wanted' and node[0] == 'return' and len(node) == 3 and isinstance(node[2], tuple):
@@ -1889,7 +1987,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if e[2] == 'str': return 'str'
             if e[2] in s.structs: return e[2]
             if e[2] in s.variants: return s.variants[e[2]][0]
-            if e[2] in s.fns:
+            if e[2] in s.fns and e[2] not in s.generics:
                 ret = s.fns[e[2]][1]
                 return None if isinstance(ret, Several) else ret
 
@@ -2304,6 +2402,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.par and f in s.serial: raise Err(line, f"'{f}' calls {s.serial[f]}(), which is not allowed inside a parallel loop")
         l, t = s.lvalue(args[0])
         if not isinstance(t, tuple): raise Err(line, f"sort_by() needs a list or array, not {tname(t)}")
+        if f in s.generics: raise Err(line, f"'{f}' is generic: sort_by() needs an ordinary function")
         params, key = s.fns[f][0], s.fns[f][1]
         if len(params) != 1 or params[0][1] != t[1] or s.var_params[f]:
             raise Err(line, f"'{f}' must take one {tname(t[1])} (not 'var') to be the key in sort_by()")
@@ -2340,8 +2439,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def program(s):
         std = s.std_types()
-        for _, ret, _, line in s.fns.values():
-            if isinstance(ret, Several):
+        for n, names in s.generics.items():
+            params, line = s.fns[n][0], s.fns[n][3]
+            for t in names:
+                if t in PRIM or t in RESERVED or t in s.fns or t in s.structs or t in s.enums: raise Err(line, f"'{t}' is already taken: name the type parameter differently")
+                if not any(t in type_names(pt) for _, pt in params): raise Err(line, f"type parameter {t} of '{n}' must appear in a parameter, so a call can tell what it is")
+        for n, (_, ret, _, line) in s.fns.items():
+            if isinstance(ret, Several) and n not in s.generics:
                 for t in ret.items:
                     s.ctype(t, line)
                 s.structs[ret] = ([(str(i), t) for i, t in enumerate(ret.items)], line)
@@ -2375,16 +2479,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for n, (_, line) in s.structs.items():
             if n in PRIM or n in RESERVED or n in s.fns: raise Err(line, f"'{n}' is already taken")
             s.ctype(n, line)
-        protos = []
-        for n, (params, ret, body, line) in s.fns.items():
+        for n, (_, _, _, line) in s.fns.items():
             if n in RESERVED: raise Err(line, f"'{n}' is a built-in")
-            ch = s.var_params[n]
-            ps = ', '.join(f"{s.ctype(t, line)} *o_{p}" if i in ch else f"const {s.ctype(t, line)} *o_{p}" if s.byref(t, line) else f"{s.ctype(t, line)} o_{p}" for i, (p, t) in enumerate(params)) or 'void'
-            protos.append(f"static {s.ctype(ret, line)} fn_{n.replace('.', '$')}({ps})")
+        everything = s.everything = s.fns, s.structs, s.enums, s.variants, s.consts
+        s.queue = [(n, s.prototype(n), None, []) for n in s.fns if n not in s.generics]
         if 'main' not in s.fns: raise Err(1, "missing fn main()")
         if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
-        everything = s.fns, s.structs, s.enums, s.variants, s.consts
-        for proto, (n, (params, ret, body, line)) in zip(protos, list(s.fns.items())):
+        if 'main' in s.generics: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
+        protos, at = [], 0
+        while at < len(s.queue):   # copies of generic functions join the end as calls ask for them
+            n, proto, context, types = s.queue[at]; at += 1; protos.append(proto)
+            params, ret, body, line = everything[0][n]
             s.ret, s.scopes = ret, [{}]
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
@@ -2394,11 +2499,21 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     if i in s.var_params[n]: raise Err(line, f"'{p}': a function parameter cannot be 'var'")
                     if s.prefix + p in s.fns or p in BUILTINS or p in MORE_BUILTINS: raise Err(line, f"'{p}' is already a function: give the parameter another name")
                 s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
-            s.emit(proto + " {"); s.block(body)
-            if ret is not None:
-                if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
-                s.emit("ox_die(\"unreachable\", 0);")
-            s.emit("}")
+            if types:   # an imported file's copy also has to see the caller's types it was made for
+                need = set(types).union(*(s.inside(t) for t in types))
+                s.structs = {**s.structs, **{k: v for k, v in everything[1].items() if k in need}}
+                found = {k: v for k, v in everything[2].items() if k in need}
+                s.enums = {**s.enums, **found}
+                s.variants = {**s.variants, **{v: everything[3][v] for vs, _ in found.values() for v, _ in vs}}
+            try:
+                s.emit(proto + " {"); s.block(body)
+                if ret is not None:
+                    if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
+                    s.emit("ox_die(\"unreachable\", 0);")
+                s.emit("}")
+            except Err as x:
+                if context: raise Err(x.line, f"{x.msg} ({context})")
+                raise
         s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
@@ -2422,7 +2537,7 @@ def qualify(node, prefix, local, kind):
 
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
-    fns, var_params, exports, views, types, enums = {}, {}, {}, {}, {}, {}
+    fns, var_params, exports, views, types, enums, generics = {}, {}, {}, {}, {}, {}, {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -2444,6 +2559,7 @@ def load(path, files):
         if module is None:
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
+        open_types = set()   # the type parameters of the function being renamed
         def kind(t, line):
             """A type written in this file, with its own structs renamed. The main file's types are out of sight."""
             if t is None: return None
@@ -2451,6 +2567,7 @@ def load(path, files):
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
             if isinstance(t, Func): return Func([kind(x, line) for x in t.args], kind(t.ret, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
+            if t in open_types: return t
             if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
             use = TYPE_HINTS.get(t)
@@ -2471,12 +2588,14 @@ def load(path, files):
             if name in PRIM or name in RESERVED or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
             if name in RESERVED: raise Err(line, f"'{name}' is a built-in")
+            open_types.clear(); open_types.update(parser.generics.get(name, []))
+            if open_types: generics[f"{module}.{name}"] = parser.generics[name]
             fns[f"{module}.{name}"] = ([(p, kind(t, line)) for p, t in params], kind(ret, line), qualify(body, module + '.', local, kind), line)
             var_params[f"{module}.{name}"] = parser.var_params[name]
         views[module] = parser.consts   # what the functions of this file can see
         return public, variants
     structs, parser = parse(path, None, {main_name})
-    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views
+    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""
@@ -2991,7 +3110,8 @@ def main():
         file, src = files[number]
         lines = src.split('\n')
         shown = f"\n    {lines[line - 1].strip()}" if 0 < line <= len(lines) else ""
-        sys.exit(f"{file}:{line}: error: {x.msg}{shown}")
+        msg = re.sub(r'\$\$\d+', '', x.msg)   # the numbers of generic copies
+        sys.exit(f"{file}:{line}: error: {msg}{shown}")
     except RecursionError: sys.exit(f"oxy: {path}: an expression or block is nested too deeply; split it up")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)

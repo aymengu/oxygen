@@ -1,0 +1,3 @@
+tests/cases/generics_alias.og:5: error: 'w' is changed by 'f', so it cannot also appear in another argument
+    f(w, w[0])
+exit 1

@@ -1,0 +1,5 @@
+import "lib"
+struct P { x: int }
+fn main() {
+    print(lib.last([1, 2]), lib.last([P(3)]), lib.twice(P(4)), lib.twice(lib.Box(5)))
+}
