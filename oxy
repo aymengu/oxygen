@@ -82,6 +82,8 @@ class Parser:
     def need(s, v):
         if not s.eat(v):
             hint = ": use '==' to compare; '=' assigns" if v == '{' and s.peek() == '=' else ''
+            if v == '=' and s.peek() in ('[', '<'): hint = ': a list type is written [int]'
+            if v == ')' and s.peek() == ',': hint = ': there are no tuples; use a struct'
             raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
     def name(s):
         if s.kind() != 'name':
@@ -89,8 +91,18 @@ class Parser:
             hint = ''
             if twice[1:] == ['+', '+']: hint = ": there is no '++'; write x += 1"
             if twice[:2] == ['-', '-']: hint = ": there is no '--'; write x -= 1"
+            if twice[1:] == ['*', '*']: hint = ": there is no '**'; write pow(a, b)"
             raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
+    def habit(s, word):
+        """A hint for a line that starts the way another language would."""
+        if s.peek() == ':':
+            s.i += 1; declares = s.peek() == '='; s.i -= 1
+            return f": there is no ':='; write  var {word} = ..." if declares else f": declare it with  let {word}: type = ...  or  var"
+        if word == 'print' and s.kind() in ('str', 'fstr', 'int', 'float', 'name'): return ': print needs brackets, as in print("hi")'
+        hint = {'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
+                'switch': "there is no 'switch': use match", 'try': "there are no exceptions: see try_read_file and try_write_file"}.get(word)
+        return f": {hint}" if hint else ''
     def range_dots(s):
         s.need('..')
         if s.peek() == '=': raise Err(s.line(), "there is no '..=': the end is never included, so write  0..n+1")
@@ -329,7 +341,7 @@ class Parser:
         if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
-        if e[0] != 'call': raise Err(line, "this expression does nothing")
+        if e[0] != 'call': raise Err(line, "this expression does nothing" + (s.habit(e[2]) if e[0] == 'var' else ''))
         return ('expr', line, e)
 
     def if_(s, line):
@@ -1648,6 +1660,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.scopes.pop(); s.emit("}")
         elif k == 'assign':
             _, _, target, op, e = st
+            if not op and target[0] == 'var' and target[2] not in s.consts and not any(target[2] in sc for sc in s.scopes):
+                near = did_you_mean(target[2], [v for sc in s.scopes for v in sc])
+                raise Err(line, f"unknown variable '{target[2]}'" + (near or f": declare a new one with  var {target[2]} = ..."))
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
                 if op != '+': raise Err(line, f"use += with sum variable '{target[2]}'")
                 vt, _, v = s.lookup(target[2], line)
