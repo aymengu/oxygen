@@ -1,0 +1,31 @@
+import "parse"
+
+struct User { name: str, age: int }
+
+fn user(line: str) -> Result[User, str] {
+    let parts = split(line, " ")
+    if len(parts) != 2 { return Err("want a name and an age") }
+    let age = try parse.positive(parts[1])
+    return Ok(User(parts[0], age))
+}
+
+fn find_user(users: [User], name: str) -> Option[int] {
+    for u in users {
+        if u.name == name { return Some(u.age) }
+    }
+    return None
+}
+
+fn main() {
+    var users: [User] = []
+    for line in ["ann 31", "bo x", "cy", "di -4", "ed 7"] {
+        match user(line) {
+            Ok(u) { users.push(u) }
+            Err(why) { print(why) }
+        }
+    }
+    print(users)
+    print(find_user(users, "ed"), find_user(users, "zed"))
+    let none: Option[int] = None
+    print(none == find_user(users, "nobody"))
+}
