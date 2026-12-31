@@ -1,0 +1,27 @@
+struct Point { x: int, y: int }
+struct Bag { items: [int], name: str }
+enum Color { Red, Green, Blue }
+enum Shape { Dot, Box(int, str) }
+
+fn main() {
+    let ps = [Point(1, 2), Point(3, 4)]
+    print(Point(3, 4) in ps, Point(4, 3) not in ps, find(ps, Point(3, 4)), ps.contains(Point(0, 0)))
+    var colors: [Color] = [Red, Blue]
+    print(Blue in colors, Green in colors, colors.find(Blue))
+    var shapes: [Shape] = []
+    shapes.push(Box(2, "a"))
+    shapes.push(Dot)
+    print(Box(2, "a") in shapes, Box(2, "b") in shapes, Dot in shapes)
+    var rows: [[int]] = [[1, 2], [3]]
+    print([3] in rows, [2] in rows, find(rows, [3]))
+    let bags = [Bag([1], "a" + "b")]
+    let want = Bag([1], "ab")
+    print(want in bags)
+    var words = "pear apple fig".split(" ")
+    var lowest = min(words)
+    let highest = words.max()
+    words[1] = "zzz" + str(1)
+    print(lowest, highest, min("b" + "a", "c"), max("b", "c" + "d"))
+    for i in 0..1000 { lowest = min(min(words), str(i) + "x") }
+    print(lowest)
+}
