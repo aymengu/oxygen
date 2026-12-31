@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | No generics, closures or traits |
+| Learning, scripts, command-line tools, puzzles, small terminal games | Generic functions only: no generic structs, closures or traits |
 | Checked indexing, overflow and divide-by-zero | No package manager, libraries or calls into C |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
@@ -71,6 +71,21 @@ A parameter can take a function. Pass one of your own functions by name:
     map_all([1, 2, 3], double)       // [2, 4, 6]
 
 The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a plain C function pointer, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a variable of a struct, list or map, or returned, and there are no closures or anonymous functions. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
+
+## Generic functions
+A function can work on any type. Name the type parameters in `[ ]`:
+
+    fn filter[T](xs: [T], keep: fn(T) -> bool) -> [T] {
+        var out: [T] = []
+        for x in xs { if keep(x) { out.push(x) } }
+        return out
+    }
+
+    filter(people, adult)        // T is worked out from the arguments
+
+One copy is compiled for each set of types, so there is no run-time cost and nothing to declare about `T`. Each copy is type checked like ordinary code: `a + b` works for int, float and str, and a call with a bool is an error that says `in add with T = bool`. The ownership rules apply to each copy too, so `return xs[0]` is an error when the items are lists.
+
+Every type parameter must appear in a parameter, and a generic function that is never called is not type checked. There are no generic structs or enums yet, and a generic function cannot itself be passed as a function value or to `sort_by`.
 
 ## Swapping and slicing
     a, b = b, a                    // swap

@@ -1,0 +1,45 @@
+// generic functions: one copy is compiled for each set of types
+struct P { name: str, age: int }
+
+fn first[T](xs: [T]) -> T { return xs[0] }
+fn map_all[T, U](xs: [T], f: fn(T) -> U) -> [U] {
+    var out: [U] = []
+    for x in xs { out.push(f(x)) }
+    return out
+}
+fn filter[T](xs: [T], keep: fn(T) -> bool) -> [T] {
+    var out: [T] = []
+    for x in xs { if keep(x) { out.push(x) } }
+    return out
+}
+fn swap_ends[T](var xs: [T]) { let n = len(xs) - 1; xs[0], xs[n] = xs[n], xs[0] }
+fn count[T](xs: [T], want: T) -> int {
+    var n = 0
+    for x in xs { if x == want { n += 1 } }
+    return n
+}
+fn pair[A, B](a: A, b: B) -> (B, A) { return b, a }
+fn rev[T](xs: [T], at: int) -> [T] {
+    if at == len(xs) { let none: [T] = []; return none }
+    var out = rev(xs, at + 1)
+    out.push(xs[at])
+    return out
+}
+fn get_or[K, V](m: {K: V}, k: K, other: V) -> V { return get(m, k, other) }
+
+fn label(n: int) -> str { return f"#{n}" }
+fn adult(p: P) -> bool { return p.age >= 18 }
+
+fn main() {
+    print(first([3, 4]), first(["a" + "b", "c"]), first([P("ann", 31)]))
+    print(map_all([1, 2], label))
+    print(filter([P("ann", 31), P("bo", 4)], adult))
+    var words = ["x" + "1", "y", "z" + "3"]
+    swap_ends(words)
+    print(words, count(words, "z3"), count([1, 2, 1], 1), count([1.5], 2))
+    let s, n = pair(7, "se" + "ven")
+    print(s, n)
+    print(words.rev(0))
+    var ages = {"ann": 31}
+    print(get_or(ages, "bo", -1), first(map_all([5], label)).upper())
+}
