@@ -650,7 +650,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -1796,6 +1796,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_trim({c})", line), 'str'
             s.want(t, 'float', line, f"{name}()")
             return s.temp('float', f"{name}({c})", line), 'float'
+        if name == 'env' and s.builtin(name):
+            if len(vals) != 1 or vals[0][1] != 'str': raise Err(line, "'env' takes 1 str, the name of an environment variable")
+            return s.temp('str', f"ox_env({vals[0][0]})", line), 'str'
         if name == 'time_ms' and s.builtin(name):
             if vals: raise Err(line, "'time_ms' takes 0 values")
             return s.temp('int', "ox_time_ms()", line), 'int'
@@ -2573,7 +2576,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             added.update(names)
         return added
 
-    def program(s):
+    def program(s, testing=False):
+        """testing: main() is replaced by one that runs the test whose number is the first argument."""
         std = s.std_types()
         for n, names in s.generics.items():
             params, line = s.fns[n][0], s.fns[n][3]
@@ -2625,9 +2629,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n in RESERVED: raise Err(line, f"'{n}' is a built-in")
         everything = s.everything = s.fns, s.structs, s.enums, s.variants, s.consts
         s.queue = [(n, s.prototype(n), None, []) for n in s.fns if n not in s.generics]
-        if 'main' not in s.fns: raise Err(1, "missing fn main()")
-        if s.fns['main'][0] or s.fns['main'][1]: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
-        if 'main' in s.generics: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
+        if not testing:
+            if 'main' not in s.fns: raise Err(1, "missing fn main()")
+            if s.fns['main'][0] or s.fns['main'][1] or 'main' in s.generics: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
+        s.tests = [n for n in s.fns if testing and n.startswith('test_')]
+        for n in s.tests:
+            if s.fns[n][0] or s.fns[n][1] or n in s.generics: raise Err(s.fns[n][3], f"'{n}' is a test, so it takes nothing and returns nothing")
+        if testing and not s.tests: raise Err(1, "no tests found: a test is a function such as  fn test_add() { assert(1 + 1 == 2) }")
         protos, at = [], 0
         while at < len(s.queue):   # copies of generic functions join the end as calls ask for them
             n, proto, context, types = s.queue[at]; at += 1; protos.append(proto)
@@ -2663,8 +2671,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
+        run = "fn_main();"
+        if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
         return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos), *s.out,
-                          "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
+                          "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + run + " return 0; }", ''])
 
 def qualify(node, prefix, local, kind):
     """Inside an imported file, its own functions and structs get the file's name in front. kind does the same for a type."""
@@ -3163,6 +3173,13 @@ static inline int64_t ox_key(void) { ox_term(); int c = ox_byte(); if (c != 27) 
 static inline void ox_sleep(int64_t ms) { fflush(stdout); if (ms > 0) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000 }; nanosleep(&t, 0); } }
 static inline int64_t ox_time_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 #endif
+static inline ox_str ox_env(ox_str name) {   /* a slice does not end in a zero byte, so the name is copied */
+    char key[256];
+    if (name.len >= (int64_t)sizeof key || memchr(name.p, 0, (size_t)name.len)) return (ox_str){"", 0, 0};
+    memcpy(key, name.p, (size_t)name.len); key[name.len] = 0;
+    const char *v = getenv(key);
+    return v ? (ox_str){v, (int64_t)strlen(v), 0} : (ox_str){"", 0, 0};
+}
 static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) { const char *e = getenv("OXY_SEED"); x = (e ? strtoull(e, 0, 10) : (uint64_t)time(0)) | 1; } x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
 '''
 
@@ -3252,8 +3269,8 @@ def find_cc():
 
 def main():
     a = sys.argv[1:]
-    if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c'):
-        sys.exit("usage: oxy run|build|check|c file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
+    if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
+        sys.exit("usage: oxy run|build|check|c|test file.og [-o output] [--native]\n       oxy run file.og [--native] [--] arguments...")
     cmd, path = a[0], a[1]
     rest, out, native = a[2:], None, False   # our options come first; what follows belongs to the program
     while rest:
@@ -3266,7 +3283,8 @@ def main():
     files = []
     try:
         program = load(path, files)
-        code = Gen(*program).program()
+        gen = Gen(*program)
+        code = gen.program(cmd == 'test')
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
     except OSError as x: sys.exit(f"oxy: {x}")
@@ -3282,7 +3300,7 @@ def main():
     if cmd == 'c': return print(code)
     exe = out if out else os.path.splitext(path)[0] + ('.exe' if os.name == 'nt' else '')
     with tempfile.TemporaryDirectory() as d:
-        if cmd == 'run': exe = os.path.join(d, 'out.exe')
+        if cmd in ('run', 'test'): exe = os.path.join(d, 'out.exe')
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
         opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
@@ -3301,5 +3319,14 @@ def main():
             declared = '\n/* ox extern */\n' in code
             sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
         if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
+        if cmd == 'test':   # each test in its own process, so a panic fails only that one
+            failed = 0
+            for i, name in enumerate(gen.tests):
+                sys.stdout.flush()
+                ok = subprocess.run([exe, str(i)]).returncode == 0
+                print("ok  " if ok else "FAIL", name, flush=True)
+                failed += not ok
+            print(f"{len(gen.tests) - failed} passed, {failed} failed")
+            sys.exit(1 if failed else 0)
 
 if __name__ == '__main__': main()

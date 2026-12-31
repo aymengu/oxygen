@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Checks 'oxy test' and env()."""
+import os, subprocess, sys, tempfile
+
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+env = {**os.environ, "OXY_DEMO": "hi there"}
+env.pop("OXY_UNSET", None)
+failed = 0
+
+def check(name, cmd, src, code, *parts):
+    global failed
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "t.og")
+        with open(path, "w") as f: f.write(src)
+        r = subprocess.run([sys.executable, os.path.join(root, "oxy"), cmd, path], capture_output=True, text=True, env=env)
+    out = r.stdout + r.stderr
+    ok = r.returncode == code and all(p in out for p in parts)
+    print("PASS" if ok else "FAIL", name)
+    if not ok: print(out); failed += 1
+
+check("passing tests, no main", "test", "fn test_a() { assert(true) }\nfn test_b() { print(\"in b\") }\n", 0, "ok   test_a", "in b\nok   test_b", "2 passed, 0 failed")
+check("a failure does not stop the rest", "test", "fn test_a() { assert(1 > 2, \"bad\") }\nfn test_b() {}\nfn main() { print(\"MAIN\") }\n", 1, "FAIL test_a", "assertion failed: bad", "ok   test_b", "1 passed, 1 failed")
+check("no tests", "test", "fn main() {}\n", 1, "no tests found")
+check("test with a parameter", "test", "fn test_a(x: int) {}\n", 1, "takes nothing and returns nothing")
+check("run still needs main", "run", "fn test_a() {}\n", 1, "missing fn main()")
+check("env", "run", "fn main() { print(env(\"OXY_DEMO\") + \"|\" + env(\"OXY_UNSET\") + \"|\") }\n", 0, "hi there||")
+check("env kept in a list", "run", "fn main() { var xs: [str] = []; for i in 0..3 { xs.push(env(\"OXY_DEMO\")) }; print(xs) }\n", 0, "[\"hi there\", \"hi there\", \"hi there\"]")
+check("env name from a slice", "run", "fn main() { let s = \"OXY_DEMOxx\"; print(env(s[0..8])) }\n", 0, "hi there")
+check("env needs a str", "check", "fn main() { print(env(1)) }\n", 1, "'env' takes 1 str")
+check("own env wins", "run", "fn env(x: int) -> int { return x }\nfn main() { print(env(7)) }\n", 0, "7")
+sys.exit(1 if failed else 0)

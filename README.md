@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. The latest changes (`oxy test`, `env()`) make small projects easier but do not move that score. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -22,6 +22,7 @@ Building needs Python 3 and clang, gcc or zig. The built program needs neither.
     python oxy build examples/snake.og     # write an executable
     python oxy check file.og               # type check only
     python oxy c file.og                   # show the generated C
+    python oxy test file.og                # run its test_ functions
 
 On Windows, without a C compiler:
 
@@ -52,7 +53,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key)
 - One statement per line, or separate them with `;`. After the `}` of an `if`, loop or `match` the next one may follow directly
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 - `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
@@ -166,6 +167,16 @@ There is nothing to declare and no cost at run time. The value before the dot is
 A crash says which value was wrong: `panic: index out of bounds: index -1, length 3 (line 4)`, `panic: missing key "bob" (line 9)`, `panic: not a number: "12a" (line 2)`.
 
 `assert(x > 0)` or `assert(x > 0, f"bad x: {x}")` stops with `panic: assertion failed: bad x: -1 (line 3)` when the condition is false. The message is worked out only when the check fails (messages are cut at 400 bytes). Checks are always on, also in `build`. A program that defines its own `assert` uses its own.
+
+## Writing tests
+    fn add(a: int, b: int) -> int { return a + b }
+
+    fn test_add() { assert(add(2, 2) == 4, "2 + 2") }
+
+`oxy test file.og` runs every function in that file whose name starts with `test_`. Such a function takes nothing and returns nothing. Each runs in its own process, in the order written, so a panic or a failed `assert` fails that test and the others still run. The exit status is 1 if any failed. The file does not need a `main`, and `main` is not run. Tests in imported files are not run.
+
+## Environment variables
+`env("HOME")` returns the value of an environment variable, or `""` when it is not set (also when it is set to nothing). Names of 256 bytes or more give `""`. Your own function called `env` is used instead. On Windows, a value with characters outside the system code page may not come through unchanged.
 
 ## Time
 `time_ms()` returns milliseconds from a clock that never goes backwards. Only differences mean anything: `let start = time_ms()`, then `time_ms() - start`.
@@ -393,7 +404,7 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 `parallel for i in 0..n sum total { total += work(i) }` uses all cores. The loop, and any function it calls, cannot print, read input or use `random()`, `sleep()` or the window.
 
 ## Tests
-    python tests/run.py     # cases, plus snake games on Linux/macOS
+    python tests/run.py     # cases, `oxy test`, plus snake games on Linux/macOS
     python tests/lang.py    # lists and var parameters (needs gcc with sanitizers)
     python tests/fuzz.py    # damaged sources must give errors, not crashes
 
@@ -401,14 +412,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 36% (23/63)**
+**Overall: 39% (25/64)**
 
 | Area | Done |
 |---|---|
 | Core language | 56% (9/16) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 30% (4/13) |
-| Tools | 30% (3/10) |
+| Standard library | 35% (5/14) |
+| Tools | 40% (4/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
 <!-- /progress -->
@@ -445,7 +456,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 30% (4/13)
+### Standard library · 35% (5/14)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
@@ -455,19 +466,20 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Binary data
 - [ ] Sets
 - [ ] Dates and clock time
-- [ ] Running other programs and reading environment variables
+- [x] Reading environment variables
+- [ ] Running other programs
 - [ ] JSON
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 30% (3/10)
+### Tools · 40% (4/10)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
 - [ ] Errors with the column
 - [ ] Several errors in one run
 - [ ] Code formatter
-- [ ] `oxy test` for users' own tests
+- [x] `oxy test` for users' own tests
 - [ ] Debugging that steps through `.og` lines
 - [ ] Language server: completion and errors while typing
 - [ ] Package manager
