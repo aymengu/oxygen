@@ -1,0 +1,12 @@
+true true true
+false
+one
+two
+false
+true
+false ["one", "two", ""]
+false
+false
+true false []
+0
+exit 0

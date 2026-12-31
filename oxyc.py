@@ -556,6 +556,7 @@ class Parser:
                 args = []
                 while not s.eat(')'):
                     args.append(s.expr())
+                    if s.peek() == ':': raise Err(s.line(), f"there are no named values: give them in order, as in {n}(a, b)")
                     if s.peek() != ')': s.need(',')
                 e = ('call', line, n, args)
             else: e = ('var', line, n)
@@ -650,7 +651,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -1206,7 +1207,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(ta, str) and ta in s.structs:
             for n, t in s.structs[ta][0]:
                 if n == f: return t
-        raise Err(line, f"{tname(ta)} has no field '{f}'")
+        hint = ": write len(x)" if f in ('length', 'size', 'len', 'count') and (ta == 'str' or isinstance(ta, tuple) or is_map(ta)) else ""
+        raise Err(line, f"{tname(ta)} has no field '{f}'{hint}")
 
     def move_in(s, e, movable, line):
         """In a new value such as Node(name, [left, right]), a variable that owns memory, is used once and is about
@@ -1813,6 +1815,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"{{ int64_t count; char **names = ox_names({vals[0][0]}, &count, {line});")
             s.emit(f"for (int64_t i = 0; i < count; i++) {{ ox_push_{cl}(&{r}, ox_heap(names[i], (int64_t)strlen(names[i]))); free(names[i]); }} free(names); }}")
             return r, t
+        if name in ('append_file', 'make_dir', 'remove_file', 'rename_file') and s.builtin(name):
+            if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
+            count = 1 if name in ('make_dir', 'remove_file') else 2
+            if len(vals) != count or any(t != 'str' for _, t in vals): raise Err(line, f"'{name}' takes {count} str value{'s' if count > 1 else ''}")
+            s.fs = True
+            call = f"ox_{name}({', '.join(c for c, _ in vals)}, {line})"
+            if name != 'append_file': return s.temp('bool', call, line), 'bool'
+            s.emit(call + ';')
+            return '', None
         if name == 'env' and s.builtin(name):
             if len(vals) != 1 or vals[0][1] != 'str': raise Err(line, "'env' takes 1 str, the name of an environment variable")
             return s.temp('str', f"ox_env({vals[0][0]})", line), 'str'
@@ -2830,7 +2841,7 @@ def breaks(body):
                or (st[0] == 'match' and any(breaks(arm[3]) for arm in st[3])) for st in body)
 
 # built-ins that use the screen, the keyboard or shared state, so threads cannot call them
-SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','exit','eprint', *UI}
+SERIAL = {'print','write','key','sleep','random','clear','home','input','eof','write_file','try_write_file','append_file','make_dir','remove_file','rename_file','exit','eprint', *UI}
 
 def key_name(e):
     """The function named by sort_by's second value, written f or file.f."""
@@ -3096,15 +3107,16 @@ static inline const char *ox_try_load(ox_str path, ox_str *out, int l) {   /* 0,
     *out = ox_read(f, EOF, l, &bad); fclose(f);
     return bad ? "cannot read file" : 0;
 }
-static inline const char *ox_try_save(ox_str path, ox_str text, int l) {   /* 0, or why the file could not be written */
+static inline const char *ox_save(ox_str path, ox_str text, const char *mode, int l) {   /* 0, or why the file could not be written */
     char *p = malloc((size_t)path.len + 1); if (!p) ox_die("out of memory", l);
     memcpy(p, path.p, (size_t)path.len); p[path.len] = 0;
     errno = 0;
-    FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, "wb"); free(p);
+    FILE *f = memchr(path.p, 0, (size_t)path.len) ? 0 : fopen(p, mode); free(p);
     if (!f) return errno == ENOENT ? "no such file" : errno == EACCES ? "permission denied" : "cannot open file";
     bool bad = fwrite(text.p, 1, (size_t)text.len, f) != (size_t)text.len;
     return fclose(f) || bad ? "cannot write file" : 0;
 }
+static inline const char *ox_try_save(ox_str path, ox_str text, int l) { return ox_save(path, text, "wb", l); }
 static inline void ox_write_file(ox_str path, ox_str text, int l) {
     if (ox_try_save(path, text, l)) ox_die("cannot write file", l);
 }
@@ -3261,6 +3273,30 @@ static inline int ox_kind(ox_str path, int l) {   /* 1 a file, 2 a folder, 0 any
 }
 static inline bool ox_is_file(ox_str path, int l) { return ox_kind(path, l) == 1; }
 static inline bool ox_is_dir(ox_str path, int l) { return ox_kind(path, l) == 2; }
+static inline void ox_append_file(ox_str path, ox_str text, int l) {
+    if (ox_save(path, text, "ab", l)) ox_die("cannot write file", l);
+}
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+__declspec(dllimport) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
+#define OX_MKDIR(p) _mkdir(p)
+#define OX_UNLINK(p) _unlink(p)
+#define OX_RENAME(a, b) (!MoveFileExA(a, b, 1 /* replace an existing file */))
+#else
+#include <unistd.h>
+#define OX_MKDIR(p) mkdir(p, 0777)
+#define OX_UNLINK(p) unlink(p)
+#define OX_RENAME(a, b) rename(a, b)
+#endif
+static inline bool ox_make_dir(ox_str path, int l) {   /* true when the folder is there afterwards */
+    char *p = ox_cstr(path, l); bool made = !OX_MKDIR(p); free(p);
+    return made || ox_kind(path, l) == 2;
+}
+static inline bool ox_remove_file(ox_str path, int l) { char *p = ox_cstr(path, l); bool ok = !OX_UNLINK(p); free(p); return ok; }
+static inline bool ox_rename_file(ox_str from, ox_str to, int l) {
+    char *a = ox_cstr(from, l), *b = ox_cstr(to, l); bool ok = !OX_RENAME(a, b); free(a); free(b); return ok;
+}
 static int ox_name_order(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static inline char **ox_names(ox_str path, int64_t *count, int l) {   /* sorted, since the system's order is arbitrary */
     char *p = ox_cstr(path, l); DIR *d = opendir(p); free(p);
