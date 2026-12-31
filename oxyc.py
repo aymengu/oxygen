@@ -708,6 +708,7 @@ class Gen:
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.unpacking = None   # the one expression that may give several values
+        s.items = {}   # 'for' item -> the list it comes from, for error messages
         s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
 
     def ctype(s, t, line):
@@ -1100,7 +1101,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
                 raise Err(line, "comparisons cannot be chained: write  a < b and b < c")
             if op == '*' and {ta, tb} == {'str', 'int'}: raise Err(line, "a str cannot be multiplied: build it in a loop with +=")
-            if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}" + (': use str(x), or f"...{x}..."' if op == '+' and 'str' in (ta, tb) else ''))
+            if ta != tb:
+                hint = ''
+                if op == '+' and 'str' in (ta, tb): hint = ': use str(x), or f"...{x}..."'
+                elif {ta, tb} == {'int', 'float'}: hint = ': write float(x) around the int'
+                elif {ta, tb} == {'int', 'str'} and any(x[0] == 'index' and s.type_of(x[2]) == 'str' for x in (e[3], e[4])):
+                    hint = ': s[i] is a byte number; for one character write s[i..i+1]'
+                raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}" + hint)
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
                 if op in ('&', '|', '^'): return s.temp(ta, f"{a} {op} {b}", line), ta
@@ -1986,6 +1993,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading its keys; only a value can, as in {e[2]}[key]")
             if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
+            if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
@@ -2089,17 +2097,23 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif kind == 'bin' and len(node) == 5 and node[2] == '+' and (is_n(node[3]) or is_n(node[4])): return True
         return any(s.needs_list(n, x) for x in node)
 
-    def empty_type(s, n, node, pushes=False):
+    def empty_type(s, n, node, pushes=False, env={}):
         """The type of  var n = []  from the code below: a list type n is passed or returned as, else what is first pushed."""
         if not pushes:
             return s.empty_type(n, node, 'wanted') or s.empty_type(n, node, 'pushed')
         if isinstance(node, tuple):
+            # names the code below introduces, so that a value pushed later can be typed
+            if node[0] == 'for' and len(node) == 6: env = {**env, node[2]: 'int'}
+            elif node[0] == 'each' and len(node) == 6:
+                t, item, other = s.evident(node[3], env), node[2], node[5]
+                if is_map(t): env = {**env, item: t.val, other: t.key} if other else {**env, item: t.key}
+                else: env = {**env, other: 'int', item: 'str' if t == 'str' else t[1] if isinstance(t, tuple) else None}
             def is_n(x): return isinstance(x, tuple) and len(x) == 3 and x[0] == 'var' and x[2] == n
             if node[0] == 'call' and len(node) == 4:
                 name, args = node[2], node[3]
                 if pushes == 'pushed':
                     if name in ('push', 'insert') and name not in s.fns and len(args) > 1 and is_n(args[0]):
-                        item = s.evident(args[-1])
+                        item = s.evident(args[-1], env)
                         if item is not None: return ('list', item)
                 else:
                     wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants else []
@@ -2112,23 +2126,51 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                         if is_n(x) and is_list(t): return t
         if isinstance(node, (tuple, list)):
             for x in node:
-                found = s.empty_type(n, x, pushes)
+                found = s.empty_type(n, x, pushes, env)
                 if found: return found
+                if isinstance(x, tuple) and len(x) == 6 and x[0] == 'let':
+                    env = {**env, x[2]: x[4] or s.evident(x[5], env)}
 
-    def evident(s, e):
+    def evident(s, e, env={}):
         """The type of a pushed value when it can be told from how it is written; None otherwise."""
         k = e[0]
         if k in ('int', 'float', 'str', 'bool'): return k
         if k in ('pad', 'fixed'): return 'str'
-        if k == 'bin' and e[2] == '+': return 'str' if 'str' in (s.evident(e[3]), s.evident(e[4])) else None
-        if k == 'var': return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants else None)
+        if k == 'not': return 'bool'
+        if k == 'neg': return s.evident(e[2], env)
+        if k == 'bin':
+            op = e[2]
+            if op in ('==', '!=', '<', '<=', '>', '>=', 'and', 'or', 'in', 'not in'): return 'bool'
+            if op in BITS: return 'int'
+            a, b = s.evident(e[3], env), s.evident(e[4], env)
+            if 'str' in (a, b): return 'str' if op == '+' else None
+            if 'float' in (a, b): return 'float'
+            # a whole number written in the code may turn out to be a float, so it decides nothing alone
+            if a == 'int' and not int_literal(e[3]) or b == 'int' and not int_literal(e[4]): return 'int'
+            return 'int' if a == b == 'int' else None
+        if k == 'var':
+            if e[2] in env: return env[e[2]]
+            return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants else None)
+        if k == 'field':
+            t = s.evident(e[2], env)
+            return dict(s.structs[t][0]).get(e[3]) if isinstance(t, str) and t in s.structs else None
+        if k in ('index', 'slice'):
+            t = s.evident(e[2], env)
+            if t == 'str': return 'int' if k == 'index' else 'str'
+            if k == 'slice': return t
+            if is_map(t): return t.val
+            return t[1] if isinstance(t, tuple) else None
         if k == 'call':
-            if e[2] == 'str': return 'str'
             if e[2] in s.structs: return e[2]
             if e[2] in s.variants: return s.variants[e[2]][0]
-            if e[2] in s.fns and e[2] not in s.generics:
+            if e[2] in s.fns:
+                if e[2] in s.generics: return None
                 ret = s.fns[e[2]][1]
                 return None if isinstance(ret, Several) else ret
+            if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace'): return 'str'
+            if e[2] in ('len', 'int'): return 'int'
+            if e[2] in ('float', 'sqrt'): return 'float'
+            if e[2] == 'split': return ('list', 'str')
 
     def list_of(s, e):
         """The list type for an untyped [a, b, c] or [x; n]."""
@@ -2426,6 +2468,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.n += 1; i = f"t{s.n}"
             s.scopes.append({})
             s.declare(n, et, False, line, ref)
+            outer = s.items
+            if seq[0] == 'var' and isinstance(t, tuple): s.items = {**outer, n: seq[2]}
             if first: s.declare(first, t.key if pairs else 'int', False, line)
             star, amp = ('*', '&') if ref else ('', '')
             s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{")
@@ -2437,7 +2481,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if pairs and s.counted(et): s.hold(et, f"o_{n}", src, line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(et, line)} {star}o_{n} = {amp}{src};")
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
-            s.reading = was
+            s.reading, s.items = was, outer
         elif k == 'parallel':
             _, _, n, a, b, sums, body = st
             if s.par: raise Err(line, "parallel loops cannot be nested")

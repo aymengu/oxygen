@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. The latest changes (`oxy test`, `env()`) make small projects easier but do not move that score. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. The latest changes (more empty lists need no type, clearer errors for common mistakes) remove some friction for new users but do not move that score. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -11,7 +11,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C have no byte buffers or out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
-| Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start, so tests run only by hand |
+| Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start ([#60](https://github.com/aymengu/oxygen/issues/60)), so tests run only by hand |
 | | Window UI is Windows only; the language can still change |
 
 Oxygen is not yet better than C, C++, Rust or Python overall. It aims to be simpler than Rust and safer than C for small programs.
@@ -55,7 +55,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
-- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it
+- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
 
 ## Passing functions
