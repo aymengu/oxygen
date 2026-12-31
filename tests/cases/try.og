@@ -1,0 +1,86 @@
+enum Option[T] { Some(T), None }
+enum Result[T, E] { Ok(T), Err(E) }
+
+fn number(s: str) -> Result[int, str] {
+    if not is_int(s) { return Err(f"not a number: {s}") }
+    return Ok(int(s))
+}
+
+fn add(a: str, b: str) -> Result[int, str] {
+    return Ok(try number(a) + try number(b))
+}
+
+// the success type can differ from the caller's
+fn describe(a: str) -> Result[str, str] {
+    let n = try number(a)
+    var out = "n="
+    out += str(n)
+    return Ok(out)
+}
+
+// lists and strings are freed or moved on both paths
+fn words(s: str) -> Result[[str], str] {
+    if s == "" { return Err("empty " + "line") }
+    return Ok(split(s, " "))
+}
+
+fn count(lines: [str]) -> Result[int, str] {
+    var seen: [str] = []
+    var total = 0
+    for line in lines {
+        let found = try words(line)
+        total += len(found)
+        seen += found
+        try number(str(len(seen)))
+    }
+    return Ok(total)
+}
+
+fn joined(s: str) -> Result[[str], str] {
+    var all: [str] = try words(s)
+    all = try words(s + " z")
+    return Ok(try words(join(all, " ")))
+}
+
+fn first(xs: [int]) -> Option[int] {
+    if len(xs) == 0 { return None }
+    return Some(xs[0])
+}
+
+fn doubled(xs: [int]) -> Option[str] {
+    if len(xs) > 0 and try first(xs) > 0 { print("positive") }
+    let x = try first(xs)
+    return Some(str(x * 2))
+}
+
+fn lazy(flag: bool) -> Result[int, str] {
+    let v = if flag { try number("bad") } else { 7 }
+    if flag and try number("also bad") > 0 { print("unreachable") }
+    return Ok(v)
+}
+
+fn show(r: Result[int, str]) {
+    match r {
+        Ok(n) { print(n) }
+        Err(why) { print(why) }
+    }
+}
+
+fn main() {
+    show(add("2", "3"))
+    show(add("2", "x"))
+    show(add("y", "x"))
+    match describe("5") {
+        Ok(s) { print(s) }
+        Err(why) { print(why) }
+    }
+    show(count(["a b", "c"]))
+    show(count(["a b", ""]))
+    match joined("p q") {
+        Ok(all) { print(all) }
+        Err(why) { print(why) }
+    }
+    print(doubled([4]), doubled([]))
+    show(lazy(false))
+    show(lazy(true))
+}

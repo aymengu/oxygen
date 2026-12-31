@@ -110,7 +110,7 @@
       "patterns": [
         {
           "name": "keyword.control.oxygen",
-          "match": "\\b(if|else|while|for|in|return|break|continue|match|parallel|import|step|sum(?=\\s+[A-Za-z_]))\\b"
+          "match": "\\b(if|else|while|for|in|return|break|continue|match|try|parallel|import|step|sum(?=\\s+[A-Za-z_]))\\b"
         },
         {
           "name": "keyword.declaration.oxygen",
