@@ -1,0 +1,7 @@
+not a number: x
+want a name and an age
+not positive: -4
+[User("ann", 31), User("ed", 7)]
+Some(7) None
+true
+exit 0

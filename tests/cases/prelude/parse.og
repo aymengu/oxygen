@@ -1,0 +1,6 @@
+fn positive(s: str) -> Result[int, str] {
+    if not is_int(s) { return Err(f"not a number: {s}") }
+    let n = int(s)
+    if n <= 0 { return Err(f"not positive: {n}") }
+    return Ok(n)
+}

@@ -623,6 +623,8 @@ UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': [
 # enums that come with a built-in call
 STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
        'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
+# generic enums every program has, unless it uses one of their names for something else
+PRELUDE = {'Option': (['T'], [('Some', ['T']), ('None', [])]), 'Result': (['T', 'E'], [('Ok', ['T']), ('Err', ['E'])])}
 # float functions from the C library, and how many values each takes
 MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
 MAX_BYTES = 1_000_000
@@ -2730,6 +2732,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             added.update(names)
         return added
 
+    def prelude(s):
+        """Adds Option and Result. Returns their variants, which imported files can then see too."""
+        taken = {*s.fns, *s.structs, *s.templates, *s.consts, *s.handles, *s.variants, *s.enum_templates, *(n for n in s.enums if not isinstance(n, App))}
+        added = set()
+        for n, (names, variants) in PRELUDE.items():
+            if taken & {n, *(v for v, _ in variants)}: continue
+            s.enum_templates[n] = (names, variants, 0)
+            for tag, (v, types) in enumerate(variants): s.variants[v] = (n, tag, types); added.add(v)
+        return added
+
     def program(s, testing=False):
         """testing: main() is replaced by one that runs the test whose number is the first argument."""
         std = s.std_types()
@@ -2760,6 +2772,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for tag, (v, types) in enumerate(variants):
                 if taken(v) or v in s.variants: raise Err(line, f"'{v}' is already taken")
                 s.variants[v] = (n, tag, types)
+        std |= s.prelude()
         for n, (_, _, line) in s.consts.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
