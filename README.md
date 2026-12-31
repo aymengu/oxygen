@@ -154,7 +154,7 @@ These values are never copied, but a variable can move into the value that repla
 Holding itself directly (`next: Node`) is an error, since the value would have no end. These values are move-only like other values with lists, and `print` and `==` work on them. Freeing, printing and comparing them is recursive, so a chain hundreds of thousands of levels deep can stop with `panic: stack overflow`.
 
 ## Formatting text
-`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). There are no quotes inside `{}` and no other format options.
+`f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take an int, float, bool or str. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). A width pads with spaces to that many characters, for columns: `{x:8}` puts numbers on the right and text on the left, `{x:>8}` and `{x:<8}` choose the side, `{n:05}` pads a number with zeros, and `{x:8.2}` combines a width with decimal places. There are no quotes inside `{}` and no other format options.
 
 ## Comparing
 `==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
