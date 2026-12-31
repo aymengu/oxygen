@@ -765,7 +765,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'insert', 'remove') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'insert', 'remove', 'extend') and s.builtin(e[2])) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
@@ -1153,6 +1153,32 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not is_list(t): raise Err(line, f"copy() needs a list, not {tname(t)}")
             if s.owns(t[1]): raise Err(line, f"copy() cannot copy {tname(t)} yet: its items hold lists or maps")
             return s.copy_items(t, f"{c}.data", f"{c}.len", line), t
+        if name in ('keys', 'values') and s.builtin(name):
+            if len(args) != 1: raise Err(line, f"'{name}' takes 1 value")
+            m, mt = s.expr(args[0])
+            if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
+            item = mt.key if name == 'keys' else mt.val
+            if s.owns(item): raise Err(line, "values() cannot copy values that hold lists: use for k, v in m")
+            lt = ('list', item); cl = s.ctype(lt, line); s.n += 1; r, i = f"t{s.n}", f"i{s.n}"
+            s.own(lt, r, "{0}", line)
+            keep = f"ox_retain_{s.ctype(item, line)}(&{m}.{'keys' if name == 'keys' else 'vals'}[{i}]); " if s.has_str(item) else ""
+            s.emit(f"for (int64_t {i} = 0; {i} < {m}.used; {i}++) if (!{m}.dead[{i}]) {{ {keep}ox_push_{cl}(&{r}, {m}.{'keys' if name == 'keys' else 'vals'}[{i}]); }}")
+            return r, lt
+        if name == 'extend' and s.builtin(name):
+            if len(args) != 2: raise Err(line, "'extend' takes 2 values")
+            new = s.literal_for(args[0], args[1])
+            c, t = new or s.expr(args[1])
+            l, lt = s.lvalue(args[0])
+            if not is_list(lt): raise Err(line, f"extend() needs a list, not {tname(lt)}")
+            if not (isinstance(t, tuple) and t[1] == lt[1]): raise Err(line, f"extend() needs a list or array of {tname(lt[1])}, not {tname(t)}")
+            if s.owns(lt[1]): raise Err(line, f"extend() cannot copy {tname(t)} yet: its items hold lists or maps")
+            data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
+            if root_name(args[0]) == root_name(args[1]) and is_list(t):   # xs.extend(xs): growing xs moves its items
+                c = s.copy_items(t, data, count, line); data, count = f"{c}.data", f"{c}.len"
+            s.n += 1; i = f"i{s.n}"
+            keep = f"ox_retain_{s.ctype(lt[1], line)}(&{data}[{i}]); " if s.counted(lt[1]) else ""
+            s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{ {keep}ox_push_{s.ctype(lt, line)}(&{l}, {data}[{i}]); }}")
+            return '', None
         adds = name == 'push' or (name == 'insert' and s.builtin(name))
         if adds or name == 'pop' or (name == 'remove' and s.builtin(name)):
             n = {'push': 2, 'pop': 1, 'insert': 3, 'remove': 2}[name]
@@ -1449,7 +1475,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH})]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':

@@ -231,7 +231,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str. `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
+Keys are int or str. `keys(m)` and `values(m)` give new lists in the order the keys were added (`values` not for values that hold lists). `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
 
 A small table can be written where a map is declared or returned:
 
@@ -269,6 +269,8 @@ A `let` or `var` without a type, such as `var xs = [Bag([])]`, is a list when it
     var grid: [int] = [0; width * height]   // n copies; n is worked out at run time
 
     fn add_one(var n: int) { n += 1 }   // the caller's variable changes
+
+`extend(xs, ys)` adds a copy of every item of `ys`, a list or array of the same type, to the end of `xs` (not for items that hold lists).
 
 A list is freed when its variable goes out of scope. A function can return a list; it is moved to the caller, not copied:
 
