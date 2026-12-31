@@ -1582,7 +1582,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if any(t not in PRIM and t not in s.handles for t in [t for _, t in params] + ([ret] if ret is not None else [])):
             raise Err(line, "a C function can only take and return int, float, bool, str and 'extern' types for now")
         s.includes[header] = True
-        if lib: s.libs[lib] = True
+        if lib:
+            if lib.endswith('.c') and not os.path.isfile(os.path.join(s.folder, lib)):
+                raise Err(line, f"there is no {lib} next to the program")
+            s.libs[lib] = True
         s.emit('#pragma GCC diagnostic push')   # a declaration that does not fit the header must not build
         for w in ('int-conversion', 'incompatible-pointer-types', 'implicit-function-declaration'): s.emit(f'#pragma GCC diagnostic error "-W{w}"')
         s.emit(proto + " {")
@@ -2854,7 +2857,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
         if s.fs: runtime += FS_RUNTIME   # dirent.h only when a program asks about files
-        c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
+        c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include "{h}"' if os.path.isfile(os.path.join(s.folder, h)) else f'#include <{h}>' for h in s.includes)]
         run = "fn_main();"
         if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
         return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos), *s.out,
@@ -3541,6 +3544,7 @@ def main():
     try:
         program = load(path, files)
         gen = Gen(*program)
+        gen.folder = os.path.dirname(path) or '.'
         code = gen.program(cmd == 'test')
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
@@ -3569,8 +3573,10 @@ def main():
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']
         linked = re.findall(r'(?m)^/\* ox link (\S+) \*/$', code)
-        libs = [*(f'-l{l}' for l in linked), *libs]
-        base = [*find_cc(), '-std=c11', *opt, cfile, '-o', exe, *libs]
+        # a name ending in .c is the program's own file; headers next to the program are found with -iquote
+        sources = [os.path.join(gen.folder, l) for l in linked if l.endswith('.c')]
+        libs = [*(f'-l{l}' for l in linked if not l.endswith('.c')), *libs]
+        base = [*find_cc(), '-std=c11', *opt, '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
         r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
         if r.returncode and threads:
@@ -3578,7 +3584,7 @@ def main():
             r = subprocess.run(base)
         if r.returncode:
             declared = '\n/* ox extern */\n' in code
-            sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
+            sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, your own .c files, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
         if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
         if cmd == 'test':   # each test in its own process, so a panic fails only that one
             failed = 0
