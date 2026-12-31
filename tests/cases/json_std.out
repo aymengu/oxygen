@@ -1,0 +1,9 @@
+ann 31 9.5 false
+-1 none
+"a\n"
+"é😀"
+5 name
+[1,2.0,"q\"\\",null,{}]
+expected a key in quotes on line 2
+unknown escape on line 1
+exit 0
