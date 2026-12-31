@@ -84,6 +84,7 @@ class Parser:
             hint = ": use '==' to compare; '=' assigns" if v == '{' and s.peek() == '=' else ''
             if v == '=' and s.peek() in ('[', '<'): hint = ': a list type is written [int]'
             if v == ')' and s.peek() == ',': hint = ': there are no tuples; use a struct'
+            if s.peek() == 'as' and v != 'as': hint = ": there is no 'as': write float(x) or int(x)"
             raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
     def name(s):
         if s.kind() != 'name':
@@ -262,6 +263,7 @@ class Parser:
             if s.peek() != '}' and s.kind() != 'nl' and not closed:
                 hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
                 if s.peek() == '{' and [x[1] for x in s.t[s.i+2:s.i+3]] == [':']: hint = ': a struct is built with its values in order, like  Point(1, 2)'
+                if s.peek() == 'as': hint = ": there is no 'as': write float(x) or int(x)"
                 raise Err(s.line(), f"unexpected {s.peek()!r}" + hint)
             s.skip()
         return body
@@ -380,20 +382,26 @@ class Parser:
                 if depth or '\\' in inner: raise Err(line, "in f\"...\" close each { with } and use no quotes inside: put the text in a variable first")
                 if not inner.strip(): raise Err(line, "empty {} in f\"...\": write {{}} for plain braces")
                 if text: parts.append(('str', line, f'"{text}"')); text = ''
-                places = None
-                spec = re.search(r':\s*\.(\d+)f?\s*$', inner)   # {x:.2} is x with 2 decimal places
-                if spec:
-                    places, inner = int(spec[1]), inner[:spec.start()]
-                    if places > 17: raise Err(line, "at most 17 decimal places")
+                places, align, zero, width = None, '', 0, 0
+                # {x:.2} is x with 2 decimal places; {x:8}, {x:<8}, {x:>8} and {x:08} pad it to 8 characters
+                spec = re.search(r':\s*([<>]?)(0?)([1-9]\d*)?(?:\.(\d+)f?)?\s*$', inner)
+                if spec and (spec[3] or spec[4]) and (spec[3] or not (spec[1] or spec[2])):
+                    align, zero, width = spec[1], int(bool(spec[2])), int(spec[3] or 0)
+                    places, inner = None if spec[4] is None else int(spec[4]), inner[:spec.start()]
+                    if places is not None and places > 17: raise Err(line, "at most 17 decimal places")
+                    if width > 1000: raise Err(line, "a width in f\"...\" can be at most 1000")
+                    if zero and align == '<': raise Err(line, "zeros go in front, so {x:<08} is not possible")
                     if not inner.strip(): raise Err(line, "put a value before the ':' inside {}")
                 saved = s.t, s.i
                 s.t, s.i = lex(inner, line), 0
                 value = s.expr()
                 if s.kind() not in ('nl', 'eof'):
-                    hint = ": the only format is decimal places, as in {x:.2}" if s.peek() == ':' else ''
+                    hint = ": the formats are {x:8}, {x:<8}, {x:>8}, {x:08} and {x:.2}" if s.peek() == ':' else ''
                     raise Err(line, f"unexpected {s.peek()!r} inside {{}} in f\"...\"" + hint)
                 s.t, s.i = saved
-                parts.append(('call', line, 'str', [value]) if places is None else ('fixed', line, value, places)); i = j
+                if width: parts.append(('pad', line, value, places, width, align, zero))
+                else: parts.append(('call', line, 'str', [value]) if places is None else ('fixed', line, value, places))
+                i = j
             elif c == '}': raise Err(line, "write }} for a plain } in f\"...\"")
             else: text += c; i += 1
         if text or not parts: parts.append(('str', line, f'"{text}"'))
@@ -835,6 +843,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_heap({lit}, sizeof {lit} - 1)", line, True), 'str'
             return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
+        if k == 'pad':
+            _, _, value, places, width, align, zero = e
+            c, t = s.expr(value)
+            if t not in ('int', 'float', 'bool', 'str'): raise Err(line, f"f\"...\" takes an int, float, bool or str, not {tname(t)}")
+            if zero and t not in ('int', 'float'): raise Err(line, f"zero padding needs a number, not {tname(t)}")
+            done = ('done', line, c, t)
+            text, _ = s.expr(('call', line, 'str', [done]) if places is None else ('fixed', line, done, places))
+            left = int(align == '<' or (not align and t in ('str', 'bool') and not zero))   # numbers line up on the right
+            return s.temp('str', f"ox_pad({text}, {width}, {left}, {zero})", line, True), 'str'
         if k == 'fixed':
             c, t = s.expr(e[2])
             if t != 'float': raise Err(line, f"decimal places need a float, not {tname(t)}" + (": write float(x)" if t == 'int' else ''))
@@ -922,7 +939,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
                 raise Err(line, "comparisons cannot be chained: write  a < b and b < c")
             if op == '*' and {ta, tb} == {'str', 'int'}: raise Err(line, "a str cannot be multiplied: build it in a loop with +=")
-            if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}")
+            if ta != tb: raise Err(line, f"'{op}' needs matching types, got {tname(ta)} and {tname(tb)}" + (': use str(x), or f"...{x}..."' if op == '+' and 'str' in (ta, tb) else ''))
             if op in BITS:
                 if ta != 'int': raise Err(line, f"'{op}' needs int, got {tname(ta)}" + (": use 'and' or 'or' for bool" if ta == 'bool' else ''))
                 if op in ('&', '|', '^'): return s.temp(ta, f"{a} {op} {b}", line), ta
@@ -2077,7 +2094,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call', 'slice', 'bin'): s.no_copy(t, line)
-                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}': it cannot be copied")
+                    if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}', which the caller still owns: return copy({e[2]})")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
                 c, t = s.expr(st[2], s.ret); s.want(t, s.ret, line, "return")
@@ -2495,6 +2512,15 @@ static inline ox_str ox_case(ox_str s, char first, int l) {
     return r;
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
+static ox_str ox_pad(ox_str v, int64_t width, int left, int zero) {   /* width counts characters, not bytes */
+    int64_t chars = 0;
+    for (int64_t i = 0; i < v.len; i++) chars += (v.p[i] & 0xC0) != 0x80;
+    int64_t fill = chars < width ? width - chars : 0, n = v.len + fill, sign = zero && v.len && v.p[0] == '-';
+    ox_str s = ox_alloc((size_t)n, (size_t)n, 0); char *p = (char *)s.p;
+    if (left) { memcpy(p, v.p, (size_t)v.len); memset(p + v.len, ' ', (size_t)fill); }
+    else { if (sign) p[0] = '-'; memset(p + sign, zero ? '0' : ' ', (size_t)fill); memcpy(p + sign + fill, v.p + sign, (size_t)(v.len - sign)); }
+    return s;
+}
 static inline double ox_show_float(double v) { return isnan(v) ? __builtin_nan("") : v; }
 static inline ox_str ox_chr(int64_t v, int l) { if (v < 0 || v > 255) ox_die("chr() needs a byte, 0 to 255", l); char c = (char)v; return ox_heap(&c, 1); }
 static inline char *ox_digits_of(int64_t v, char *end) {   /* writes v backwards from end and returns where it starts; much faster than printf */
