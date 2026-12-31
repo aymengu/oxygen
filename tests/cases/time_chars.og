@@ -1,0 +1,12 @@
+fn main() {
+    // mid-2001: the year is the same in every time zone, and so are the seconds
+    print(format_time(1000000000, "%Y %S 100%%"))
+    let now = unix_time()
+    print(now > 1700000000, len(format_time(now, "%Y-%m-%d %H:%M:%S")))
+    var stamp = "at " + format_time(1000000000, "%Y")
+    print(stamp, format_time(0, "") == "")
+    let word = "naïve €5"
+    let cs = chars(word)
+    print(len(word), len(cs), cs[2], cs[6], cs)
+    print(len(chars("")), "né".chars().join("|"))
+}

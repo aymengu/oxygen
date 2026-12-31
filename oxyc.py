@@ -802,7 +802,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -2166,6 +2166,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'time_ms' and s.builtin(name):
             if vals: raise Err(line, "'time_ms' takes 0 values")
             return s.temp('int', "ox_time_ms()", line), 'int'
+        if name == 'unix_time' and s.builtin(name):
+            if vals: raise Err(line, "'unix_time' takes 0 values")
+            return s.temp('int', "(int64_t)time(0)", line), 'int'
+        if name == 'format_time' and s.builtin(name):
+            if len(vals) != 2 or vals[0][1] != 'int' or vals[1][1] != 'str':
+                raise Err(line, "'format_time' takes a time and a pattern, as in  format_time(unix_time(), \"%Y-%m-%d\")")
+            return s.temp('str', f"ox_format_time({vals[0][0]}, {vals[1][0]}, {line})", line, True), 'str'
         if name in MATH and s.builtin(name):
             count = MATH[name]
             if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count > 1 else ''}")
@@ -2534,7 +2541,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if e[2] in s.generics: return None
                 ret = s.fns[e[2]][1]
                 return None if isinstance(ret, Several) else ret
-            if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace', 'repeat'): return 'str'
+            if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace', 'repeat', 'format_time'): return 'str'
             if e[2] in ('len', 'int'): return 'int'
             if e[2] in ('float', 'sqrt'): return 'float'
             if e[2] == 'split' or e[2] == 'list_dir' and s.builtin('list_dir'): return ('list', 'str')
@@ -3204,6 +3211,11 @@ HELPERS = {
     for ox_x in ox_xs { if ox_f(ox_x) { ox_n += 1 } }
     return ox_n
 }''',
+    'chars': '''fn chars(ox_s: str) -> [str] {
+    var ox_out: [str] = []
+    for ox_c in ox_s { ox_out.push(ox_c) }
+    return ox_out
+}''',
     'repeat': '''fn repeat(ox_s: str, ox_n: int) -> str {
     var ox_out = ""
     for ox_i in 0..ox_n { ox_out += ox_s }
@@ -3511,6 +3523,25 @@ static inline ox_str ox_case(ox_str s, char first, int l) {
     return r;
 }
 static inline ox_str ox_heap(const char *p, int64_t n) { ox_str s = ox_alloc((size_t)n, (size_t)n, 0); memcpy((char *)s.p, p, (size_t)n); return s; }
+static ox_str ox_format_time(int64_t when, ox_str f, int l) {   /* local time; its own %-codes, the same everywhere */
+    time_t t = (time_t)when; struct tm v;
+#ifdef _WIN32
+    if (localtime_s(&v, &t)) ox_die("format_time(): time out of range", l);
+#else
+    if (!localtime_r(&t, &v)) ox_die("format_time(): time out of range", l);
+#endif
+    char *b = malloc((size_t)f.len * 8 + 1); size_t n = 0;
+    if (!b) ox_die("out of memory", l);
+    for (int64_t i = 0; i < f.len; i++) {
+        if (f.p[i] != '%') { b[n++] = f.p[i]; continue; }
+        char c = ++i < f.len ? f.p[i] : 0;
+        long long x = c == 'Y' ? v.tm_year + 1900LL : c == 'm' ? v.tm_mon + 1 : c == 'd' ? v.tm_mday : c == 'H' ? v.tm_hour : c == 'M' ? v.tm_min : c == 'S' ? v.tm_sec : -1;
+        if (c == '%') b[n++] = '%';
+        else if (x == -1) ox_die("format_time(): a pattern may use %Y %m %d %H %M %S and %%", l);
+        else n += (size_t)sprintf(b + n, c == 'Y' ? "%04lld" : "%02lld", x);
+    }
+    ox_str r = ox_heap(b, (int64_t)n); free(b); return r;
+}
 static inline char *ox_cstr(ox_str s, int l) {   /* a copy that ends in a zero byte, for C */
     if (s.len && memchr(s.p, 0, (size_t)s.len)) ox_die("a str with a zero byte cannot be passed to C", l);
     char *p = malloc((size_t)s.len + 1); if (!p) ox_die("out of memory", l);
