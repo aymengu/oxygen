@@ -8,7 +8,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | Generic functions and structs only: no generic enums, closures or traits |
-| Checked indexing, overflow and divide-by-zero | No package manager; calls into C take only numbers, bools and strings |
+| Checked indexing, overflow and divide-by-zero | No package manager; calls into C have no byte buffers or out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
 | Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start, so tests run only by hand |
@@ -106,9 +106,22 @@ The type is written `Stack[int]`. When a variable, parameter or return type give
 
     print(hypot(3, 4), atoi("12"))
 
-`extern` names the C header and, after `link`, a library to link. The C compiler checks the declaration against the header when the program is built (`oxy check` does not), so a missing function or a pointer declared as an int stops the build. Values and results may be int, float, bool or str. C sizes can differ: an int passed to a C `int` is cut to 32 bits without a check.
+`extern` names the C header and, after `link`, a library to link. The C compiler checks the declaration against the header when the program is built (`oxy check` does not), so a missing function or a pointer declared as an int stops the build. Values and results may be int, float, bool, str or a handle (below). C sizes can differ: an int passed to a C `int` is cut to 32 bits without a check.
 
 A str is copied on the way in and on the way out, so C never holds an Oxygen string. A str with a zero byte, or a C function returning NULL where a str is expected, is a panic. Memory that a C function allocates for its result is not freed. A C function cannot be called in a `parallel for`. C code is outside Oxygen's checks: it can crash the program, and a function that keeps a pointer to a str it was given will break.
+
+### C handles
+Name a C type to hold objects that a library hands out:
+
+    extern "stdio.h" type File = "FILE *"
+    extern "stdio.h" fn fopen(path: str, mode: str) -> File
+    extern "stdio.h" fn fclose(f: File) -> int
+
+    let f = fopen("notes.txt", "r")
+    if is_null(f) { return }
+    fclose(f)
+
+A handle can be copied, compared, and stored in structs and lists. It cannot be printed. Passing a NULL handle to a C function is a panic. Oxygen does not close or free handles, and does not notice when one is used after closing: that is up to the program. Functions that return a result through a pointer argument, such as `sqlite3_open`, cannot be declared yet.
 
 ## Swapping and slicing
     a, b = b, a                    // swap
@@ -388,13 +401,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 35% (22/62)**
+**Overall: 36% (23/63)**
 
 | Area | Done |
 |---|---|
 | Core language | 56% (9/16) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 25% (3/12) |
+| Standard library | 30% (4/13) |
 | Tools | 30% (3/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -432,11 +445,12 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 25% (3/12)
+### Standard library · 30% (4/13)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
-- [ ] Calls into C with handles, byte buffers and your own `.c` files ([#117](../../issues/117))
+- [x] C handles, such as `FILE *`
+- [ ] Calls into C with byte buffers, out parameters and your own `.c` files ([#117](../../issues/117))
 - [ ] Folders, paths and reading large files in pieces
 - [ ] Binary data
 - [ ] Sets

@@ -1,0 +1,6 @@
+import "lib"
+struct S { f: lib.File }
+fn main() {
+    let s = S(lib.open())
+    print(is_null(s.f), lib.fclose(s.f))
+}

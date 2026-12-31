@@ -95,7 +95,7 @@ class Several(str):
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
-    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates = load, toks, 0, {}, {}, {}, {}, set(), {}, {}   # generics: function -> type parameters; templates: generic structs
+    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles = load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -194,14 +194,20 @@ class Parser:
                     s.next()
                     if s.kind() != 'str' or not re.fullmatch(r'"\w[\w.+-]*"', s.peek()): raise Err(line, 'write the library name after link, as in  link "z"')
                     lib = s.next()[1:-1]
-                s.need('fn'); n = s.name(); s.need('('); params = []
-                while not s.eat(')'):
-                    p = s.name(); s.need(':'); params.append((p, s.type()))
-                    if s.peek() != ')': s.need(',')
-                ret = s.type() if s.eat('->') else None
-                if any(t not in PRIM for _, t in params) or (ret is not None and ret not in PRIM): raise Err(line, "a C function can only take and return int, float, bool and str for now")
-                if n in fns: raise Err(line, f"function '{n}' is defined twice")
-                fns[n] = (params, ret, [('extern', line, header, lib, n)], line); s.var_params[n] = set()
+                if s.peek() == 'type':
+                    s.next(); n = s.name(); s.need('=')
+                    if lib or s.kind() != 'str' or not re.fullmatch(r'"[A-Za-z_]\w*(?: +[A-Za-z_]\w*)*(?: *\*)*"', s.peek()):
+                        raise Err(line, 'write the C type in quotes, as in  extern "stdio.h" type File = "FILE *"')
+                    if n in s.handles or n in structs or n in s.templates: raise Err(line, f"'{n}' is defined twice")
+                    s.handles[n] = (header, s.next()[1:-1], line)
+                else:
+                    s.need('fn'); n = s.name(); s.need('('); params = []
+                    while not s.eat(')'):
+                        p = s.name(); s.need(':'); params.append((p, s.type()))
+                        if s.peek() != ')': s.need(',')
+                    ret = s.type() if s.eat('->') else None
+                    if n in fns: raise Err(line, f"function '{n}' is defined twice")
+                    fns[n] = (params, ret, [('extern', line, header, lib, n)], line); s.var_params[n] = set()
             elif s.eat('fn'):
                 n = s.name()
                 if s.eat('['):
@@ -644,7 +650,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -689,8 +695,8 @@ def unify(t, got, names, bound):
     elif t in names and got is not None: bound.setdefault(t, got)
 
 class Gen:
-    def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates):
-        s.templates = templates
+    def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates, handles):
+        s.templates, s.handles = templates, handles
         s.generics, s.made, s.queue = generics, {}, []   # made: (function, types) -> the name of that copy
         s.consts, s.views = consts, views
         s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
@@ -715,6 +721,13 @@ class Gen:
             args = ', '.join(f"const {s.ctype(a, line)} *" if s.byref(a, line) else s.ctype(a, line) for a in t.args) or 'void'
             ret = s.ctype(t.ret, line); name = f"F{len(s.done)}"
             s.types.append(f"typedef {ret} (*{name})({args});")
+            s.done[t], s.sizes[t] = name, 8
+            return name
+        if t in s.handles:   # a pointer (or other handle) of a C library
+            header, spelled, _ = s.handles[t]
+            s.includes[header] = True
+            name = 'h_' + t.replace('.', '$')
+            s.types.append(f"typedef {spelled} {name};")
             s.done[t], s.sizes[t] = name, 8
             return name
         held = (t.key, t.val) if is_map(t) else (t[1],) if isinstance(t, tuple) else ()
@@ -1321,6 +1334,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     slot = f"u.v_{v.replace('.', '$')}.a{i}"
                     s.equal(pt, f"{a}.{slot}", f"{b}.{slot}", same, line)
                 s.emit("}")
+        elif t in s.handles: s.emit(f"if ({a} != {b}) {same} = false;")
         else: raise Err(line, f"cannot compare {tname(t) if t else 'a call that returns no value'}")
 
     def show(s, t, c, out, line, verb='print', inside=False):
@@ -1328,6 +1342,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         def text(x): s.emit(f'fputs("{x}", {out});')
         def part(t, c): s.show(t, c, out, line, verb, True)
         if isinstance(t, Func): raise Err(line, "a function cannot be printed: call it")
+        if t in s.handles: raise Err(line, f"a {t} handle cannot be printed")
         def parts(items):
             for i, (pt, pc) in enumerate(items):
                 if i: text(', ')
@@ -1465,12 +1480,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def extern(s, proto, params, ret, node):
         """A function that hands its values to a C function. The C compiler checks them against the header."""
         _, line, header, lib, name = node
+        if any(t not in PRIM and t not in s.handles for t in [t for _, t in params] + ([ret] if ret is not None else [])):
+            raise Err(line, "a C function can only take and return int, float, bool, str and 'extern' types for now")
         s.includes[header] = True
         if lib: s.libs[lib] = True
         s.emit('#pragma GCC diagnostic push')   # a declaration that does not fit the header must not build
         for w in ('int-conversion', 'incompatible-pointer-types', 'implicit-function-declaration'): s.emit(f'#pragma GCC diagnostic error "-W{w}"')
         s.emit(proto + " {")
         strings = [p for p, t in params if t == 'str']
+        for p, t in params:
+            if t in s.handles: s.emit(f'if (!o_{p}) ox_die("a NULL {t} was passed to C", {line});')
         for p in strings: s.emit(f"char *c_{p} = ox_cstr(o_{p}, {line});")   # C gets its own copy
         call = f"{name}({', '.join(('c_' if t == 'str' else 'o_') + p for p, t in params)})"
         if ret is None: s.emit(call + ';')
@@ -1492,6 +1511,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name in sc and isinstance(sc[name][0], Func): return s.call_value(sc[name][2], sc[name][0], name, args, line)
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
+        if name == 'is_null' and name not in s.fns:
+            if len(args) != 1: raise Err(line, "'is_null' takes 1 value, a C handle")
+            v, t = s.expr(args[0])
+            if t not in s.handles: raise Err(line, "'is_null' takes a value of an 'extern' type")
+            return f"(!({v}))", 'bool'
         if name in s.structs:
             params = s.structs[name][0]
         elif name in s.fns: params = s.fns[name][0]
@@ -2588,6 +2612,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     if (why) return ({t}){{ .tag = 1, .u.v_WriteError = {{ {{why, (int64_t)strlen(why), 0}} }} }};
     return ({t}){{ .tag = 0 }};
 }}''')
+        for n, (_, _, line) in s.handles.items():
+            if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.enums or n in s.variants or n in s.consts or n in s.templates: raise Err(line, f"'{n}' is already taken")
         for n, (names, fields, line) in s.templates.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.enums or n in s.variants or n in s.consts: raise Err(line, f"'{n}' is already taken")
             for t in names:
@@ -2636,7 +2662,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
-        c_code = [*(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
+        c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
         return '\n'.join([runtime, *c_code, *s.types, *(p + ';' for p in protos), *s.out,
                           "int main(int argc, char **argv) { ox_argc = argc; ox_argv = argv; ox_guard(); " + ("ox_seed_init(); " if any(is_map(t) for t in s.done) else "") + "fn_main(); return 0; }", ''])
 
@@ -2657,7 +2683,7 @@ def qualify(node, prefix, local, kind):
 
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
-    fns, var_params, exports, views, types, enums, generics, templates = {}, {}, {}, {}, {}, {}, {}, {}
+    fns, var_params, exports, views, types, enums, generics, templates, handles = {}, {}, {}, {}, {}, {}, {}, {}, {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -2680,6 +2706,9 @@ def load(path, files):
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
         open_types = set()   # the type parameters of the function being renamed
+        for name, (header, spelled, line) in parser.handles.items():
+            if name in PRIM or name in RESERVED or name in own or name in parser.templates: raise Err(line, f"'{name}' is already taken")
+            handles[f"{module}.{name}"] = (header, spelled, line)
         def kind(t, line):
             """A type written in this file, with its own structs renamed. The main file's types are out of sight."""
             if t is None: return None
@@ -2688,6 +2717,7 @@ def load(path, files):
             if isinstance(t, Func): return Func([kind(x, line) for x in t.args], kind(t.ret, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in open_types: return t
+            if t in parser.handles: return f"{module}.{t}"
             if isinstance(t, App):
                 return App(f"{module}.{t.base}" if t.base in parser.templates else t.base, [kind(x, line) for x in t.args])
             if t in structs or t in parser.enums: return f"{module}.{t}"
@@ -2722,7 +2752,7 @@ def load(path, files):
         views[module] = parser.consts   # what the functions of this file can see
         return public, variants
     structs, parser = parse(path, None, {main_name})
-    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}, {**parser.templates, **templates}
+    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}, {**parser.templates, **templates}, {**parser.handles, **handles}
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""
@@ -3268,7 +3298,7 @@ def main():
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
             r = subprocess.run(base)
         if r.returncode:
-            declared = '\n#pragma GCC diagnostic push' in code
+            declared = '\n/* ox extern */\n' in code
             sys.exit("oxy: the C compiler failed: check your extern declarations against their headers, and that linked libraries are installed" if declared else "oxy: C compiler failed (this is an oxy bug)")
         if cmd == 'run': sys.exit(subprocess.run([exe, *rest]).returncode)
 
