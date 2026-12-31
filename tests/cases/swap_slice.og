@@ -1,0 +1,45 @@
+struct P { name: str, n: int }
+
+fn middle(xs: [int]) -> [int] { return xs[1..len(xs) - 1] }
+
+fn main() {
+    var a = 1
+    var b = 2
+    a, b = b, a
+    print(a, b)
+    var x: float = 0.5
+    var s = "he" + "llo"
+    var t = "wo" + "rld"
+    s, t = t, s
+    s, x = s + "!", 2
+    print(s, t, x)
+    var ps = [P("ann" + "a", 1), P("bo", 2)]
+    ps[0], ps[1] = ps[1], ps[0]
+    print(ps)
+    var fib = 0
+    var next = 1
+    for i in 0..10 { fib, next = next, fib + next }
+    print(fib, next)
+
+    var xs: [int] = [10, 20, 30, 40]
+    let part = xs[1..3]
+    xs[1] = 99
+    print(part, xs, xs[0..0], middle(xs))
+    var ys: [int] = xs[2..4]
+    ys = ys[1..2]
+    push(ys, 5)
+    print(ys, sum(xs[0..2]))
+    let fixed = [1, 2, 3]
+    print(fixed[1..3])
+    var words = ["a" + "1", "b" + "2", "c"]
+    let tail = words[1..3]
+    words[1] = "z"
+    print(tail, words)
+    var grid: [[int]] = []
+    push(grid, xs[0..2])
+    for v in grid[0][0..2] { write(v, "") }
+    print("")
+    print(ps[0..1])
+    let n = 9
+    print(xs[2..n])
+}

@@ -1,0 +1,12 @@
+2 1
+world! hello 2
+[P("bo", 2), P("anna", 1)]
+55 89
+[20, 30] [10, 99, 30, 40] [] [99, 30]
+[40, 5] 109
+[2, 3]
+["b2", "c"] ["a1", "z", "c"]
+1099
+[P("bo", 2)]
+panic: slice out of bounds: [2..9], length 4 (line 44)
+exit 101

@@ -42,6 +42,15 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
 
+## Swapping and slicing
+    a, b = b, a                    // swap
+    xs[i], xs[j] = xs[j], xs[i]
+    let part = xs[1..4]            // a new list with items 1, 2 and 3
+
+With several targets, every value on the right is worked out first, then they are stored from left to right. It works with plain values (numbers, bools, strs, and structs and enums without lists), not with whole lists or maps.
+
+Slicing a list or an array gives a new list, so changing one does not change the other. Bounds outside it panic. Items that hold lists or maps cannot be sliced.
+
 ## Method calls
 `x.f(a, b)` is the same as `f(x, a, b)`, for your own functions and for built-ins, so calls can be chained:
 

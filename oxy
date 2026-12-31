@@ -294,6 +294,14 @@ class Parser:
         if s.peek() in ('break', 'continue'): return (s.next(), line)
         if s.peek() == 'else': raise Err(line, "this 'else' has no 'if': write it right after the '}' of an 'if'")
         e = s.expr()
+        if s.peek() == ',':   # a, b = b, a
+            targets, values = [e], []
+            while s.eat(','): targets.append(s.expr())
+            if not s.eat('='): raise Err(line, "several targets need a plain '=', as in  a, b = b, a")
+            values.append(s.expr())
+            while s.eat(','): values.append(s.expr())
+            if len(values) != len(targets): raise Err(line, f"the left side has {len(targets)} targets, but the right side has {len(values)}" + (" (a function returns one value)" if len(values) == 1 else ""))
+            return ('multi', line, targets, values)
         if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
@@ -920,10 +928,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp(t, f"{data}[{at}]", line), t
         if k == 'slice':
             a, ta = s.expr(e[2])
-            if ta != 'str': raise Err(line, f"only a str can be sliced, not {tname(ta)}")
+            if ta != 'str':
+                if not isinstance(ta, tuple): raise Err(line, f"only a str, list or array can be sliced, not {tname(ta)}")
+                if s.owns(ta[1]): raise Err(line, f"cannot slice {tname(ta)}: its items hold lists or maps")
+                n = root_name(e[2])
+                if n is not None and s.changed_by([e[3], e[4]], n): raise Err(line, f"'{n}' is changed by its own slice bounds")
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "slice start")
             j, tj = s.expr(e[4]); s.want(tj, 'int', line, "slice end")
-            return s.temp('str', f"ox_slice({a}, {i}, {j}, {line})", line), 'str'
+            if ta == 'str': return s.temp('str', f"ox_slice({a}, {i}, {j}, {line})", line), 'str'
+            data, count = (f"{a}.data", f"{a}.len") if is_list(ta) else (f"{a}.v", ta[2])
+            s.emit(f"if ({i} < 0 || {j} < {i} || {j} > {count}) ox_die_slice({i}, {j}, {count}, {line});")
+            return s.copy_items(('list', ta[1]), f"{data} + {i}", f"{j} - {i}", line), ('list', ta[1])
         if k == 'field':
             a, ta = s.expr(e[2], look=True)
             t = s.field(ta, e[3], line)
@@ -932,6 +947,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not look and indexed(e[2]): return s.temp(t, f"{a}.f_{e[3]}", line), t
             return f"{a}.f_{e[3]}", t
         return s.call(e)
+
+    def copy_items(s, t, src, count, line):
+        """A new list holding 'count' plain items starting at src, owned by a temporary."""
+        s.ctype(t, line); s.n += 1; r = f"t{s.n}"; i = f"i{s.n}"
+        s.own(t, r, "{0}", line)
+        s.emit(f"{r}.data = ox_list_alloc({count}, sizeof *{r}.data, {line}); {r}.len = {r}.cap = {count};")
+        keep = f" ox_retain_{s.ctype(t[1], line)}(&{r}.data[{i}]);" if s.counted(t[1]) else ""
+        s.emit(f"for (int64_t {i} = 0; {i} < {r}.len; {i}++) {{ {r}.data[{i}] = ({src})[{i}];{keep} }}")
+        return r
 
     def field(s, ta, f, line):
         if isinstance(ta, str) and ta in s.structs:
@@ -957,7 +981,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def fresh(s, e):
         """True if e builds a new value, which can be moved into place."""
-        return e[0] == 'moved' or e[0] == 'call' or (e[0] == 'var' and e[2] in s.variants)
+        return e[0] in ('moved', 'call', 'slice') or (e[0] == 'var' and e[2] in s.variants)
 
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
@@ -1086,12 +1110,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = s.expr(args[0])
             if not is_list(t): raise Err(line, f"copy() needs a list, not {tname(t)}")
             if s.owns(t[1]): raise Err(line, f"copy() cannot copy {tname(t)} yet: its items hold lists or maps")
-            s.ctype(t, line); s.n += 1; r = f"t{s.n}"; i = f"i{s.n}"
-            s.own(t, r, "{0}", line)
-            s.emit(f"{r}.data = ox_list_alloc({c}.len, sizeof *{r}.data, {line}); {r}.len = {r}.cap = {c}.len;")
-            keep = f" ox_retain_{s.ctype(t[1], line)}(&{r}.data[{i}]);" if s.counted(t[1]) else ""
-            s.emit(f"for (int64_t {i} = 0; {i} < {r}.len; {i}++) {{ {r}.data[{i}] = {c}.data[{i}];{keep} }}")
-            return r, t
+            return s.copy_items(t, f"{c}.data", f"{c}.len", line), t
         adds = name == 'push' or (name == 'insert' and s.builtin(name))
         if adds or name == 'pop' or (name == 'remove' and s.builtin(name)):
             n = {'push': 2, 'pop': 1, 'insert': 3, 'remove': 2}[name]
@@ -1545,7 +1564,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill_map(mt, f"o_{n}", e)
                 s.declare(n, mt, mut, line)
                 return
-            if is_list(ty) and e[0] != 'call':
+            if is_list(ty) and e[0] not in ('call', 'slice'):
                 if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
@@ -1568,6 +1587,20 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.owns(t): s.own(t, f"o_{n}", s.take(t, c, line), line)
             elif s.counted(t): s.hold(t, f"o_{n}", c, line)
             else: s.emit(f"__attribute__((unused)) {s.ctype(t, line)} o_{n} = {c};")
+        elif k == 'multi':
+            _, _, targets, values = st
+            types = [s.place_type(t) for t in targets]   # also rejects a 'let' before any code runs
+            if any(s.owns(t) for t in types): raise Err(line, "lists and maps cannot be assigned several at once")
+            s.emit("{"); s.scopes.append({}); held = []
+            for t, e in zip(types, values):
+                c, vt = s.expr(e, t if int_literal(e) else None)
+                s.want(vt, t, line, "assignment")
+                v = s.temp(t, c, line)
+                if s.counted(t):   # keeps the old string alive while its variable is replaced
+                    s.n += 1; kept = f"t{s.n}"; s.hold(t, kept, v, line); v = kept
+                held.append(('done', line, v, t))
+            for target, v in zip(targets, held): s.stmt(('assign', line, target, '', v))
+            s.scopes.pop(); s.emit("}")
         elif k == 'assign':
             _, _, target, op, e = st
             if s.par and target[0] == 'var' and target[2] in s.par[1]:
@@ -1771,7 +1804,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.fill_map(s.ret, r, e)
                 else:
                     r, t = s.expr(e); s.want(t, s.ret, line, "return")
-                    if e[0] not in ('var', 'call'): s.no_copy(t, line)
+                    if e[0] not in ('var', 'call', 'slice'): s.no_copy(t, line)
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}': it cannot be copied")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
