@@ -231,7 +231,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
     print(len(count), has(count, "fig"))
 
-Keys are int or str.
+Keys are int or str. `m[k] += x` and `set(m, k, get(m, k, 0) + 1)`, where `k` and the added value are names or literals, look the key up once.
 
 A small table can be written where a map is declared or returned:
 
