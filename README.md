@@ -3,13 +3,13 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `Option` and `Result` are built in, and `try` passes an error on in one word, so checking errors no longer takes a `match` at every step. This raises the score from 4. A program can also compile in its own `.c` file, which opens up C libraries that `extern` cannot declare directly; the score stays at 4.5. What holds it back most now is networking and running other programs, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: a program can now run other programs with `run` and compile in its own `.c` files, so scripts can use `git`, `curl` and C libraries. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | No closures or traits; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
-| Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
+| Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
 | Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start ([#60](https://github.com/aymengu/oxygen/issues/60)), so tests run only by hand |
 | | Window UI is Windows only; the language can still change |
@@ -397,6 +397,17 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `make_dir` is true when the folder is there afterwards, also if it already was; the folder above it must exist. `remove_file` does not remove folders. `rename_file` also moves, and replaces a file already at `to`; moving to another drive gives false. None of the four can be used in a parallel loop, and your own function with one of these names is used instead.
 
+## Running other programs
+    let code, out = run(["git", "rev-parse", "--short", "HEAD"])
+    if code != 0 { eprint("not a git folder"); exit(1) }
+    print(out.trim())
+
+`run` takes the program's name and its arguments as a list of str, starts it, waits, and returns its exit status and everything it wrote to standard output. Input and error output are shared with your program. No shell is involved, so spaces, `*` or `;` in an argument mean nothing special; use `run(["sh", "-c", "ls | wc -l"])` when you want a shell, and never put text you do not control into that line. A program that cannot be started gives status 127 (on Linux and macOS a program can also return 127 itself), and one ended by a signal gives 128 plus its number. `run` cannot be used in a parallel loop, and your own function called `run` is used instead. To fetch a web page, call `curl`:
+
+    let code, page = run(["curl", "-fsSL", url])
+
+On Windows the folder of your program and the current folder are searched before `PATH`, batch files (`.bat`, `.cmd`) are not started, arguments with characters outside the system code page may not come through, and this part has been compiled but not yet run there.
+
 ## Maps
     var count: {str: int} = {}
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
@@ -481,13 +492,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 44% (30/67)**
+**Overall: 46% (31/67)**
 
 | Area | Done |
 |---|---|
 | Core language | 66% (12/18) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 40% (6/15) |
+| Standard library | 46% (7/15) |
 | Tools | 50% (5/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -527,7 +538,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 40% (6/15)
+### Standard library · 46% (7/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
@@ -539,7 +550,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Sets
 - [ ] Dates and clock time
 - [x] Reading environment variables
-- [ ] Running other programs
+- [x] Running other programs
 - [ ] JSON
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`

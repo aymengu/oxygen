@@ -1,0 +1,8 @@
+before
+0 a b * ; x "q"
+3 hi 2
+0 one|two|
+127 0
+100000
+1225
+exit 0

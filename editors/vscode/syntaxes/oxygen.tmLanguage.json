@@ -130,7 +130,7 @@
         },
         {
           "name": "support.function.builtin.oxygen",
-          "match": "\\b(push|pop|print|len|str|int|float|sqrt|write|key|sleep|random|clear|home|window|running|rect|text|show|input|eof|read_file|args|is_int|is_float|split|sort|sort_by|set|get|has|del|abs|min|max|find|join|floor|ceil|round|pow|trim|write_file|list_dir|is_file|is_dir|append_file|make_dir|remove_file|rename_file|try_write_file|try_read_file|exit|eprint|starts_with|ends_with|lower|upper|chr|assert|copy|insert|remove|time_ms|contains|replace|reverse|sum|sin|cos|tan|asin|acos|atan|atan2|exp|log|log2|log10)(?=\\s*\\()"
+          "match": "\\b(push|pop|print|len|str|int|float|sqrt|write|key|sleep|random|clear|home|window|running|rect|text|show|input|eof|read_file|args|is_int|is_float|split|sort|sort_by|set|get|has|del|abs|min|max|find|join|floor|ceil|round|pow|trim|write_file|list_dir|is_file|is_dir|append_file|make_dir|remove_file|rename_file|run|try_write_file|try_read_file|exit|eprint|starts_with|ends_with|lower|upper|chr|assert|copy|insert|remove|time_ms|contains|replace|reverse|sum|sin|cos|tan|asin|acos|atan|atan2|exp|log|log2|log10)(?=\\s*\\()"
         },
         {
           "name": "entity.name.type.oxygen",
