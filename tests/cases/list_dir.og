@@ -1,0 +1,22 @@
+fn count_og(dir: str) -> int {
+    var n = 0
+    for name in list_dir(dir) {
+        if name.ends_with(".og") and is_file(dir + "/" + name) { n += 1 }
+    }
+    return n
+}
+
+fn main() {
+    let dir = "tests/cases/list_dir_data"
+    let names = list_dir(dir)
+    print(names)
+    for name in names {
+        let path = f"{dir}/{name}"
+        print(name, is_file(path), is_dir(path))
+    }
+    print(is_dir(dir + "/"), is_file("nope"), is_dir("nope"), is_file(""))
+    var found = []
+    for name in list_dir(dir) { found.push(name.upper()) }
+    print(found, count_og(dir))
+    list_dir("nope")
+}

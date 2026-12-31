@@ -650,7 +650,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -704,7 +704,7 @@ class Gen:
         s.structs, s.fns, s.types, s.done, s.sizes = Structs(structs, templates), fns, [], {}, {}
         s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}
         s.includes, s.libs = {}, {}   # for extern functions, in the order first seen   # list functions waiting for their item type; print and == functions
-        s.ui = False
+        s.ui = s.fs = False
         s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.unpacking = None   # the one expression that may give several values
@@ -1803,6 +1803,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_trim({c})", line), 'str'
             s.want(t, 'float', line, f"{name}()")
             return s.temp('float', f"{name}({c})", line), 'float'
+        if name in ('list_dir', 'is_file', 'is_dir') and s.builtin(name):
+            if len(vals) != 1 or vals[0][1] != 'str': raise Err(line, f"'{name}' takes 1 str, a path")
+            s.fs = True
+            if name != 'list_dir': return s.temp('bool', f"ox_{name}({vals[0][0]}, {line})", line), 'bool'
+            t = ('list', 'str'); cl = s.ctype(t, line)
+            s.n += 1; r = f"t{s.n}"
+            s.own(t, r, "{0}", line)
+            s.emit(f"{{ int64_t count; char **names = ox_names({vals[0][0]}, &count, {line});")
+            s.emit(f"for (int64_t i = 0; i < count; i++) {{ ox_push_{cl}(&{r}, ox_heap(names[i], (int64_t)strlen(names[i]))); free(names[i]); }} free(names); }}")
+            return r, t
         if name == 'env' and s.builtin(name):
             if len(vals) != 1 or vals[0][1] != 'str': raise Err(line, "'env' takes 1 str, the name of an environment variable")
             return s.temp('str', f"ox_env({vals[0][0]})", line), 'str'
@@ -2170,7 +2180,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace'): return 'str'
             if e[2] in ('len', 'int'): return 'int'
             if e[2] in ('float', 'sqrt'): return 'float'
-            if e[2] == 'split': return ('list', 'str')
+            if e[2] == 'split' or e[2] == 'list_dir' and s.builtin('list_dir'): return ('list', 'str')
 
     def list_of(s, e):
         """The list type for an untyped [a, b, c] or [x; n]."""
@@ -2714,6 +2724,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
+        if s.fs: runtime += FS_RUNTIME   # dirent.h only when a program asks about files
         c_code = [*(['/* ox extern */'] if s.includes else []), *(f'/* ox link {l} */' for l in s.libs), *(f'#include <{h}>' for h in s.includes)]
         run = "fn_main();"
         if testing: run = "switch (argc > 1 ? atoi(argv[1]) : -1) { " + " ".join(f"case {i}: fn_{n}(); break;" for i, n in enumerate(s.tests)) + " default: return 2; }"
@@ -3234,6 +3245,39 @@ static inline ox_str ox_env(ox_str name) {   /* a slice does not end in a zero b
     return v ? (ox_str){v, (int64_t)strlen(v), 0} : (ox_str){"", 0, 0};
 }
 static inline int64_t ox_random(int64_t n, int l) { static uint64_t x; if (n <= 0) ox_die("random() needs a positive number", l); if (!x) { const char *e = getenv("OXY_SEED"); x = (e ? strtoull(e, 0, 10) : (uint64_t)time(0)) | 1; } x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (int64_t)(x % (uint64_t)n); }
+'''
+
+FS_RUNTIME = r'''
+#include <dirent.h>
+#include <sys/stat.h>
+static inline int ox_kind(ox_str path, int l) {   /* 1 a file, 2 a folder, 0 anything else */
+    char *p = ox_cstr(path, l);
+#ifdef _WIN32
+    size_t n = strlen(p);   /* Windows stat() rejects  folder/  */
+    while (n > 1 && (p[n - 1] == '/' || p[n - 1] == '\\') && p[n - 2] != ':') p[--n] = 0;
+#endif
+    struct stat st; int kind = stat(p, &st) ? 0 : S_ISREG(st.st_mode) ? 1 : S_ISDIR(st.st_mode) ? 2 : 0;
+    free(p); return kind;
+}
+static inline bool ox_is_file(ox_str path, int l) { return ox_kind(path, l) == 1; }
+static inline bool ox_is_dir(ox_str path, int l) { return ox_kind(path, l) == 2; }
+static int ox_name_order(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static inline char **ox_names(ox_str path, int64_t *count, int l) {   /* sorted, since the system's order is arbitrary */
+    char *p = ox_cstr(path, l); DIR *d = opendir(p); free(p);
+    if (!d) ox_die("cannot open folder", l);
+    char **names = 0; size_t n = 0, cap = 0; struct dirent *e;
+    while ((errno = 0, e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (n == cap) { cap = cap ? 2 * cap : 16; names = realloc(names, cap * sizeof *names); if (!names) ox_die("out of memory", l); }
+        size_t size = strlen(e->d_name) + 1;
+        if (!(names[n] = malloc(size))) ox_die("out of memory", l);
+        memcpy(names[n++], e->d_name, size);
+    }
+    if (errno) ox_die("cannot read folder", l);
+    closedir(d);
+    if (n) qsort(names, n, sizeof *names, ox_name_order);
+    *count = (int64_t)n; return names;
+}
 '''
 
 UI_RUNTIME = r'''
