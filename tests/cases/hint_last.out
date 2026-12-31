@@ -1,0 +1,4 @@
+tests/cases/hint_last.og:1:23: error: unknown function 'last': write xs[len(xs) - 1]
+    fn main() { print([1].last()) }
+                          ^
+exit 1

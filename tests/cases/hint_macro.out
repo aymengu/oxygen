@@ -1,0 +1,4 @@
+tests/cases/hint_macro.og:1:20: error: unexpected character '!': there are no macros, so no '!': use print(...), f"...", [a, b] or assert(cond, message)
+    fn main() { println!("hi") }
+                       ^
+exit 1
