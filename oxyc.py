@@ -1358,7 +1358,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             name = s.helper('show', t, line, f"const {s.ctype(t, line)} *p, FILE *f", lambda: s.show(t, '(*p)', 'f', line, verb, True))
             s.emit(f'{name}(&{c}, {out});')
         elif t == 'int': s.emit(f'ox_put_int({c}, {out});')
-        elif t == 'float': s.emit(f'fprintf({out}, "%.15g", ox_show_float({c}));')
+        elif t == 'float': s.emit(f'ox_put_float({c}, {out});')
         elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", {out});')
         elif t == 'str': s.emit(f'ox_quote({c}, {out});' if inside else f'fwrite({c}.p, 1, (size_t){c}.len, {out});')
         elif isinstance(t, tuple):
@@ -3041,7 +3041,16 @@ static inline char *ox_digits_of(int64_t v, char *end) {   /* writes v backwards
 }
 static inline ox_str ox_str_int(int64_t v) { char b[24], *p = ox_digits_of(v, b + 24); return ox_heap(p, b + 24 - p); }
 static inline void ox_put_int(int64_t v, FILE *f) { char b[24], *p = ox_digits_of(v, b + 24); fwrite(p, 1, (size_t)(b + 24 - p), f); }
-static inline ox_str ox_str_float(double v) { char b[32]; return ox_heap(b, snprintf(b, sizeof b, "%.15g", ox_show_float(v))); }
+/* the fewest digits from 15 to 17 that read back as the same value, so float(str(x)) == x */
+static inline int ox_float_text(char b[32], double v) {
+    v = ox_show_float(v);
+    for (int digits = 15;; digits++) {
+        int n = snprintf(b, 32, "%.*g", digits, v);
+        if (digits == 17 || isnan(v) || strtod(b, NULL) == v) return n;
+    }
+}
+static inline ox_str ox_str_float(double v) { char b[32]; int n = ox_float_text(b, v); return ox_heap(b, n); }
+static inline void ox_put_float(double v, FILE *f) { char b[32]; int n = ox_float_text(b, v); fwrite(b, 1, (size_t)n, f); }
 static inline ox_str ox_str_fixed(double v, int places) { char b[400]; return ox_heap(b, snprintf(b, sizeof b, "%.*f", places, ox_show_float(v))); }   /* the largest float has 309 digits */
 static int ox_argc; static char **ox_argv;
 static ox_str ox_read(FILE *f, int stop, int l, bool *bad) {   /* up to the byte 'stop', or to the end if stop is EOF; bad: report a failure there instead of stopping */
