@@ -1,0 +1,23 @@
+// int keys that are dense, negative, spread out or at the limits
+fn main() {
+    var m: {int: int} = {}
+    let top = 9223372036854775807
+    let steps = [1, 7, 8, 9, 1024]
+    for step in steps {
+        for i in -500..500 { set(m, i * step, i) }
+    }
+    set(m, top, 1)
+    set(m, -top - 1, 2)
+    print(len(m), m[top], m[-top - 1], m[0])
+    for i in -500..500 {
+        if i % 3 == 0 { del(m, i * 8) }
+    }
+    var hits = 0
+    var total = 0
+    for i in -5000..5000 {
+        if has(m, i) { hits += 1; total += m[i] }
+    }
+    print(len(m), hits, total)
+    for i in -500..500 { set(m, i * 8, i) }
+    print(len(m), m[8], m[-4000], has(m, 4001))
+}
