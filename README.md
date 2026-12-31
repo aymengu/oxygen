@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31: programs can now append to, delete and rename files and make folders, so file scripts no longer need C calls. That does not move the score. What holds it back most is the lack of a standard way to handle errors (needs generic enums, [#121](../../issues/121)), networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31: one run now reports type errors from several functions, and more habits from other languages get a hint. This makes fixing a program quicker, but does not move the score. What holds it back most is the lack of a standard way to handle errors (needs generic enums, [#121](../../issues/121)), networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -174,6 +174,9 @@ There is nothing to declare and no cost at run time. The value before the dot is
 A crash says which value was wrong: `panic: index out of bounds: index -1, length 3 (line 4)`, `panic: missing key "bob" (line 9)`, `panic: not a number: "12a" (line 2)`.
 
 `assert(x > 0)` or `assert(x > 0, f"bad x: {x}")` stops with `panic: assertion failed: bad x: -1 (line 3)` when the condition is false. The message is worked out only when the check fails (messages are cut at 400 bytes). Checks are always on, also in `build`. A program that defines its own `assert` uses its own.
+
+## Compile errors
+Each error names the file and line, shows that line, and often says what to write instead. When functions have type errors, one run reports the first one in each function, up to 10 of them, so they can be fixed together. A syntax error (such as a missing bracket) or a bad declaration stops at the first.
 
 ## Writing tests
     fn add(a: int, b: int) -> int { return a + b }
@@ -437,14 +440,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 39% (25/64)**
+**Overall: 40% (26/64)**
 
 | Area | Done |
 |---|---|
 | Core language | 56% (9/16) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 35% (5/14) |
-| Tools | 40% (4/10) |
+| Tools | 50% (5/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
 <!-- /progress -->
@@ -497,12 +500,12 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 40% (4/10)
+### Tools · 50% (5/10)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
 - [ ] Errors with the column
-- [ ] Several errors in one run
+- [x] Several errors in one run
 - [ ] Code formatter
 - [x] `oxy test` for users' own tests
 - [ ] Debugging that steps through `.og` lines
