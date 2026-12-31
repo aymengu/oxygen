@@ -1,0 +1,19 @@
+Some(0) None
+not a number: x7
+0 hi
+Some(1.5) Some(User("ann", 31))
+Some("a")
+None
+None
+true false
+Some(5) [None, Some(1), None, Some(2)]
+{"k": None, "j": Some(4)}
+Cache(Some(9))
+["ab"]
+Some(User("zz", 1))
+[Some(1), Some(2)]
+Err("bad1")
+true true
+Node("r1", [Node("a", [Leaf]), Leaf]) 2
+Some(1) 2 Held(Holder(None, [Some("s")])) Nothing
+exit 0
