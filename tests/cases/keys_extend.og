@@ -1,0 +1,27 @@
+struct P { name: str }
+fn make() -> {str: int} { return {"z": 1, "y": 2} }
+fn add(var xs: [str]) { xs.extend(["f" + str(1)]) }
+fn main() {
+    var m = {"b": 2, "a": 1, "c": 3}
+    del(m, "a")
+    var k = m.keys()
+    sort(k)
+    print(k, values(m), keys(make()), make().values())
+    var empty: {int: str} = {}
+    print(keys(empty), len(values(empty)))
+
+    var xs: [str] = ["a" + str(1)]
+    push(xs, "b")
+    xs.extend(xs)
+    extend(xs, ["c" + str(2), "d"])
+    extend(xs, keys(m))
+    let arr = ["e" + str(3)]
+    xs.extend(arr)
+    add(xs)
+    print(xs)
+    var ps: [P] = []
+    ps.extend([P("n" + str(1))])
+    ps.extend(ps)
+    ps.extend([])
+    print(ps)
+}
