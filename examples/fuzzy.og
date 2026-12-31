@@ -1,0 +1,119 @@
+// Fuzzy file finder.
+//   fuzzy [folder]            type to filter, arrows to move, Enter prints the pick, Esc quits
+//   fuzzy -q QUERY [folder]   print the best matches and exit
+
+struct Hit { score: int, path: str }
+
+// How well 'query' matches 'path': its letters must appear in order. -1 means no match.
+// Letters in a row, at the start of a word and in the file name score higher.
+fn score(path: str, query: str) -> int {
+    let p = lower(path)
+    let q = lower(query)
+    var name_at = 0
+    for i in 0..len(p) { if p[i] == "/"[0] { name_at = i + 1 } }
+    var total = 0
+    var at = 0
+    var last = -2
+    for i in 0..len(q) {
+        while at < len(p) and p[at] != q[i] { at += 1 }
+        if at == len(p) { return -1 }
+        total += 10
+        if at == last + 1 { total += 15 }
+        if at == 0 or p[at - 1..at] in "/_-. " { total += 20 }
+        if at >= name_at { total += 5 }
+        last = at
+        at += 1
+    }
+    return max(total * 4 - len(path), 0)
+}
+
+fn walk(folder: str, depth: int, var out: [str]) {
+    for name in list_dir(folder) {
+        if starts_with(name, ".") or name == "node_modules" or name == "target" { continue }
+        let path = if folder == "." { name } else { folder + "/" + name }
+        if is_dir(path) {
+            if depth < 12 { walk(path, depth + 1, out) }
+        } else { out.push(path) }
+    }
+}
+
+fn search(files: [str], query: str) -> [Hit] {
+    var hits: [Hit] = []
+    for f in files {
+        let s = score(f, query)
+        if s >= 0 { hits.push(Hit(s, f)) }
+    }
+    sort_by(hits, fn(h: Hit) -> int { return -h.score })
+    return hits
+}
+
+fn draw(hits: [Hit], query: str, pick: int, total: int) {
+    clear()
+    print(f"> {query}_")
+    print(f"  {len(hits)}/{total}")
+    let first = max(pick - 14, 0)
+    for i in first..min(first + 15, len(hits)) {
+        let mark = if i == pick { ">" } else { " " }
+        print(mark, hits[i].path)
+    }
+}
+
+fn main() {
+    let argv = args()
+    var query = ""
+    var folder = "."
+    var once = false
+    if len(argv) > 1 and argv[0] == "-q" {
+        query = argv[1]
+        once = true
+        if len(argv) > 2 { folder = argv[2] }
+    } else if len(argv) > 0 { folder = argv[0] }
+    if not is_dir(folder) {
+        eprint(f"fuzzy: not a folder: {folder}")
+        exit(1)
+    }
+    var files: [str] = []
+    walk(folder, 0, files)
+    var hits = search(files, query)
+    if once {
+        for i in 0..min(10, len(hits)) { print(hits[i].path) }
+        return
+    }
+    var pick = 0
+    var dirty = true
+    while true {
+        if dirty { draw(hits, query, pick, len(files)) }
+        sleep(15)
+        let k = key()
+        dirty = k != 0
+        if k == 0 { continue }
+        if k == 27 { return }
+        if k == 10 or k == 13 {
+            clear()
+            if len(hits) > 0 { print(hits[pick].path) }
+            return
+        }
+        if k == 1 { pick = max(pick - 1, 0) }
+        else if k == 2 { pick = max(min(pick + 1, len(hits) - 1), 0) }
+        else if (k == 8 or k == 127) and len(query) > 0 {
+            query = query[0..len(query) - 1]
+            hits = search(files, query)
+            pick = 0
+        } else if k >= 32 and k < 127 {
+            query += chr(k)
+            hits = search(files, query)
+            pick = 0
+        }
+    }
+}
+
+fn test_score() {
+    assert(score("src/main.rs", "xyz") == -1, "no match")
+    assert(score("src/main.rs", "main") > score("src/domain.rs", "main"), "word start")
+    assert(score("a/abc.txt", "abc") > score("a/axbxc.txt", "abc"), "in a row")
+}
+
+fn test_search() {
+    let hits = search(["docs/readme.md", "oxyc.py", "tests/run.py"], "run")
+    assert(len(hits) == 1 and hits[0].path == "tests/run.py", "one hit")
+}

@@ -20,6 +20,8 @@ for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.
 failed += subprocess.run([sys.executable, "tests/editor.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/readme.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/tool.py"]).returncode != 0
+for program in ("examples/fuzzy.og", "examples/render.og"):   # real programs, with their own tests
+    failed += subprocess.run([*oxy, "test", program], env=env).returncode != 0
 if os.name != "nt":   # the snake test needs a Unix pseudo-terminal
     failed += subprocess.run([sys.executable, "tests/snake.py"]).returncode != 0
 sys.exit(f"{failed} failed" if failed else 0)
