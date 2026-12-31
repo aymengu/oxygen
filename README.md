@@ -73,7 +73,7 @@ For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.m
 - `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key). Lists and arrays of any comparable type work, structs, enums and lists included: `Point(1, 2) in path`
 - One statement per line, or separate them with `;`. After the `}` of an `if`, loop or `match` the next one may follow directly
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, sorted, reversed, unwrap_or, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 - `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
@@ -168,6 +168,9 @@ An enum can have type parameters, which is how to say "maybe a value" or "a valu
     }
 
 `Option` and `Result` are there in every file, imported ones too. A program that uses `Option`, `Some`, `None`, `Result`, `Ok` or `Err` for something of its own gets its own instead, and then the built-in one of that pair is not there. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. For now a generic enum must be declared in the main file, a variant cannot hold another enum or a map (no `Option[Option[int]]`), and `try` passes a failure on (below).
+
+## A value or a fallback
+`unwrap_or(x, fallback)` gives the value inside `Some` or `Ok`, and the fallback for `None` or `Err`: `find_name(7).unwrap_or("?")`. The fallback is worked out either way. When the value holds a list or map, use `match`.
 
 ## Passing errors on
 `try` takes the value out of a `Result` or an `Option`. If it holds the failure instead, the current function returns that at once:
@@ -405,6 +408,8 @@ A float is written with 15 significant digits, or 16 or 17 when that is needed t
 Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `s` in place.
 
 `sort(xs)` sorts a `var` list or array of int, float or str in place, smallest first. Strings are ordered by their bytes, so capitals come before lowercase, and NaN floats go last. Each type has its own compiled sort, and long lists of int use a radix sort, which needs a temporary buffer of the same size (without the memory for it, they are sorted in place). If your program defines its own `sort`, that one is used instead.
+
+`sorted(xs)` and `reversed(xs)` return a new list, sorted or back to front, and leave `xs` as it was.
 
 `sort_by(xs, key)` sorts a `var` list or array of anything by a key: `key` is the name of your own function that takes one item and returns an int, float or str. Items with equal keys keep their order, and `key` is called once for each item.
 

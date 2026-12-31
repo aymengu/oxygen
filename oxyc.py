@@ -802,7 +802,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unwrap_or', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -1845,6 +1845,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         else: params = None
         hints = [p[1] for p in params] if params else []
         if params is None and name in (*MATH, 'sqrt', 'floor', 'ceil', 'round') and s.builtin(name): hints = ['float'] * len(args)
+        if name == 'unwrap_or' and s.builtin(name):   # the value of Some or Ok, else the fallback
+            if len(args) != 2: raise Err(line, "'unwrap_or' takes an Option or a Result, and a fallback")
+            c, t = s.expr(args[0])
+            shape = s.enum_templates[t.base][1] if isinstance(t, App) and t.base in s.enum_templates else []
+            if len(shape) != 2 or len(shape[0][1]) != 1 or len(shape[1][1]) > 1:
+                raise Err(line, f"unwrap_or() needs a Result or an Option, not {tname(t)}")
+            good = shape[0][0]; ok = s.variant(good, t)[2][0]
+            if s.owns(t) or s.owns(ok): raise Err(line, f"unwrap_or() cannot copy a value that holds a list or map: use match")
+            c = s.temp(t, c, line)
+            d, dt = s.expr(args[1], 'float' if ok == 'float' else ok if s.builds(args[1]) else None)
+            s.want(dt, ok, line, "the fallback of unwrap_or()")
+            return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good}.a0 : {d}", line), ok
         if name == 'copy' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'copy' takes 1 value")
             c, ct = s.expr(args[0])
@@ -3214,6 +3226,16 @@ HELPERS = {
     'chars': '''fn chars(ox_s: str) -> [str] {
     var ox_out: [str] = []
     for ox_c in ox_s { ox_out.push(ox_c) }
+    return ox_out
+}''',
+    'sorted': '''fn sorted[OxT](ox_xs: [OxT]) -> [OxT] {
+    var ox_out = copy(ox_xs)
+    sort(ox_out)
+    return ox_out
+}''',
+    'reversed': '''fn reversed[OxT](ox_xs: [OxT]) -> [OxT] {
+    var ox_out = copy(ox_xs)
+    reverse(ox_out)
     return ox_out
 }''',
     'repeat': '''fn repeat(ox_s: str, ox_n: int) -> str {
