@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. The latest changes (more empty lists need no type, clearer errors for common mistakes) remove some friction for new users but do not move that score. Updated 2026-12-31. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 3.5 out of 10 for general use by other coders. Updated 2026-12-31: printed floats now read back as the same value (before, `str(x)` could silently drop digits), and `pip install` gives an `oxy` command. Neither moves the score. What holds it back most is the lack of a standard way to handle errors, networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -16,7 +16,14 @@ Oxygen compiles to a native executable through C. There is no VM.
 
 Oxygen is not yet better than C, C++, Rust or Python overall. It aims to be simpler than Rust and safer than C for small programs.
 
-Building needs Python 3 and clang, gcc or zig. The built program needs neither.
+Building needs Python 3.8 or newer and clang, gcc or zig. The built program needs neither.
+
+To get an `oxy` command without keeping a clone (your git needs access to this repository):
+
+    pip install git+https://github.com/aymengu/oxygen
+    oxy run program.og
+
+From a clone, without installing:
 
     python oxy run examples/primes.og      # compile and run
     python oxy build examples/snake.og     # write an executable
