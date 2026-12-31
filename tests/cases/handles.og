@@ -1,0 +1,36 @@
+// C handles: a FILE* held by Oxygen
+extern "stdio.h" type File = "FILE *"
+extern "stdio.h" fn tmpfile() -> File
+extern "stdio.h" fn fopen(path: str, mode: str) -> File
+extern "stdio.h" fn fputs(s: str, f: File) -> int
+extern "stdio.h" fn rewind(f: File)
+extern "stdio.h" fn fgetc(f: File) -> int
+extern "stdio.h" fn fclose(f: File) -> int
+
+struct Log { file: File, lines: int }
+struct Box[T] { item: T }
+
+fn read_all(f: File) -> str {
+    rewind(f)
+    var out = ""
+    var c = fgetc(f)
+    while c >= 0 {
+        out += chr(c)
+        c = fgetc(f)
+    }
+    return out
+}
+
+fn main() {
+    var log = Log(tmpfile(), 0)
+    if is_null(log.file) { return }
+    for word in ["a", "bc"] {
+        fputs(word + ";", log.file)
+        log.lines += 1
+    }
+    print(read_all(log.file), log.lines)
+    let all = [log.file]
+    let boxed = Box(all[0])
+    print(boxed.item == log.file, is_null(fopen("/no/such/file", "r")))
+    fclose(log.file)
+}

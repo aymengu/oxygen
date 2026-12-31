@@ -1,0 +1,4 @@
+extern "stdio.h" type File = "FILE *"
+extern "stdio.h" fn tmpfile() -> File
+extern "stdio.h" fn fclose(f: File) -> int
+fn open() -> File { return tmpfile() }
