@@ -1,0 +1,39 @@
+struct P { name: str, x: float }
+
+fn main() {
+    var squares = []
+    for i in 0..4 { squares.push(i * i) }
+    print(squares)
+
+    let people = [P("ann", 1.5), P("bo", 2.0)]
+    var names = []
+    var doubled = []
+    var adults = []
+    for p in people {
+        names.push(p.name)
+        doubled.push(p.x * 2)
+        adults.push(p.x > 1.5)
+    }
+    print(names, doubled, adults)
+
+    let text = "a b"
+    var parts = []
+    var codes = []
+    for i in 0..len(text) {
+        let ch = text[i..i + 1]
+        parts.push(ch)
+        codes.push(text[i])
+    }
+    print(parts, codes)
+
+    let ages = {"cy": 3}
+    var keys_seen = []
+    var total = []
+    var neg = []
+    for name, age in ages {
+        keys_seen.push(name)
+        total.push(age + 1)
+        neg.push(-age)
+    }
+    print(keys_seen, total, neg)
+}

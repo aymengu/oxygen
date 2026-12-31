@@ -1,3 +1,3 @@
-tests/cases/e2.og:1: error: '+' needs matching types, got int and float
+tests/cases/e2.og:1: error: '+' needs matching types, got int and float: write float(x) around the int
     fn main() { let n = 1; let a = n + 2.0 }
 exit 1
