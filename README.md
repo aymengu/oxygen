@@ -3,11 +3,11 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4 out of 10 for general use by other coders. Updated 2026-12-31: generic enums work, so a function can return `Option[T]` or `Result[T, E]` and the compiler makes the caller handle both cases. This raises the score from 3.5. What holds it back most now is that passing errors on still takes a `match` each time ([#121](../../issues/121)), then networking, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: `try` passes an error on in one word, so checking errors no longer takes a `match` at every step. This raises the score from 4. What holds it back most now is networking and running other programs, a debugger, a package manager, automatic tests and a license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | No closures or traits; no built-in error type or short way to pass errors on |
+| Learning, scripts, command-line tools, puzzles, small terminal games | No closures or traits; `Result` and `Option` must be declared in each program |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C have no byte buffers or out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No debugger or language server |
@@ -124,7 +124,21 @@ An enum can have type parameters, which is how to say "maybe a value" or "a valu
         Err(why) { eprint(why) }
     }
 
-These two are not built in: declare them at the top of your program. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. For now a generic enum must be declared in the main file, a variant cannot hold another enum or a map (no `Option[Option[int]]`), and there is no short way to pass an error on: use `match`.
+These two are not built in: declare them at the top of your program. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. For now a generic enum must be declared in the main file, a variant cannot hold another enum or a map (no `Option[Option[int]]`), and `try` passes a failure on (below).
+
+## Passing errors on
+`try` takes the value out of a `Result` or an `Option`. If it holds the failure instead, the current function returns that at once:
+
+    fn add(a: str, b: str) -> Result[int, str] {
+        return Ok(try number(a) + try number(b))
+    }
+
+    fn head(xs: [int]) -> Option[str] {
+        let x = try first(xs)          // returns None from head when first() does
+        return Some(str(x))
+    }
+
+The function must return the same enum: a `Result` with the same error type (the success type may differ), or an `Option`. So `main` cannot use `try`, and handles the result with `match`. `try` works on any generic enum of this shape: two variants, the first with one value (success), the second with one or none (failure). It applies to what follows it, so `try f() + 1` adds 1 to the value. It cannot be used in a parallel loop, and when the enum holds a list or map it must come straight from a call. There is no run-time cost beyond the check you would write by hand.
 
 ## Calling C
     extern "math.h" link "m" fn hypot(x: float, y: float) -> float
@@ -458,11 +472,11 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 40% (27/66)**
+**Overall: 42% (28/66)**
 
 | Area | Done |
 |---|---|
-| Core language | 55% (10/18) |
+| Core language | 61% (11/18) |
 | Safety and correctness | 50% (4/8) |
 | Standard library | 35% (5/14) |
 | Tools | 50% (5/10) |
@@ -474,7 +488,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 
 **Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
 
-### Core language · 55% (10/18)
+### Core language · 61% (11/18)
 - [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
 - [x] Structs, fixed arrays, lists and maps
 - [x] Enums with values, and `match` that must cover every case
@@ -487,7 +501,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Generic enums, such as `Option[T]` and `Result[T]`
 - [ ] Generic enums declared in imported files, and enums or maps inside variants
 - [ ] Built-in `Option` and `Result`
-- [ ] A standard way to return and pass on errors, instead of only a panic
+- [x] A standard way to return and pass on errors (`try`), instead of only a panic
 - [ ] Anonymous functions and closures
 - [ ] Storing functions in variables, structs and lists
 - [ ] A way for different types to share behaviour (traits or interfaces)

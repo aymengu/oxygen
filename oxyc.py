@@ -15,7 +15,7 @@ TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<fstr>f"(?:\\[ntr"\\]|\{\{|\{(?!\{)(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|[^{}"\n])*\}|[^{}"\n])*\}|[^"\\\n{])*"|f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match'}
+KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match','try'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','in','(','[','{','.','->'}
 
 SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is the one being compiled
@@ -142,7 +142,7 @@ class Parser:
             return f": there is no ':='; write  var {word} = ..." if declares else f": declare it with  let {word}: type = ...  or  var"
         if word == 'print' and s.kind() in ('str', 'fstr', 'int', 'float', 'name'): return ': print needs brackets, as in print("hi")'
         hint = {'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
-                'switch': "there is no 'switch': use match", 'try': "there are no exceptions: see try_read_file and try_write_file"}.get(word)
+                'switch': "there is no 'switch': use match", 'try': "there are no exceptions: put 'try' before a call that returns a Result, or use match"}.get(word)
         return f": {hint}" if hint else ''
     def range_dots(s):
         s.need('..')
@@ -447,7 +447,7 @@ class Parser:
         if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
-        if e[0] != 'call':
+        if e[0] != 'call' and not (e[0] == 'try' and e[2][0] == 'call'):
             hint = s.habit(e[2]) if e[0] == 'var' else ''
             s.skip()
             if not hint and s.peek() == '}': hint = ": to return it, write 'return' before it"
@@ -524,6 +524,9 @@ class Parser:
         if s.eat('not'): left = ('not', line, s.expr(3))
         elif s.eat('-'): left = ('neg', line, s.expr(11))
         elif s.eat('~'): left = ('flip', line, s.expr(11))
+        elif s.eat('try'):
+            if s.peek() == '{': raise Err(line, "there are no exceptions: put 'try' before a call that returns a Result, or use match")
+            left = ('try', line, s.postfix())
         else: left = s.postfix()
         while True:
             absent = s.peek() == 'not' and s.t[s.i+1][1] == 'in'   # x not in xs
@@ -1051,6 +1054,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return s.temp('str', f"ox_heap({lit}, sizeof {lit} - 1)", line, True), 'str'
             return f"(ox_str){{{lit}, sizeof {lit} - 1, 0}}", 'str'
         if k == 'bool': return e[2], 'bool'
+        if k == 'try': return s.try_(e[2], line)
         if k == 'pad':
             _, _, value, places, width, align, zero = e
             c, t = s.expr(value)
@@ -1242,6 +1246,36 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             raise Err(line, f"'{e[2]}' returns {len(t.items)} values: take them with  let {', '.join('abcdefgh'[:len(t.items)])} = {e[2]}(...)")
         return c, t
 
+    def try_(s, e, line):
+        """try f(): the value of the first variant, or return the second from this function.
+        It works on any generic enum shaped like Result[T, E] { Ok(T), Err(E) } or Option[T] { Some(T), None }."""
+        if s.par: raise Err(line, "'try' can return, so it cannot be used in a parallel loop")
+        c, t = s.expr(e)
+        shape = s.enum_templates[t.base][1] if isinstance(t, App) and t.base in s.enum_templates else []
+        if len(shape) != 2 or len(shape[0][1]) != 1 or len(shape[1][1]) > 1:
+            raise Err(line, f"'try' needs a Result or an Option, not {tname(t)}")
+        good, bad = shape[0][0], shape[1][0]
+        ok, err = s.variant(good, t)[2][0], s.variant(bad, t)[2]
+        r = s.ret
+        if not (isinstance(r, App) and r.base == t.base and s.variant(bad, r)[2] == err):
+            what = f"{t.base}[..., {tname(err[0])}]" if err else f"{t.base}[...]"
+            raise Err(line, f"'try' returns {bad} from this function, so it must be declared  -> {what}")
+        if s.owns(t):
+            if not s.fresh(e): raise Err(line, f"'try' takes the value out, and {tname(t)} holds a list: use it on a call, or use match")
+        else: c = s.temp(t, c, line)
+        def part(pt, variant):
+            src = f"{c}.u.v_{variant}.a0"
+            if not s.owns(pt): return ('done', line, src, pt)
+            s.n += 1; held = f"t{s.n}"
+            s.own(pt, held, s.take(pt, src, line), line)
+            return ('moved', line, held, pt)
+        s.emit(f"if ({c}.tag != 0) {{")
+        s.stmt(('return', line, ('call', line, bad, [part(err[0], bad)]) if err else ('var', line, bad)))
+        s.emit("}")
+        value = part(ok, good)
+        if s.owns(ok): return value[2], ok
+        return s.temp(ok, value[2], line), ok
+
     def copy_items(s, t, src, count, line):
         """A new list holding 'count' plain items starting at src, owned by a temporary."""
         s.ctype(t, line); s.n += 1; r = f"t{s.n}"; i = f"i{s.n}"
@@ -1276,7 +1310,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def fresh(s, e):
         """True if e builds a new value, which can be moved into place."""
-        return e[0] in ('moved', 'call', 'slice', 'bin') or (e[0] == 'var' and e[2] in s.variants)
+        return e[0] in ('moved', 'call', 'try', 'slice', 'bin') or (e[0] == 'var' and e[2] in s.variants)
 
     def put(s, t, l, item, later=()):
         """Append one expression to the list l. Values that own memory move in, so they must be new."""
@@ -2263,7 +2297,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'let':
             _, _, n, mut, ty, e = st
             if ty is not None: s.ctype(ty, line)
-            if is_map(ty) and e[0] != 'call':
+            if is_map(ty) and e[0] not in ('call', 'try'):
                 if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill_map(ty, f"o_{n}", e)
@@ -2277,7 +2311,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill_map(mt, f"o_{n}", e)
                 s.declare(n, mt, mut, line)
                 return
-            if is_list(ty) and e[0] not in ('call', 'slice', 'bin'):
+            if is_list(ty) and e[0] not in ('call', 'try', 'slice', 'bin'):
                 if e[0] not in ('array', 'repeat'): raise Err(line, "start a list with [], [a, b, c] or [x; n]; lists cannot be copied by assignment, use copy(xs)")
                 s.own(ty, f"o_{n}", "{0}", line)
                 s.fill(ty, f"o_{n}", e, line)
@@ -2618,7 +2652,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.fill_map(s.ret, r, e)
                 else:
                     r, t = s.expr(e, s.ret); s.want(t, s.ret, line, "return")
-                    if e[0] not in ('var', 'call', 'slice', 'bin'): s.no_copy(t, line)
+                    if e[0] not in ('var', 'call', 'try', 'slice', 'bin'): s.no_copy(t, line)
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}', which the caller still owns: return copy({e[2]})")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
