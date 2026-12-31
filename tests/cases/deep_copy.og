@@ -1,0 +1,44 @@
+struct Bag { name: str, items: [str], count: {str: int} }
+struct Tree { name: str, kids: [Tree] }
+enum Expr { Num(int), Add([Expr]), Word(str) }
+
+fn main() {
+    var grid: [[int]] = [[0; 3]; 2]
+    var g2 = copy(grid)
+    g2[0][0] = 9
+    push(g2[1], 1)
+    print(grid, g2)
+
+    var m = {"a" + str(1): "x" + str(1), "b": "y", "gone": "z"}
+    del(m, "gone")
+    var m2 = m.copy()
+    m2["a1"] += "!"
+    m2["new"] = "n"
+    print(m, m2)
+
+    var groups: {int: [str]} = {1: ["p" + str(2)], 2: []}
+    var g3 = copy(groups)
+    push(g3[1], "q")
+    print(groups, g3)
+
+    var bags = [Bag("b" + str(1), ["i" + str(1)], {"k": 1})]
+    var other = copy(bags)
+    other[0].count["k"] += 1
+    push(other[0].items, "more")
+    var one = copy(bags[0])
+    one.name = "one"
+    print(bags, other, one)
+
+    var t = Tree("root", [Tree("kid" + str(1), [])])
+    var t2 = copy(t)
+    push(t2.kids[0].kids, Tree("new", []))
+    print(t, t2)
+
+    let e = Add([Num(1), Add([Word("w" + str(1))])])
+    let e2 = copy(e)
+    print(e, e2)
+
+    var empty: [{str: [int]}] = []
+    print(copy(empty))
+    for i in 0..1000 { let c = copy(bags); assert(len(c) == 1) }
+}
