@@ -1198,6 +1198,26 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return r
 
     # returns (C expression, type); side effects are emitted in left-to-right order
+    def held_str(s, e):
+        """True if e is a str variable, or a str field of a variable."""
+        root = e
+        while root[0] == 'field': root = root[2]
+        return root[0] == 'var' and root[2] not in s.variants and bool(s.local(root[2], e[1])) and s.peek_type(e) == 'str'
+
+    def read_str(s, e, later):
+        """For len(), s[i] and s[a..b]: a str variable or field is read where it is, without taking a reference,
+        unless 'later', which runs before the read, can change the variable that holds it."""
+        root = e
+        while root[0] == 'field': root = root[2]
+        name = root[2]
+        if (s.par and name in s.par[1]) or s.changed_by(later, name):
+            return s.expr(e, look=True)
+        if e[0] == 'var':
+            t, _, c = s.lookup(name, e[1])
+            return c, t
+        a, ta = s.expr(e[2], look=True)
+        return f"{a}.f_{e[3]}", s.field(ta, e[3], e[1])
+
     # look: the caller only reads a part of the result, so an array or struct element need not be copied
     def expr(s, e, hint=None, look=False):
         if hint == 'float': e = as_float(e)
@@ -1366,7 +1386,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"for (int64_t i = 0; i < {count}; i++) {{ {r}.v[i] = {items[0][0]};{keep} }}")
             return r, t
         if k == 'index':
-            a, ta = s.expr(e[2], look=True)
+            a, ta = s.read_str(e[2], e[3]) if s.held_str(e[2]) else s.expr(e[2], look=True)
             if is_set(ta): raise Err(line, SET_INDEX)
             if is_map(ta):
                 s.check_index(e)
@@ -1383,7 +1403,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if look and not (isinstance(t, str) and t in PRIM): return f"{data}[{s.temp('int', at, line)}]", t
             return s.temp(t, f"{data}[{at}]", line), t
         if k == 'slice':
-            a, ta = s.expr(e[2])
+            a, ta = s.read_str(e[2], [e[3], e[4]]) if s.held_str(e[2]) else s.expr(e[2])
             if ta != 'str':
                 if not isinstance(ta, tuple): raise Err(line, f"only a str, list or array can be sliced, not {tname(ta)}")
                 if s.owns(ta[1]): raise Err(line, f"cannot slice {tname(ta)}: its items hold lists or maps")
@@ -1866,6 +1886,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             d, dt = s.expr(args[1], 'float' if ok == 'float' else ok if s.builds(args[1]) else None)
             s.want(dt, ok, line, "the fallback of unwrap_or()")
             return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good}.a0 : {d}", line), ok
+        if name == 'len' and s.builtin(name) and len(args) == 1 and s.held_str(args[0]):
+            c, _ = s.read_str(args[0], [])
+            return s.temp('int', f"{c}.len", line), 'int'
         if name == 'copy' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'copy' takes 1 value")
             c, ct = s.expr(args[0])
