@@ -4,6 +4,10 @@ import difflib, os, re, shutil, subprocess, sys, tempfile
 
 class Err(Exception):
     def __init__(self, line, msg): self.line, self.msg = line, msg
+class Errors(Exception):
+    """Type errors from several functions."""
+    def __init__(s, found): s.found = found
+MAX_ERRORS = 10   # in one run
 
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
@@ -228,6 +232,7 @@ class Parser:
                 hint = ": a function starts with 'fn'" if s.peek() in ('def', 'func', 'function') else ''
                 if s.peek() == 'var': hint = ": there are no global variables; 'let' makes a constant"
                 if s.peek() == 'const': hint = ": write 'let' to make a constant"
+                if s.peek() in ('class', 'impl'): hint = ": there are no classes; use 'struct', and write fn f(x: Name) to call x.f()"
                 raise Err(line, "only 'fn', 'struct', 'enum', 'let' and 'extern' are allowed at top level" + hint)
             s.skip()
         return structs, fns
@@ -385,6 +390,7 @@ class Parser:
             return ('match', line, value, arms)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
+            if s.peek() == '(': raise Err(line, "'for' takes no brackets: write  for i in 0..n")
             n = s.name(); second = s.name() if s.eat(',') else None
             s.need('in'); a = s.expr()
             if not s.eat('..'):   # for x in xs; for i, x in xs; for k, v in m
@@ -422,7 +428,11 @@ class Parser:
         if s.peek() in ('=','+=','-=','*=','/=','%=','&=','|=','^=','<<=','>>='):
             op = s.next(); return ('assign', line, e, op[:-1], s.expr())
         if e[0] == 'var' and e[2] in ('elif', 'elsif'): raise Err(line, "write 'else if' on the same line as the closing '}'")
-        if e[0] != 'call': raise Err(line, "this expression does nothing" + (s.habit(e[2]) if e[0] == 'var' else ''))
+        if e[0] != 'call':
+            hint = s.habit(e[2]) if e[0] == 'var' else ''
+            s.skip()
+            if not hint and s.peek() == '}': hint = ": to return it, write 'return' before it"
+            raise Err(line, "this expression does nothing" + hint)
         return ('expr', line, e)
 
     def if_(s, line):
@@ -2701,37 +2711,44 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for n in s.tests:
             if s.fns[n][0] or s.fns[n][1] or n in s.generics: raise Err(s.fns[n][3], f"'{n}' is a test, so it takes nothing and returns nothing")
         if testing and not s.tests: raise Err(1, "no tests found: a test is a function such as  fn test_add() { assert(1 + 1 == 2) }")
-        protos, at = [], 0
-        while at < len(s.queue):   # copies of generic functions join the end as calls ask for them
+        protos, at, errors = [], 0, {}   # errors: (line, message) -> Err, the first of each function
+        while at < len(s.queue) and len(errors) < MAX_ERRORS:   # copies of generic functions join the end as calls ask for them
             n, proto, context, types = s.queue[at]; at += 1; protos.append(proto)
             params, ret, body, line = everything[0][n]
             s.ret, s.scopes = ret, [{}]
+            s.loops, s.par, s.unpacking, s.items, s.reading = 0, None, None, {}, {}   # an error may have left these set
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
             if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), {k: v for k, v in s.enums.items() if '.' in k or k in std}, {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
-            for i, (p, t) in enumerate(params):
-                if isinstance(t, Func):
-                    if i in s.var_params[n]: raise Err(line, f"'{p}': a function parameter cannot be 'var'")
-                    if s.prefix + p in s.fns or p in BUILTINS or p in MORE_BUILTINS: raise Err(line, f"'{p}' is already a function: give the parameter another name")
-                s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
-            if types:   # an imported file's copy also has to see the caller's types it was made for
-                need = set(types).union(*(s.inside(t) for t in types))
-                s.structs = Structs({**s.structs, **{k: v for k, v in everything[1].items() if k in need}}, s.templates)
-                found = {k: v for k, v in everything[2].items() if k in need}
-                s.enums = {**s.enums, **found}
-                s.variants = {**s.variants, **{v: everything[3][v] for vs, _ in found.values() for v, _ in vs}}
-            if body and body[0][0] == 'extern':
-                s.extern(proto, params, ret, body[0])
-                continue
             try:
+                for i, (p, t) in enumerate(params):
+                    if isinstance(t, Func):
+                        if i in s.var_params[n]: raise Err(line, f"'{p}': a function parameter cannot be 'var'")
+                        if s.prefix + p in s.fns or p in BUILTINS or p in MORE_BUILTINS: raise Err(line, f"'{p}' is already a function: give the parameter another name")
+                    s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
+                if types:   # an imported file's copy also has to see the caller's types it was made for
+                    need = set(types).union(*(s.inside(t) for t in types))
+                    s.structs = Structs({**s.structs, **{k: v for k, v in everything[1].items() if k in need}}, s.templates)
+                    found = {k: v for k, v in everything[2].items() if k in need}
+                    s.enums = {**s.enums, **found}
+                    s.variants = {**s.variants, **{v: everything[3][v] for vs, _ in found.values() for v, _ in vs}}
+                if body and body[0][0] == 'extern':
+                    s.extern(proto, params, ret, body[0])
+                    continue
                 s.emit(proto + " {"); s.block(body)
                 if ret is not None:
-                    if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
+                    if not returns(body, s.builtin('exit')):
+                        hint = ": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''
+                        raise Err(line, f"'{n}' does not return a value on every path" + hint)
                     s.emit("ox_die(\"unreachable\", 0);")
                 s.emit("}")
             except Err as x:
-                if context: raise Err(x.line, f"{x.msg} ({context})")
-                raise
+                errors.setdefault((x.line, x.msg), Err(x.line, f"{x.msg} ({context})") if context else x)
+                s.done = {t: c for t, c in s.done.items() if c is not None}   # types cut off halfway
+            except Exception:
+                if not errors: raise
+                break   # what an earlier error left behind: report that one
+        if errors: raise Errors(sorted(errors.values(), key=lambda x: x.line))
         s.fns, s.structs, s.enums, s.variants, s.consts = everything
         runtime = RUNTIME
         if s.ui: runtime = '#define OX_UI\n' + RUNTIME + UI_RUNTIME
@@ -3421,13 +3438,17 @@ def main():
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
     except OSError as x: sys.exit(f"oxy: {x}")
-    except Err as x:
-        number, line = divmod(x.line, SPAN)
-        file, src = files[number]
-        lines = src.split('\n')
-        shown = f"\n    {lines[line - 1].strip()}" if 0 < line <= len(lines) else ""
-        msg = re.sub(r'\$\$\d+', '', x.msg)   # the numbers of generic copies
-        sys.exit(f"{file}:{line}: error: {msg}{shown}")
+    except (Err, Errors) as caught:
+        found = caught.found if isinstance(caught, Errors) else [caught]
+        for x in found:
+            number, line = divmod(x.line, SPAN)
+            file, src = files[number]
+            lines = src.split('\n')
+            shown = f"\n    {lines[line - 1].strip()}" if 0 < line <= len(lines) else ""
+            msg = re.sub(r'\$\$\d+', '', x.msg)   # the numbers of generic copies
+            print(f"{file}:{line}: error: {msg}{shown}", file=sys.stderr)
+        if len(found) > 1: print(f"{len(found)} errors" + (" (stopped there)" if len(found) >= MAX_ERRORS else ""), file=sys.stderr)
+        sys.exit(1)
     except RecursionError: sys.exit(f"oxy: {path}: an expression or block is nested too deeply; split it up")
     if cmd == 'check': return print("ok")
     if cmd == 'c': return print(code)
