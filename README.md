@@ -51,6 +51,15 @@ With several targets, every value on the right is worked out first, then they ar
 
 Slicing a list or an array gives a new list, so changing one does not change the other. Bounds outside it panic. Items that hold lists or maps cannot be sliced.
 
+## Returning several values
+    fn divmod(a: int, b: int) -> (int, int) { return a / b, a % b }
+
+    let q, r = divmod(17, 5)     // two new names (or: var q, r = ...)
+    q, r = divmod(q, 2)          // or into existing variables
+    let _, rest = divmod(9, 2)   // _ skips a value
+
+The values can be ints, floats, bools, strs, and structs and enums without lists. The caller has to take them apart: they cannot be stored or passed on as one value, except by `return divmod(a, b)` in a function with the same return types. There is no extra run-time cost beyond returning a struct.
+
 ## Method calls
 `x.f(a, b)` is the same as `f(x, a, b)`, for your own functions and for built-ins, so calls can be chained:
 
