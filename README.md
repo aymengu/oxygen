@@ -307,7 +307,7 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 
 ## Window UI (Windows only)
 `window(title, width, height)`, `running()`, `rect(x, y, w, h, color)`, `text(x, y, value, color)`, `show()`.
-`key()` reads keys (1-4 are arrows) and `sleep(ms)` keeps the window responsive.
+`key()` reads keys (1-4 are arrows, 5 is a left click, 8 Backspace, 13 Enter, 27 Esc; letters come in lower case) and `sleep(ms)` keeps the window responsive. After a click, `mouse_x()` and `mouse_y()` say where it was. `key_text()` is the character that the last `key()` read, as typed, so capitals and any language work. `text()` draws UTF-8.
 
 ## Parallel loops
 `parallel for i in 0..n sum total { total += work(i) }` uses all cores. The loop, and any function it calls, cannot print, read input or use `random()`, `sleep()` or the window.
