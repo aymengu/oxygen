@@ -1,0 +1,51 @@
+struct Graph { seen: {int}, names: {str} }
+
+fn unique(words: [str]) -> {str} {
+    var out: {str} = {}
+    for w in words { out.add(w) }
+    return out
+}
+
+fn visit(var g: Graph, n: int) { g.seen.add(n) }
+
+fn count[T](xs: [T], var seen: {T}) -> int {
+    for x in xs { seen.add(x) }
+    return len(seen)
+}
+
+fn main() {
+    var s = {3, 1}
+    s.add(3)
+    s.add(2)
+    s.add(1)
+    print(s, len(s), 2 in s, 9 not in s)
+    s.del(3)
+    s.del(99)
+    print(s, keys(s))
+
+    let w = unique(split("b a b c" + "d a", " "))
+    print(w, w.has("a"))
+    var other = copy(w)
+    other.add("z" + "z")
+    print(len(w), len(other))
+
+    var g = Graph({}, {"x"})
+    visit(g, 7)
+    visit(g, 7)
+    g.names.add("y" + "y")
+    print(g)
+
+    var nums: {int} = {}
+    print(count([5, 5, 6], nums), nums)
+
+    var total = 0
+    for x in s { total += x }
+    print(total)
+
+    var groups: [{str}] = [{"p"}, {}]
+    groups[1].add("q")
+    print(groups)
+
+    var by_len: {int: int} = {1: 2}
+    print(by_len)
+}

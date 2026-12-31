@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: a program can now run other programs with `run` and compile in its own `.c` files, so scripts can use `git`, `curl` and C libraries. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 4.5 out of 10 for general use by other coders. Updated 2026-12-31: there are now sets, and a program can run other programs with `run` and compile in its own `.c` files. The score is unchanged because what holds it back most is still there: no networking of its own, no debugger, package manager or closures, automatic tests do not run, and there is no license. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -408,6 +408,16 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 On Windows the folder of your program and the current folder are searched before `PATH`, batch files (`.bat`, `.cmd`) are not started, arguments with characters outside the system code page may not come through, and this part has been compiled but not yet run there.
 
+## Sets
+    var seen: {str} = {}
+    for word in split(input(), " ") {
+        if word not in seen { print(word) }
+        seen.add(word)
+    }
+    var primes = {2, 3, 5}          // the first value gives the type
+
+A set holds each int or str once. `add(s, x)` puts one in (nothing happens if it is there), `del(s, x)` takes it out, `has(s, x)` or `x in s` tests for it, `len(s)` counts, `keys(s)` gives a list, and `for x in s` goes through them in the order they were added. A set behaves like a map without values: it is copied with `copy(s)`, changed only through a `var`, moved when returned, and cannot be compared. It cannot be indexed, and a map cannot hold sets yet. Writing the same constant twice in `{ }` is a compile error. Your own function called `add` is used instead.
+
 ## Maps
     var count: {str: int} = {}
     for w in split(input(), " ") { set(count, w, get(count, w, 0) + 1) }
@@ -492,13 +502,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 46% (31/67)**
+**Overall: 47% (32/67)**
 
 | Area | Done |
 |---|---|
 | Core language | 66% (12/18) |
 | Safety and correctness | 50% (4/8) |
-| Standard library | 46% (7/15) |
+| Standard library | 53% (8/15) |
 | Tools | 50% (5/10) |
 | Speed | 33% (2/6) |
 | Platforms and release | 10% (1/10) |
@@ -538,7 +548,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 46% (7/15)
+### Standard library · 53% (8/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
@@ -547,7 +557,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Calls into C with byte buffers and out parameters, without a C helper ([#117](../../issues/117))
 - [ ] Folders, paths and reading large files in pieces
 - [ ] Binary data
-- [ ] Sets
+- [x] Sets
 - [ ] Dates and clock time
 - [x] Reading environment variables
 - [x] Running other programs
