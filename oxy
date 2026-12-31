@@ -711,7 +711,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def drops(s, t): return s.owns(t) or s.has_str(t)
     def retain(s, t, c, line): s.emit(f"ox_retain_{s.ctype(t, line)}(&{c});")
     def no_copy(s, t, line):
-        raise Err(line, "lists cannot be copied by assignment; copy(xs) makes a second one" if is_list(t) else "maps cannot be copied" if is_map(t) else f"{t} holds a list and cannot be copied")
+        raise Err(line, "lists cannot be copied by assignment; copy(xs) makes a second one" if is_list(t) else "maps cannot be copied by assignment; copy(m) makes a second one" if is_map(t) else f"{t} holds a list and cannot be copied by assignment; copy() makes a second one")
 
     def emit(s, x): s.out.append(x)
     def temp(s, t, val, line, owned=False):
@@ -1075,6 +1075,42 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.emit(f"{l}.data = ox_list_alloc({n}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {n};")
         s.emit(f"for (int64_t i = 0; i < {n}; i++) {{ {l}.data[i] = {c};{keep} }}")
 
+    def clone(s, t, src, dst, line):
+        """Emits C that makes dst a separate copy of src, all the way down. dst holds nothing yet."""
+        if isinstance(t, str) and src != '(*from)' and t in s.inside(t):   # a type that holds itself needs a function
+            cl = s.ctype(t, line)
+            name = s.helper('clone', t, line, f"const {cl} *from, {cl} *to", lambda: s.clone(t, '(*from)', '(*to)', line))
+            s.emit(f"{name}(&{src}, &{dst});")
+        elif not s.owns(t):
+            s.emit(f"{dst} = {src};")
+            if s.counted(t): s.retain(t, dst, line)
+        elif is_list(t):
+            s.n += 1; i = f"i{s.n}"
+            s.emit(f"{dst}.data = ox_list_alloc({src}.len, sizeof *{dst}.data, {line}); {dst}.len = {dst}.cap = {src}.len;")
+            s.emit(f"for (int64_t {i} = 0; {i} < {src}.len; {i}++) {{")
+            s.clone(t[1], f"{src}.data[{i}]", f"{dst}.data[{i}]", line); s.emit("}")
+        elif is_map(t):
+            s.n += 1; i, v = f"i{s.n}", f"v{s.n}"
+            cl = s.ctype(t, line)
+            s.emit(f"{dst} = ({cl}){{0}};")
+            s.emit(f"for (int64_t {i} = 0; {i} < {src}.used; {i}++) {{ if ({src}.dead[{i}]) continue;")
+            if s.owns(t.val):   # the new value moves into the new map
+                s.emit(f"{s.ctype(t.val, line)} {v};"); s.clone(t.val, f"{src}.vals[{i}]", v, line)
+            else: v = f"{src}.vals[{i}]"   # set() takes its own reference
+            s.emit(f"ox_set_{cl}(&{dst}, {src}.keys[{i}], {v}, {line}); }}")
+        elif t in s.structs:
+            s.emit(f"{dst} = {src};")
+            for f, ft in s.structs[t][0]:
+                if s.drops(ft): s.clone(ft, f"{src}.f_{f}", f"{dst}.f_{f}", line)
+        else:
+            s.emit(f"{dst} = {src};")
+            for tag, (v, types) in enumerate(s.enums[t][0]):
+                held = [(f"u.v_{v.replace('.', '$')}.a{i}", pt) for i, pt in enumerate(types) if s.drops(pt)]
+                if not held: continue
+                s.emit(f"if ({src}.tag == {tag}) {{")
+                for slot, pt in held: s.clone(pt, f"{src}.{slot}", f"{dst}.{slot}", line)
+                s.emit("}")
+
     def equal(s, t, a, b, same, line):
         """Emits C that makes 'same' false if the values a and b of type t differ."""
         if isinstance(t, str) and (a, b) != ('(*x)', '(*y)') and t in s.inside(t):
@@ -1151,10 +1187,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if params is None and name in (*MATH, 'sqrt', 'floor', 'ceil', 'round') and s.builtin(name): hints = ['float'] * len(args)
         if name == 'copy' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'copy' takes 1 value")
-            c, t = s.expr(args[0])
-            if not is_list(t): raise Err(line, f"copy() needs a list, not {tname(t)}")
-            if s.owns(t[1]): raise Err(line, f"copy() cannot copy {tname(t)} yet: its items hold lists or maps")
-            return s.copy_items(t, f"{c}.data", f"{c}.len", line), t
+            c, ct = s.expr(args[0])
+            if not s.owns(ct): raise Err(line, f"copy() needs a list, a map or a value holding one, not {tname(ct)}" + (": plain values are copied by '='" if ct else ""))
+            s.ctype(ct, line); s.n += 1; r = f"t{s.n}"
+            s.own(ct, r, "{0}", line)
+            s.clone(ct, c, r, line)
+            return r, ct
         if name in ('keys', 'values') and s.builtin(name):
             if len(args) != 1: raise Err(line, f"'{name}' takes 1 value")
             m, mt = s.expr(args[0])

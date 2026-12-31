@@ -280,7 +280,7 @@ A list is freed when its variable goes out of scope. A function can return a lis
         return out
     }
 
-You can return a local list, a literal or another function's result, but not a parameter. A literal can be passed straight to a function: `total([1, 2, 3])`. Lists cannot yet be copied or stored in arrays.
+You can return a local list, a literal or another function's result, but not a parameter. A literal can be passed straight to a function: `total([1, 2, 3])`. `copy(x)` makes a separate copy, all the way down, of a list, a map, or a struct or enum that holds one. Lists cannot yet be stored in arrays.
 
 Lists can hold lists:
 
