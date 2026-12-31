@@ -1,0 +1,40 @@
+struct P { x: int, y: int }
+
+fn divmod(a: int, b: int) -> (int, int) { return a / b, a % b }
+fn again(a: int) -> (int, int) { return divmod(a, 3) }
+fn named(name: str) -> (str, str, int) {
+    let big = upper(name)
+    return big, big + "!", len(name)
+}
+fn halves(x: float) -> (float, float) { return x / 2, 1 }
+fn corner() -> (P, bool) { return P(1, 2), true }
+
+fn main() {
+    let q, r = divmod(17, 5)
+    print(q, r)
+    var a, b = again(10)
+    a += 1
+    print(a, b)
+    a, b = divmod(a * 10, 7)
+    print(a, b)
+    var xs = [0, 0]
+    xs[0], xs[1] = 9.divmod(4)
+    print(xs)
+    let _, only = divmod(9, 2)
+    let _, again_only = divmod(9, 4)
+    print(only, again_only)
+    var u = ""
+    var v = ""
+    var n = 0
+    for word in ["ab", "cde", "f"] {
+        u, v, n = named(word)
+        print(u, v, n)
+    }
+    u, v, _ = named(u + v)
+    print(u, v)
+    let h, one = halves(3)
+    print(h, one)
+    let p, ok = corner()
+    print(p, ok)
+    divmod(1, 1)
+}
