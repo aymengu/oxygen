@@ -83,6 +83,18 @@ class Structs(dict):
         if len(t) > 200: raise Err(line, f"'{t.base}' needs ever larger types: it holds itself with a different type")
         s[t] = entry = ([(f, substitute(ft, dict(zip(names, t.args)))) for f, ft in fields], line)
         return entry
+class Enums(dict):
+    """The enums by name. Option[int] is made from the template Option the first time it is looked up."""
+    def __init__(s, entries, templates): super().__init__(entries); s.templates = templates
+    def __contains__(s, t):
+        return dict.__contains__(s, t) or (isinstance(t, App) and t.base in s.templates and len(t.args) == len(s.templates[t.base][0]))
+    def __missing__(s, t):
+        if t not in s: raise KeyError(t)
+        names, variants, line = s.templates[t.base]
+        if len(t) > 200: raise Err(line, f"'{t.base}' needs ever larger types: it holds itself with a different type")
+        bound = dict(zip(names, t.args))
+        s[t] = entry = ([(v, [substitute(x, bound) for x in types]) for v, types in variants], line)
+        return entry
 class Func(str):
     """The type of a function passed to a parameter, written fn(int) -> int."""
     def __new__(cls, args, ret):
@@ -99,7 +111,7 @@ class Several(str):
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
-    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles = load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
+    def __init__(s, toks, load=None): s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -180,7 +192,13 @@ class Parser:
                 if names: s.templates[n] = (names, fields, line)
                 else: structs[n] = (fields, line)
             elif s.eat('enum'):
-                n = s.name(); s.need('{'); s.skip(); variants = []
+                n = s.name(); names = []
+                if s.eat('['):
+                    names = [s.name()]
+                    while s.eat(','): names.append(s.name())
+                    s.need(']')
+                    if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
+                s.need('{'); s.skip(); variants = []
                 while not s.eat('}'):
                     v = s.name(); types = []
                     if s.eat('('):
@@ -188,8 +206,9 @@ class Parser:
                             types.append(s.type())
                             if s.peek() != ')': s.need(',')
                     variants.append((v, types)); s.eat(','); s.skip()
-                if n in s.enums or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
-                s.enums[n] = (variants, line)
+                if n in s.enums or n in s.enum_templates or not variants: raise Err(line, f"enum '{n}' is empty or defined twice")
+                if names: s.enum_templates[n] = (names, variants, line)
+                else: s.enums[n] = (variants, line)
             elif s.eat('extern'):   # a C function:  extern "math.h" fn hypot(x: float, y: float) -> float
                 if s.kind() != 'str' or not re.fullmatch(r'"[\w+-]+(?:[./][\w+-]+)*"', s.peek()) or not s.peek().endswith('.h"'):
                     raise Err(line, 'name the C header first, as in  extern "math.h" fn hypot(x: float, y: float) -> float')
@@ -706,17 +725,17 @@ def unify(t, got, names, bound):
     elif t in names and got is not None: bound.setdefault(t, got)
 
 class Gen:
-    def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates, handles):
-        s.templates, s.handles = templates, handles
+    def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates, handles, enum_templates):
+        s.templates, s.handles, s.enum_templates = templates, handles, enum_templates
         s.generics, s.made, s.queue = generics, {}, []   # made: (function, types) -> the name of that copy
         s.consts, s.views = consts, views
-        s.enums, s.variants, s.prefix = enums, {}, ''   # variant name -> (enum, tag, payload types)
+        s.enums, s.variants, s.prefix = Enums(enums, enum_templates), {}, ''   # variant name -> (enum, tag, payload types)
         s.var_params = var_params
         s.structs, s.fns, s.types, s.done, s.sizes = Structs(structs, templates), fns, [], {}, {}
         s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}
         s.includes, s.libs = {}, {}   # for extern functions, in the order first seen   # list functions waiting for their item type; print and == functions
         s.ui = s.fs = False
-        s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs)})
+        s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.unpacking = None   # the one expression that may give several values
         s.items = {}   # 'for' item -> the list it comes from, for error messages
@@ -751,7 +770,7 @@ class Gen:
             # A list of a struct or enum that is not finished yet only needs a pointer to it, so a type can
             # hold a list of itself. The list's functions are added once the item type is complete.
             later = isinstance(item, str) and (item in s.structs or item in s.enums) and not s.done.get(item)
-            e = (s.cname(item) if item in s.structs else 'e_' + item.replace('.', '$')) if later else s.ctype(item, line)
+            e = (s.cname(item) if item in s.structs else s.ename(item)) if later else s.ctype(item, line)
             s.lists += 1; name = f"L{s.lists}"
             s.types.append(f"typedef struct {{ {'struct ' if later else ''}{e} *data; int64_t len, cap; }} {name};")
             s.done[t], s.sizes[t] = name, 24
@@ -774,7 +793,11 @@ class Gen:
                 if is_map(ft) and (ft.val == t or t in s.inside(ft.val)): raise Err(l, "a struct cannot hold itself through a map yet: use a list")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         elif t in s.enums:
-            variants, l = s.enums[t]; name = 'e_' + t.replace('.', '$')
+            variants, l = s.enums[t]; name = s.ename(t)
+            if isinstance(t, App):
+                for v, types in variants:
+                    if any(x not in PRIM and x not in s.structs and not is_list(x) for x in types):
+                        raise Err(line, f"{tname(t)}: '{v}' can only hold int, float, bool, str, a struct or a list")
             union, size = '', 0
             for v, types in variants:
                 fields, total = '', 0
@@ -787,8 +810,9 @@ class Gen:
         else:
             use = TYPE_HINTS.get(t)
             base = t.base if isinstance(t, App) else t
-            if base in s.templates:
-                n = len(s.templates[base][0])
+            generic = s.templates.get(base) or s.enum_templates.get(base)
+            if generic:
+                n = len(generic[0])
                 raise Err(line, f"'{base}' takes {n} type{'s' * (n > 1)}, as in {base}[{', '.join(['int'] * n)}]")
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]")
@@ -812,6 +836,17 @@ class Gen:
         s.done[t], s.sizes[t] = name, size
         for waiting in s.pending.pop(t, []): s.list_functions(*waiting)
         return name
+
+    def ename(s, t): return s.cname(t) if isinstance(t, App) else 'e_' + t.replace('.', '$')
+
+    def generic_variant(s, name):
+        return name in s.variants and s.variants[name][0] in s.enum_templates
+
+    def variant(s, name, t):
+        """(enum, tag, payload types) of a variant, where t is the enum if it is generic."""
+        enum, tag, types = s.variants[name]
+        if enum in s.enum_templates: enum, types = t, s.enums[t][0][tag][1]
+        return enum, tag, types
 
     def cname(s, t):
         if isinstance(t, App): return s.cnames.setdefault(t, f"s_G{len(s.cnames)}$")
@@ -1033,8 +1068,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'map': raise Err(line, "a map can only be written where one is stored or returned: put it in a variable first, like  var m = {\"a\": 1}")
         if k == 'var':
             if e[2] in s.variants:
-                enum, tag, types = s.variants[e[2]]
+                base, _, types = s.variants[e[2]]
                 if types: raise Err(line, f"'{e[2]}' takes {len(types)} values")
+                if base in s.enum_templates and not (isinstance(hint, App) and hint.base == base):
+                    raise Err(line, f"cannot tell which {base} '{e[2]}' is: declare the type, as in  let x: {base}[{', '.join(['int'] * len(s.enum_templates[base][0]))}] = {e[2]}")
+                enum, tag, _ = s.variant(e[2], hint)
                 return s.temp(enum, f"{{ .tag = {tag} }}", line), enum
             t, mut, c = s.lookup(e[2], line)
             if s.par and e[2] in s.par[1]: raise Err(line, f"'{e[2]}' can only be added to (+=) inside this parallel loop")
@@ -1107,7 +1145,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return r, 'bool'
             if op in ('==', '!=') and is_list(ta) and e[4][0] in ('array', 'repeat'):
                 b, tb = s.new_list(ta, e[4], line), ta   # xs == []
-            else: b, tb = s.expr(e[4], 'float' if ta == 'float' else None)
+            else: b, tb = s.expr(e[4], 'float' if ta == 'float' else ta if s.builds(e[4]) else None)   # x == None
             if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
             if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
                 raise Err(line, "comparisons cannot be chained: write  a < b and b < c")
@@ -1469,19 +1507,25 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         return s.made[key], new
 
     def builds(s, e):
-        """True if e builds a generic struct, so it needs to be told the type that is wanted."""
-        return e[0] == 'call' and e[2] in s.templates
+        """True if e builds a generic struct or enum, so it needs to be told the type that is wanted."""
+        if e[0] == 'var': return s.generic_variant(e[2])
+        return e[0] == 'call' and (e[2] in s.templates or s.generic_variant(e[2]))
 
     def construct(s, name, args, line, want):
-        """Stack([1]): the type parameters come from the declared type if there is one, else from the values."""
-        if isinstance(want, App) and want.base == name: return want, args
-        names, fields, _ = s.templates[name]
+        """Stack([1]) or Some(1): the type parameters come from the declared type if there is one, else from the values."""
+        base = name
+        if name in s.templates: names, fields, _ = s.templates[name]
+        else:
+            base, tag, types = s.variants[name]
+            names, fields = s.enum_templates[base][0], [(None, t) for t in types]
+            if not fields: raise Err(line, f"write '{name}' without ()")
+        if isinstance(want, App) and want.base == base: return want, args
         if len(args) != len(fields): raise Err(line, f"'{name}' takes {len(fields)} values, got {len(args)}")
         bound, new = {}, list(args)
         for i, (a, (_, ft)) in enumerate(zip(args, fields)):
             want = None if type_names(ft) & (set(names) - set(bound)) else substitute(ft, bound)
             if is_list(ft) and a[0] in ('array', 'repeat'):
-                if not want and a[0] == 'array' and not a[2]: raise Err(line, f"cannot tell what is in this empty list: declare the type, as in  var x: {name}[int] = {name}(...)")
+                if not want and a[0] == 'array' and not a[2]: raise Err(line, f"cannot tell what is in this empty list: declare the type, as in  var x: {base}[int] = {name}(...)")
                 t = want or s.list_of(a)
                 c = s.new_list(t, a, line)
             elif is_map(ft) and a[0] == 'map':
@@ -1493,8 +1537,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             new[i] = ('moved', line, c, t)
             unify(ft, t, names, bound)
         for n in names:
-            if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {name}[int] = {name}(...)")
-        return App(name, [bound[n] for n in names]), new
+            if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {base}[{', '.join(['int'] * len(names))}] = {name}(...)")
+        return App(base, [bound[n] for n in names]), new
 
     def extern(s, proto, params, ret, node):
         """A function that hands its values to a C function. The C compiler checks them against the header."""
@@ -1539,7 +1583,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             params = s.structs[name][0]
         elif name in s.fns: params = s.fns[name][0]
         elif name in s.variants:
-            params = [(f"value {i + 1}", t) for i, t in enumerate(s.variants[name][2])]
+            made = None
+            if s.generic_variant(name): made, args = s.construct(name, args, line, want)
+            enum, tag, types = s.variant(name, made)
+            params = [(f"value {i + 1}", t) for i, t in enumerate(types)]
             if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
         hints = [p[1] for p in params] if params else []
@@ -1665,8 +1712,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.emit(f"{r}.f_{f} = {s.take(ft, c, line) if s.owns(ft) else c};")
                     if s.counted(ft): s.retain(ft, f"{r}.f_{f}", line)
                 return r, name
-            if name in s.variants and s.owns(s.variants[name][0]):
-                enum, tag, _ = s.variants[name]
+            if name in s.variants and s.owns(enum):
                 s.n += 1; r = f"t{s.n}"
                 s.own(enum, r, f"{{ .tag = {tag} }}", line)
                 for i, ((c, t), (_, pt)) in enumerate(zip(vals, params)):
@@ -1675,7 +1721,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     if s.counted(pt): s.retain(pt, slot, line)
                 return r, enum
             if name in s.variants:
-                enum, tag, _ = s.variants[name]
                 return s.temp(enum, f"{{ .tag = {tag}, .u.v_{name.replace('.', '$')} = {{ {cs} }} }}", line), enum
             if name in s.structs:
                 return s.temp(name, "{" + cs + "}", line), name
@@ -2115,7 +2160,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name in s.fns: wants = [t for _, t in s.fns[name][0]]
             elif name in s.structs: wants = [t for _, t in s.structs[name][0]]
             elif name in s.templates: wants = [t for _, t in s.templates[name][1]]
-            elif name in s.variants: wants = s.variants[name][2]
+            elif name in s.variants: wants = [] if s.generic_variant(name) else s.variants[name][2]
             else: wants = []
             if any(is_list(t) and (is_n(a) or a[0] == 'call' and a[2] == 'copy' and len(a[3]) == 1 and is_n(a[3][0])) for a, t in zip(args, wants)): return True
         elif kind == 'assign' and len(node) == 5 and is_n(node[2]):
@@ -2147,7 +2192,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                         item = s.evident(args[-1], env)
                         if item is not None: return ('list', item)
                 else:
-                    wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants else []
+                    wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants and not s.generic_variant(name) else []
                     for a, t in zip(args, wants):
                         if is_n(a) and is_list(t): return t
             elif pushes == 'wanted' and node[0] == 'return' and len(node) == 3 and isinstance(node[2], tuple):
@@ -2181,7 +2226,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return 'int' if a == b == 'int' else None
         if k == 'var':
             if e[2] in env: return env[e[2]]
-            return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants else None)
+            return next((sc[e[2]][0] for sc in reversed(s.scopes) if e[2] in sc), s.variants[e[2]][0] if e[2] in s.variants and not s.generic_variant(e[2]) else None)
         if k == 'field':
             t = s.evident(e[2], env)
             return dict(s.structs[t][0]).get(e[3]) if isinstance(t, str) and t in s.structs else None
@@ -2193,7 +2238,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return t[1] if isinstance(t, tuple) else None
         if k == 'call':
             if e[2] in s.structs: return e[2]
-            if e[2] in s.variants: return s.variants[e[2]][0]
+            if e[2] in s.variants: return None if s.generic_variant(e[2]) else s.variants[e[2]][0]
             if e[2] in s.fns:
                 if e[2] in s.generics: return None
                 ret = s.fns[e[2]][1]
@@ -2422,9 +2467,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if v not in left:
                     short = next((x for x in left if x.endswith('.' + v)), None)
                     if short: raise Err(l, f"write '{short}', not '{v}'")
-                    raise Err(l, f"'{v}' is matched twice" if s.variants.get(v, ('',))[0] == t else f"{t} has no variant '{v}'")
+                    raise Err(l, f"'{v}' is matched twice" if any(v == w for w, _ in s.enums[t][0]) else f"{t} has no variant '{v}'")
                 left.remove(v)
-                _, tag, types = s.variants[v]
+                _, tag, types = s.variant(v, t)
                 if len(binds) != len(types): raise Err(l, f"'{v}' holds {len(types)} values, got {len(binds)} names")
                 # not a C switch, so that break and continue still act on the loop
                 test = f"if ({r}.tag == {tag}) " if n < len(st[3]) - 1 else ""
@@ -2664,7 +2709,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 for t in ret.items:
                     s.ctype(t, line)
                 s.structs[ret] = ([(str(i), t) for i, t in enumerate(ret.items)], line)
-        for n, (variants, line) in s.enums.items():
+        declared = {n: e for n, e in s.enums.items() if not isinstance(n, App)}   # not the Option[int] made so far
+        for n, (variants, line) in declared.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.structs: raise Err(line, f"'{n}' is already taken")
             for tag, (v, types) in enumerate(variants):
                 if v in PRIM or v in RESERVED or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
@@ -2672,10 +2718,18 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
                     raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
+        for n, (names, variants, line) in s.enum_templates.items():
+            taken = lambda x: x in PRIM or x in RESERVED or x in s.fns or x in s.structs or x in s.templates or dict.__contains__(s.enums, x) or x in s.enum_templates
+            if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.templates or n in s.variants: raise Err(line, f"'{n}' is already taken")
+            for t in names:
+                if taken(t): raise Err(line, f"'{t}' is already taken: name the type parameter differently")
+            for tag, (v, types) in enumerate(variants):
+                if taken(v) or v in s.variants: raise Err(line, f"'{v}' is already taken")
+                s.variants[v] = (n, tag, types)
         for n, (_, _, line) in s.consts.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")
-        for n in s.enums: s.ctype(n, s.enums[n][1])
+        for n, (_, line) in declared.items(): s.ctype(n, line)
         if 'FileRead' in std:
             t = s.done['FileRead']
             s.types.append(f'''static inline {t} ox_try_read_file(ox_str path, int l) {{
@@ -2719,7 +2773,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.loops, s.par, s.unpacking, s.items, s.reading = 0, None, None, {}, {}   # an error may have left these set
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), {k: v for k, v in s.enums.items() if '.' in k or k in std}, {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
+            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), Enums({k: v for k, v in s.enums.items() if '.' in k or k in std}, s.enum_templates), {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
             try:
                 for i, (p, t) in enumerate(params):
                     if isinstance(t, Func):
@@ -2730,7 +2784,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     need = set(types).union(*(s.inside(t) for t in types))
                     s.structs = Structs({**s.structs, **{k: v for k, v in everything[1].items() if k in need}}, s.templates)
                     found = {k: v for k, v in everything[2].items() if k in need}
-                    s.enums = {**s.enums, **found}
+                    s.enums = Enums({**s.enums, **found}, s.enum_templates)
                     s.variants = {**s.variants, **{v: everything[3][v] for vs, _ in found.values() for v, _ in vs}}
                 if body and body[0][0] == 'extern':
                     s.extern(proto, params, ret, body[0])
@@ -2777,6 +2831,7 @@ def qualify(node, prefix, local, kind):
 def load(path, files):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
     fns, var_params, exports, views, types, enums, generics, templates, handles = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    enum_templates = {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
     def parse(file, module, loading):
@@ -2796,8 +2851,11 @@ def load(path, files):
         parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
         structs, own = parser.program()
         if module is None:
+            enum_templates.update(parser.enum_templates)
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
+        for name, (_, _, line) in parser.enum_templates.items():
+            raise Err(line, f"'{name}': a generic enum can only be declared in the main file for now")
         open_types = set()   # the type parameters of the function being renamed
         for name, (header, spelled, line) in parser.handles.items():
             if name in PRIM or name in RESERVED or name in own or name in parser.templates: raise Err(line, f"'{name}' is already taken")
@@ -2845,7 +2903,7 @@ def load(path, files):
         views[module] = parser.consts   # what the functions of this file can see
         return public, variants
     structs, parser = parse(path, None, {main_name})
-    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}, {**parser.templates, **templates}, {**parser.handles, **handles}
+    return structs, fns, var_params, {**parser.enums, **enums}, parser.consts, views, {**parser.generics, **generics}, {**parser.templates, **templates}, {**parser.handles, **handles}, enum_templates
 
 def indexed(e):
     """True if e reaches into an array or list, like a[i] or a[i].f"""
