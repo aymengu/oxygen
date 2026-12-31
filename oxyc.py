@@ -62,6 +62,12 @@ class Map(str):
         return m
 
 def is_map(t): return isinstance(t, Map)
+class Func(str):
+    """The type of a function passed to a parameter, written fn(int) -> int."""
+    def __new__(cls, args, ret):
+        t = super().__new__(cls, f"fn({', '.join(map(tname, args))})" + (f" -> {tname(ret)}" if ret is not None else ''))
+        t.args, t.ret = args, ret
+        return t
 class Several(str):
     """The type of a function that returns several values, such as (int, str). It is a struct named like that."""
     def __new__(cls, items):
@@ -160,7 +166,7 @@ class Parser:
                 n = s.name(); s.need('('); params = []; changes = set()
                 while not s.eat(')'):
                     if s.eat('var'): changes.add(len(params))
-                    p = s.name(); s.need(':'); params.append((p, s.type()))
+                    p = s.name(); s.need(':'); params.append((p, s.param_type()))
                     if s.peek() != ')': s.need(',')
                 ret = s.result_type() if s.eat('->') else None
                 if n in fns: raise Err(line, f"function '{n}' is defined twice")
@@ -230,6 +236,7 @@ class Parser:
         s.i += used; return c[1]
 
     def type(s):
+        if s.peek() == 'fn': raise Err(s.line(), "a function type such as fn(int) -> int can only be the type of a parameter")
         if s.eat('{'):
             k = s.type(); s.need(':'); v = s.type(); s.need('}')
             return Map(k, v)
@@ -244,6 +251,14 @@ class Parser:
         n = s.name()
         if n in s.imports and s.eat('.'): n += '.' + s.name()   # a struct of an imported file
         return n
+
+    def param_type(s):
+        if not s.eat('fn'): return s.type()
+        s.need('('); args = []
+        while not s.eat(')'):
+            args.append(s.type())
+            if s.peek() != ')': s.need(',')
+        return Func(args, s.type() if s.eat('->') else None)
 
     def result_type(s):
         line = s.line()
@@ -576,6 +591,8 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
+MORE_BUILTINS = {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH}
+
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views):
         s.consts, s.views = consts, views
@@ -596,6 +613,14 @@ class Gen:
             if s.done[t] is None: raise Err(line, f"type {tname(t)} contains itself: hold it in a list instead, as in [{tname(t)}]")
             return s.done[t]
         s.done[t] = None
+        if isinstance(t, Func):
+            args = ', '.join(f"const {s.ctype(a, line)} *" if s.byref(a, line) else s.ctype(a, line) for a in t.args) or 'void'
+            ret = s.ctype(t.ret, line); name = f"F{len(s.done)}"
+            s.types.append(f"typedef {ret} (*{name})({args});")
+            s.done[t], s.sizes[t] = name, 8
+            return name
+        held = (t.key, t.val) if is_map(t) else (t[1],) if isinstance(t, tuple) else ()
+        if any(isinstance(h, Func) for h in held): raise Err(line, "functions cannot be stored in a list, array or map yet")
         if is_map(t): return s.map_type(t, line)
         if isinstance(t, tuple) and t[0] != 'list' and is_map(t[1]): raise Err(line, "a map cannot be stored in an array yet: use a list")
         if is_list(t):
@@ -761,6 +786,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in ('null', 'nil', 'None'): raise Err(line, f"there is no '{n}': every variable holds a value")
         if n in ('True', 'False'): raise Err(line, f"write '{n.lower()}', not '{n}'")
         if (line, n) in DOTTED: raise Err(line, f"unknown variable '{n}' (if it is a file, add import \"{n}\" at the top)")
+        if n in s.fns: raise Err(line, f"'{n}' is a function: call it with ( ), or pass it to a parameter of type fn(...)")
         raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
     def folded(s, e):
         """The value of a constant int expression; raises Err if it is not one."""
@@ -1195,6 +1221,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """Emits C that writes the value c. Inside a list, struct and so on, strings are quoted."""
         def text(x): s.emit(f'fputs("{x}", {out});')
         def part(t, c): s.show(t, c, out, line, verb, True)
+        if isinstance(t, Func): raise Err(line, "a function cannot be printed: call it")
         def parts(items):
             for i, (pt, pc) in enumerate(items):
                 if i: text(', ')
@@ -1225,8 +1252,40 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit("}")
         else: raise Err(line, f"cannot {verb} {tname(t) if t else 'a call that returns no value'}")
 
+    def func_value(s, a, want, line):
+        """An argument for a parameter of function type: your own function's name, or such a parameter passed on."""
+        n = key_name(a)
+        if n is None: raise Err(line, f"pass the name of a function here, one of type {want}")
+        if any(n in sc for sc in s.scopes): return s.expr(a)
+        full = n if '.' in n else s.prefix + n
+        if full not in s.fns: raise Err(line, f"'{n}' is not one of your functions: pass the name of one of type {want}" + did_you_mean(n, s.fns))
+        params, ret = s.fns[full][0], s.fns[full][1]
+        if s.var_params[full]: raise Err(line, f"'{n}' has a 'var' parameter, so it cannot be passed as a function value")
+        if isinstance(ret, Several) or any(isinstance(t, Func) for _, t in params):
+            raise Err(line, f"'{n}' returns several values or takes a function, so it cannot be passed as a function value")
+        return 'fn_' + full.replace('.', '$'), Func([t for _, t in params], ret)
+
+    def call_value(s, c, t, name, args, line):
+        if s.par: raise Err(line, f"'{name}' is a function value, which cannot be called inside a parallel loop")
+        if len(args) != len(t.args): raise Err(line, f"'{name}' takes {len(t.args)} values, got {len(args)}")
+        vals = []
+        for i, (a, want) in enumerate(zip(args, t.args)):
+            if is_list(want) and a[0] in ('array', 'repeat'): v, vt = s.new_list(want, a, line), want
+            else: v, vt = s.value(a, args[i+1:], want)
+            s.want(vt, want, line, f"value {i + 1} of '{name}'")
+            vals.append('&' + v if s.byref(vt, line) else v)
+        out = f"{c}({', '.join(vals)})"
+        if t.ret is None: s.emit(out + ';'); return '', None
+        if s.owns(t.ret):
+            s.n += 1; r = f"t{s.n}"
+            s.own(t.ret, r, out, line)
+            return r, t.ret
+        return s.temp(t.ret, out, line, True), t.ret
+
     def call(s, e):
         _, line, name, args = e
+        for sc in reversed(s.scopes):
+            if name in sc and isinstance(sc[name][0], Func): return s.call_value(sc[name][2], sc[name][0], name, args, line)
         if name in s.structs:
             params = s.structs[name][0]
         elif name in s.fns: params = s.fns[name][0]
@@ -1296,7 +1355,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"ox_assert_fail({msg}, {line});"); s.emit("}")
             return '', None
         if s.par and name in s.fns and name in s.serial:
-            raise Err(line, f"'{name}' calls {s.serial[name]}(), which is not allowed inside a parallel loop")
+            why = s.serial[name]; why = why if why == 'a function value' else why + '()'
+            raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del') and s.builtin(name): return s.map_call(name, line, args)
         if name == 'sort' and s.builtin('sort'):
             if len(args) != 1: raise Err(line, "'sort' takes 1 value")
@@ -1325,6 +1385,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
+            elif name in s.fns and i < len(hints) and isinstance(hints[i], Func):
+                vals.append(s.func_value(a, hints[i], line))
             elif (name in s.structs or name in s.variants) and i < len(hints) and s.owns(hints[i]):
                 if is_map(hints[i]) and a[0] == 'map':
                     s.n += 1; r = f"t{s.n}"
@@ -1561,7 +1623,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
-        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | {'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'keys', 'values', 'extend', *MATH})]))
+        if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*s.fns, *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS)]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
         if name == 'len':
@@ -2327,7 +2389,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
             if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, {k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, {k: v for k, v in s.enums.items() if '.' in k or k in std}, {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
-            for i, (p, t) in enumerate(params): s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
+            for i, (p, t) in enumerate(params):
+                if isinstance(t, Func):
+                    if i in s.var_params[n]: raise Err(line, f"'{p}': a function parameter cannot be 'var'")
+                    if s.prefix + p in s.fns or p in BUILTINS or p in MORE_BUILTINS: raise Err(line, f"'{p}' is already a function: give the parameter another name")
+                s.declare(p, t, i in s.var_params[n], line, i in s.var_params[n] or s.byref(t, line))
             s.emit(proto + " {"); s.block(body)
             if ret is not None:
                 if not returns(body, s.builtin('exit')): raise Err(line, f"'{n}' does not return a value on every path")
@@ -2383,6 +2449,7 @@ def load(path, files):
             if t is None: return None
             if isinstance(t, Several): return Several([kind(x, line) for x in t.items])
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
+            if isinstance(t, Func): return Func([kind(x, line) for x in t.args], kind(t.ret, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
@@ -2440,7 +2507,7 @@ def called(node):
 def serial_functions(fns, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
     calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
-    found, more = {}, True
+    found, more = {n: 'a function value' for n, (params, _, _, _) in fns.items() if any(isinstance(t, Func) for _, t in params)}, True
     while more:
         more = False
         for n, names in calls.items():
