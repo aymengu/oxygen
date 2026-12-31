@@ -993,8 +993,12 @@ static inline void ox_free_{name}({name} *l) {{ {f"for (int64_t i = 0; i < l->le
         drops = (f"ox_free_{k}(&m->keys[i]); " if t.key == 'str' else "") + (f"ox_free_{v}(&m->vals[i]); " if s.drops(t.val) else "")
         loop = f"for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ {drops}}} " if drops else ""
         drop_gone = (f"ox_free_{k}(&m->keys[at]); " if t.key == 'str' else "") + drop_v
-        s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; uint8_t *dead; int64_t *slots; int64_t len, used, cap; }} {n};   /* len live entries of used; 2 * cap slots */
-static inline int64_t *ox_slot_{n}(const {n} *m, {k} key, uint64_t h) {{   /* a slot is the top half of the hash, then entry number + 1 */\n    uint64_t mask = (uint64_t)m->cap * 2 - 1, i = h & mask, s;\n    while ((s = (uint64_t)m->slots[i]) && (s >> 32 != h >> 32 || (m->used != m->len && m->dead[(uint32_t)s - 1]) || !ox_eq_{k}(m->keys[(uint32_t)s - 1], key))) i = (i + 1) & mask;\n    return &m->slots[i];\n}}\nstatic inline int64_t ox_find_{n}(const {n} *m, {k} key) {{ return m->len ? (int64_t)(uint32_t)*ox_slot_{n}(m, key, ox_hash_{k}(key)) - 1 : -1; }}\nstatic void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping the order, and grows if more than half are live */
+        # While an int map's keys are first, first + 1, first + 2 ... (ids, counters), a key's place is known without hashing.
+        # gaps says that this has stopped being true: a key out of order was added, or one was removed.
+        ordered = f"\n    if (!m->gaps) {{ uint64_t at = m->len ? (uint64_t)key - (uint64_t)m->keys[0] : 0; return m->len && at < (uint64_t)m->used ? (int64_t)at : -1; }}\n   " if t.key == 'int' else ''
+        note_gap = "if (m->used && (uint64_t)key - (uint64_t)m->keys[0] != (uint64_t)m->used) m->gaps = 1;\n    " if t.key == 'int' else ''
+        s.types.append(f'''typedef struct {{ {k} *keys; {v} *vals; uint8_t *dead; int64_t *slots; int64_t len, used, cap, gaps; }} {n};   /* len live entries of used; 2 * cap slots */
+static inline int64_t *ox_slot_{n}(const {n} *m, {k} key, uint64_t h) {{   /* a slot is the top half of the hash, then entry number + 1 */\n    uint64_t mask = (uint64_t)m->cap * 2 - 1, i = h & mask, s;\n    while ((s = (uint64_t)m->slots[i]) && (s >> 32 != h >> 32 || (m->used != m->len && m->dead[(uint32_t)s - 1]) || !ox_eq_{k}(m->keys[(uint32_t)s - 1], key))) i = (i + 1) & mask;\n    return &m->slots[i];\n}}\nstatic inline int64_t ox_find_{n}(const {n} *m, {k} key) {{{ordered} return m->len ? (int64_t)(uint32_t)*ox_slot_{n}(m, key, ox_hash_{k}(key)) - 1 : -1; }}\nstatic void ox_rebuild_{n}({n} *m, int line) {{   /* drops dead entries, keeping the order, and grows if more than half are live */
     int64_t c = !m->cap ? 8 : m->len > m->cap / 2 ? m->cap * 2 : m->cap, j = 0;
     if ((uint64_t)c > 0x80000000u || (uint64_t)c > SIZE_MAX / 2 / (sizeof *m->keys + sizeof *m->vals + 17)) ox_die("out of memory", line);
     for (int64_t i = 0; i < m->used; i++) if (!m->dead[i]) {{ m->keys[j] = m->keys[i]; m->vals[j] = m->vals[i]; j++; }}
@@ -1010,14 +1014,14 @@ static inline void ox_set_{n}({n} *m, {k} key, {v} val, int line) {{
     if (at >= 0) {{ {keep_v}{drop_v}m->vals[at] = val; return; }}
     if (m->used == m->cap) ox_rebuild_{n}(m, line);
     uint64_t h = ox_hash_{k}(key); int64_t *slot = ox_slot_{n}(m, key, h);
-    {keep_k}{keep_v}m->keys[m->used] = key; m->vals[m->used] = val; *slot = (int64_t)(h >> 32 << 32 | (uint64_t)++m->used); m->len++;
+    {note_gap}{keep_k}{keep_v}m->keys[m->used] = key; m->vals[m->used] = val; *slot = (int64_t)(h >> 32 << 32 | (uint64_t)++m->used); m->len++;
 }}
 static inline void ox_del_{n}({n} *m, {k} key) {{
     int64_t at = ox_find_{n}(m, key);
-    if (at >= 0) {{ {drop_gone}m->dead[at] = 1; m->len--; }}
+    if (at >= 0) {{ {drop_gone}m->dead[at] = 1; m->len--; m->gaps = 1; }}
 }}
 static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); free(m->dead); free(m->slots); }}''')
-        s.done[t], s.sizes[t] = n, 56
+        s.done[t], s.sizes[t] = n, 64
         return n
 
     def owns(s, t):
