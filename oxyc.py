@@ -511,7 +511,8 @@ PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
 BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
 # the only built-in names a program cannot define itself; its own definition of any other one is used instead
 RESERVED = {'push', 'pop', 'print', 'len', 'str', 'int', 'float'}
-UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': []}
+UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': [],
+      'mouse_x': [], 'mouse_y': [], 'key_text': []}
 # enums that come with a built-in call
 STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
        'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
@@ -1423,6 +1424,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.ui = True
             a = [c for c, _ in vals]
             if name == 'running': return s.temp('bool', 'ox_running()', line), 'bool'
+            if name in ('mouse_x', 'mouse_y'): return s.temp('int', f'ox_{name}()', line), 'int'
+            if name == 'key_text': return s.temp('str', 'ox_key_text()', line, True), 'str'
             if name == 'text':
                 t = vals[2][1]
                 if t not in ('str', 'int'): raise Err(line, "text() shows a str or an int")
@@ -2817,28 +2820,42 @@ UI_RUNTIME = r'''
 #error "window(), rect(), text(), show() and running() need Windows"
 #endif
 static HWND ox_win; static HDC ox_dc; static int ox_w, ox_h, ox_alive;
-static int ox_keys[64]; static unsigned ox_in, ox_out;
-static void ox_push(int k) { if (ox_in - ox_out < 64) ox_keys[ox_in++ % 64] = k; }
+static HFONT ox_font; static unsigned ox_high;
+/* each entry: the value key() returns, the character as typed (0 for none), and where a click was */
+typedef struct { int key, ch, x, y; } ox_event;
+static ox_event ox_keys[64], ox_last; static unsigned ox_in, ox_out; static int ox_mx, ox_my;
+static void ox_push(int k, int ch, int x, int y) { if (ox_in - ox_out < 64) ox_keys[ox_in++ % 64] = (ox_event){k, ch, x, y}; }
 static LRESULT CALLBACK ox_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_KEYDOWN) { int k = w == VK_UP ? 1 : w == VK_DOWN ? 2 : w == VK_LEFT ? 3 : w == VK_RIGHT ? 4 : 0; if (k) ox_push(k); }
-    else if (m == WM_CHAR) ox_push(w >= 'A' && w <= 'Z' ? (int)w + 32 : (int)w);
+    if (m == WM_KEYDOWN) { int k = w == VK_UP ? 1 : w == VK_DOWN ? 2 : w == VK_LEFT ? 3 : w == VK_RIGHT ? 4 : 0; if (k) ox_push(k, 0, 0, 0); }
+    else if (m == WM_LBUTTONDOWN) ox_push(5, 0, (short)LOWORD(l), (short)HIWORD(l));
+    else if (m == WM_CHAR) {
+        unsigned c = (unsigned)w;
+        if (c >= 0xD800 && c < 0xDC00) { ox_high = c; return 0; }   /* half of a character beyond U+FFFF */
+        if (c >= 0xDC00 && c < 0xE000) c = 0x10000 + ((ox_high - 0xD800) << 10) + (c - 0xDC00);
+        if (c >= 32 || c == 8 || c == 9 || c == 13 || c == 27) ox_push(c >= 'A' && c <= 'Z' ? (int)c + 32 : (int)c, c >= 32 && c != 127 ? (int)c : 0, 0, 0);
+    }
     else if (m == WM_PAINT) { PAINTSTRUCT p; HDC d = BeginPaint(h, &p); BitBlt(d, 0, 0, ox_w, ox_h, ox_dc, 0, 0, SRCCOPY); EndPaint(h, &p); return 0; }
     else if (m == WM_CLOSE) { ox_alive = 0; ShowWindow(h, SW_HIDE); return 0; }
-    return DefWindowProcA(h, m, w, l);
+    return DefWindowProcW(h, m, w, l);
 }
-static void ox_pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
+static void ox_pump(void) { MSG m; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+static int ox_wide(ox_str s, WCHAR *out, int room) {   /* UTF-8 to the UTF-16 that Windows draws */
+    int n = s.len ? MultiByteToWideChar(CP_UTF8, 0, s.p, s.len > room ? room : (int)s.len, out, room - 1) : 0;
+    out[n] = 0; return n;
+}
 static void ox_window(ox_str name, int64_t w, int64_t h) {
-    char title[256]; snprintf(title, sizeof title, "%.*s", (int)name.len, name.p);
+    WCHAR title[256]; ox_wide(name, title, 256);
     if (ox_win || w < 1 || h < 1 || w > 8192 || h > 8192) ox_die("window() needs one call with a size from 1 to 8192", -0);
     SetProcessDPIAware();
-    WNDCLASSA c = {0}; c.lpfnWndProc = ox_proc; c.hInstance = GetModuleHandleA(0); c.hCursor = LoadCursor(0, IDC_ARROW); c.lpszClassName = "oxygen";
-    RegisterClassA(&c);
+    WNDCLASSW c = {0}; c.lpfnWndProc = ox_proc; c.hInstance = GetModuleHandleW(0); c.hCursor = LoadCursorW(0, (LPCWSTR)IDC_ARROW); c.lpszClassName = L"oxygen";
+    RegisterClassW(&c);
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r = {0, 0, (LONG)w, (LONG)h}; AdjustWindowRect(&r, style, FALSE);
     ox_w = (int)w; ox_h = (int)h;
-    ox_win = CreateWindowA("oxygen", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, c.hInstance, 0);
+    ox_win = CreateWindowW(L"oxygen", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, c.hInstance, 0);
     if (!ox_win) ox_die("cannot open a window", 0);
     HDC d = GetDC(ox_win); ox_dc = CreateCompatibleDC(d); SelectObject(ox_dc, CreateCompatibleBitmap(d, ox_w, ox_h)); ReleaseDC(ox_win, d);
+    ox_font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI"); SelectObject(ox_dc, ox_font);
     ox_alive = 1; ShowWindow(ox_win, SW_SHOW); SetForegroundWindow(ox_win);
 }
 static COLORREF ox_rgb(int64_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
@@ -2849,12 +2866,28 @@ static void ox_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
 }
 static void ox_text_str(int64_t x, int64_t y, ox_str s, int64_t color) {
     if (!ox_dc) return;
-    SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutA(ox_dc, (int)x, (int)y, s.p, (int)s.len);
+    WCHAR wide[2048]; int n = ox_wide(s, wide, 2048);
+    SetBkMode(ox_dc, TRANSPARENT); SetTextColor(ox_dc, ox_rgb(color)); TextOutW(ox_dc, (int)x, (int)y, wide, n);
 }
 static void ox_text_int(int64_t x, int64_t y, int64_t v, int64_t color) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); ox_text_str(x, y, (ox_str){b, (int64_t)strlen(b), 0}, color); }
 static void ox_show(void) { if (!ox_win) return; InvalidateRect(ox_win, 0, FALSE); UpdateWindow(ox_win); ox_pump(); }
 static bool ox_running(void) { ox_pump(); return ox_alive; }
-static int64_t ox_key(void) { ox_pump(); return ox_in == ox_out ? 0 : ox_keys[ox_out++ % 64]; }
+static int64_t ox_key(void) {
+    ox_pump(); ox_last = ox_in == ox_out ? (ox_event){0, 0, 0, 0} : ox_keys[ox_out++ % 64];
+    if (ox_last.key == 5) { ox_mx = ox_last.x; ox_my = ox_last.y; }
+    return ox_last.key;
+}
+static int64_t ox_mouse_x(void) { return ox_mx; }   /* where the last click that key() returned was */
+static int64_t ox_mouse_y(void) { return ox_my; }
+static ox_str ox_key_text(void) {   /* the character the last key() read, as typed, in UTF-8 */
+    unsigned c = (unsigned)ox_last.ch; char b[4]; int n = 0;
+    if (!c) return (ox_str){"", 0, 0};
+    if (c < 0x80) b[n++] = (char)c;
+    else if (c < 0x800) { b[n++] = (char)(0xC0 | c >> 6); b[n++] = (char)(0x80 | (c & 63)); }
+    else if (c < 0x10000) { b[n++] = (char)(0xE0 | c >> 12); b[n++] = (char)(0x80 | (c >> 6 & 63)); b[n++] = (char)(0x80 | (c & 63)); }
+    else { b[n++] = (char)(0xF0 | c >> 18); b[n++] = (char)(0x80 | (c >> 12 & 63)); b[n++] = (char)(0x80 | (c >> 6 & 63)); b[n++] = (char)(0x80 | (c & 63)); }
+    return ox_heap(b, n);
+}
 static void ox_sleep(int64_t ms) { fflush(stdout); ox_pump(); if (ms > 0) Sleep((DWORD)ms); ox_pump(); }
 '''
 
@@ -2903,7 +2936,7 @@ def main():
         opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
-        libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' else ['-lm']
+        libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']
         base = [*find_cc(), '-std=c11', *opt, cfile, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
         r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
