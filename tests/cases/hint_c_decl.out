@@ -1,0 +1,4 @@
+tests/cases/hint_c_decl.og:1:13: error: this expression does nothing: a type goes after the name: write  let x = ...  or  var
+    fn main() { int x = 5 }
+                ^
+exit 1

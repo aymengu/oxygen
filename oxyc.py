@@ -47,6 +47,8 @@ def lex(src, start=1, at=None):
             hint = {'!': "write 'not', not '!'",
                     "'": 'strings use double quotes', '#': 'comments start with //',
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
+            if c == '!' and out and out[-1][1] in ('println', 'print', 'format', 'vec', 'panic', 'assert'):
+                hint = 'there are no macros, so no \'!\': use print(...), f"...", [a, b] or assert(cond, message)'
             raise Err(here(), f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
         k, v = m.lastgroup, m.group()
         if k == 'nl':
@@ -201,6 +203,9 @@ class Parser:
             if v == '=' and s.peek() in ('[', '<'): hint = ': a list type is written [int]'
             if v == ')' and s.peek() == ',': hint = ': there are no tuples; use a struct'
             if v in (',', ')') and s.peek() == 'if': hint = ': to choose a value write  if x > 0 { 1 } else { 2 }'
+            if s.peek() == '=' and s.t[s.i+1][1] == '>': hint = ": there is no '=>'; write  fn(x: int) -> int { return x * 2 }"
+            if v == '{' and s.peek() == ':': hint = ": a block is written with { }, not ':'"
+            if v == ':' and s.peek() in (',', ')'): hint = ': give it a type, as in  a: int'
             if s.peek() == '?': hint = ": there is no '?'; write  if x > 0 { 1 } else { 2 }"
             if s.peek() == 'as' and v != 'as': hint = ": there is no 'as': write float(x) or int(x)"
             raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
@@ -211,6 +216,8 @@ class Parser:
             if twice[1:] == ['+', '+']: hint = ": there is no '++'; write x += 1"
             if twice[:2] == ['-', '-']: hint = ": there is no '--'; write x -= 1"
             if twice[1:] == ['*', '*']: hint = ": there is no '**'; write pow(a, b)"
+            if s.peek() == '|': hint = ": there is no '|x|'; write  fn(x: int) -> int { return x * 2 }"
+            if s.peek() == 'let' and s.t[s.i-1][1] == 'if': hint = ": there is no 'if let'; use match"
             raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
     def habit(s, word):
@@ -221,6 +228,8 @@ class Parser:
         if word == 'print' and s.kind() in ('str', 'fstr', 'int', 'float', 'name'): return ': print needs brackets, as in print("hi")'
         hint = {'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
                 'switch': "there is no 'switch': use match", 'try': "there are no exceptions: put 'try' before a call that returns a Result, or use match"}.get(word)
+        if word in ('int', 'float', 'str', 'bool', 'string', 'char', 'double', 'auto') and s.kind() == 'name':
+            hint = f"a type goes after the name: write  let {s.peek()} = ...  or  var"
         return f": {hint}" if hint else ''
     def range_dots(s):
         s.need('..')
@@ -2240,6 +2249,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c, t = vals[0]; s.want(t, 'str', line, f"{name}()")
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
+        if name == 'last': raise Err(line, "unknown function 'last': write xs[len(xs) - 1]")
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*(n for n in s.fns if '$' not in n), *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS | set(HELPERS))]))

@@ -1,0 +1,4 @@
+tests/cases/hint_colon.og:1:26: error: expected '{', found ':': a block is written with { }, not ':'
+    fn main() { for i in 0..3: print(i) }
+                             ^
+exit 1

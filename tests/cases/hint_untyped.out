@@ -1,0 +1,4 @@
+tests/cases/hint_untyped.og:1:9: error: expected ':', found ',': give it a type, as in  a: int
+    fn add(a, b) { return a + b }
+            ^
+exit 1

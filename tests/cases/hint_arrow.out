@@ -1,0 +1,4 @@
+tests/cases/hint_arrow.og:1:29: error: expected ',', found '=': there is no '=>'; write  fn(x: int) -> int { return x * 2 }
+    fn main() { print([1].map(x => x)) }
+                                ^
+exit 1

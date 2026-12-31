@@ -1,0 +1,4 @@
+tests/cases/hint_if_let.og:1:16: error: expected a name, found 'let': there is no 'if let'; use match
+    fn main() { if let Some(x) = Some(1) { print(x) } }
+                   ^
+exit 1

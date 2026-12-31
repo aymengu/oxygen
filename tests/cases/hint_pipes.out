@@ -1,0 +1,4 @@
+tests/cases/hint_pipes.og:1:27: error: expected a name, found '|': there is no '|x|'; write  fn(x: int) -> int { return x * 2 }
+    fn main() { print([1].map(|x| x)) }
+                              ^
+exit 1
