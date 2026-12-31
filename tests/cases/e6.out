@@ -1,3 +1,4 @@
-tests/cases/e6.og:2: error: [int; 200000] is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]
+tests/cases/e6.og:2:13: error: [int; 200000] is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]
     var a = [0; 200000]
+            ^
 exit 1

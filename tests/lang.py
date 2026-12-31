@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lists and 'var' parameters in the native compiler, run under memory sanitizers."""
-import os, subprocess, sys, tempfile
+import re, os, subprocess, sys, tempfile
 
 GOOD = ('''
 struct P { x: int
@@ -730,6 +730,6 @@ with tempfile.TemporaryDirectory() as d:
         if (r.returncode, r.stdout) != (0, want): failed += 1; print("FAIL args", given, r.returncode, r.stdout, r.stderr[:800])
     for src, message, code in BAD:
         r = run(src, d)
-        if r.returncode != code or message not in r.stderr: failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
+        if r.returncode != code or message not in re.sub(r'(\.og:\d+):\d+:', r'\1:', r.stderr): failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
 print(f"{len(BAD) + 23 - failed} of {len(BAD) + 23} language tests passed")
 sys.exit(bool(failed))

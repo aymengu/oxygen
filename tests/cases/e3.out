@@ -1,3 +1,4 @@
-tests/cases/e3.og:2: error: parallel loop cannot change outer variable 'o' (only 'sum' variables, with +=)
+tests/cases/e3.og:2:27: error: parallel loop cannot change outer variable 'o' (only 'sum' variables, with +=)
     parallel for i in 0..3 { o = i } }
+                             ^
 exit 1
