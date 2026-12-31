@@ -1,0 +1,39 @@
+// functions passed to functions
+struct P { name: str, age: int }
+
+fn double(x: int) -> int { return x * 2 }
+fn square(x: int) -> int { return x * x }
+fn older(a: P, b: P) -> bool { return a.age > b.age }
+fn shout(s: str) -> str { return s.upper() + "!" }
+fn show(x: int) { print("got", x) }
+fn total(xs: [int]) -> int { return sum(xs) }
+fn evens(n: int) -> [int] {
+    var out: [int] = []
+    for i in 0..n { out.push(i * 2) }
+    return out
+}
+
+fn map_all(xs: [int], f: fn(int) -> int) -> [int] {
+    var out: [int] = []
+    for x in xs { out.push(f(x)) }
+    return out
+}
+fn best(ps: [P], wins: fn(P, P) -> bool) -> str {
+    var at = 0
+    for i in 1..len(ps) { if wins(ps[i], ps[at]) { at = i } }
+    return ps[at].name
+}
+fn twice(f: fn(str) -> str, s: str) -> str { return f(f(s)) }
+fn each(xs: [int], f: fn(int)) { for x in xs { f(x) } }
+fn pass_on(xs: [int], g: fn(int) -> int) -> [int] { return map_all(xs, g) }
+fn use(f: fn([int]) -> int) -> int { return f([1, 2, 3]) }
+fn build(f: fn(int) -> [int]) -> int { let xs = f(4); return len(xs) + xs[3] }
+
+fn main() {
+    print(map_all([1, 2, 3], double))
+    print([4, 5].pass_on(square))
+    print(best([P("ann", 31), P("bo", 44), P("cy", 20)], older))
+    print(twice(shout, "hi" + " there"))
+    each([7, 8], show)
+    print(use(total), build(evens))
+}
