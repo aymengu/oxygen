@@ -673,7 +673,7 @@ BAD = [  # source, expected message, exit code
     ('fn f(var a: [int]) { }\nfn main() { var a: [int] = [1]\nfor x in a { f(a) } }', "cannot change while 'for'", 1),
     ('fn main() { for x in [1] { x = 2 } }', "cannot change", 1),
     ('struct B { v: [int] }\nfn main() { var a: [B] = [B([1])]\nfor b in a { let c = b } }', "cannot be copied", 1),
-    ('fn main() { print(%s) }' % "+".join(["1"] * 5000), "nested too deeply", 1),
+    ('fn main() { print(%s) }' % "+".join(["1"] * 100000), "nested too deeply", 1),
     ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
     ('enum E { A([int; 2]) }\nfn main() { }', 'can only hold', 1),
     ('enum E { A([int]), B }\nfn main() { let a = B\n let b = a }', 'cannot be copied', 1),

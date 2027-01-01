@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
-import math
+import math, threading
 import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 import oxypkg
 
@@ -1677,7 +1677,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def fill(s, t, l, e, line):
         """Puts the items of [a, b, c] or [x; n] into the empty list l."""
         if e[0] == 'array':
-            for i, x in enumerate(e[2]): s.put(t, l, x, e[2][i+1:])
+            items = e[2]
+            # Numbers written in a long list are copied from a table: one push each is very slow to compile.
+            if len(items) >= 16 and t[1] in ('int', 'float') and all(x[0] == t[1] for x in items):
+                s.n += 1; k = f"k{s.n}"
+                values = ", ".join(s.expr(x)[0] for x in items)
+                s.emit(f"static const {s.ctype(t[1], line)} {k}[] = {{{values}}};")
+                s.emit(f"{l}.data = ox_list_alloc({len(items)}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {len(items)};")
+                s.emit(f"memcpy({l}.data, {k}, sizeof {k});")
+                return
+            # only a named value can be changed by a later item; slicing for every item would be quadratic
+            for i, x in enumerate(items): s.put(t, l, x, () if root_name(x) is None else items[i+1:])
             return
         _, _, item, count = e
         if isinstance(count, int): count = ('int', line, count)
@@ -4213,18 +4223,25 @@ def called(node, pure=lambda node: False):
     if isinstance(node, (tuple, list)):
         for x in node: yield from called(x, pure)
 
-def holds_function(node, prefix, fns):
-    """True if the code keeps one of the program's functions in a variable:  let op = double"""
-    if isinstance(node, tuple) and len(node) == 6 and node[0] == 'let' and isinstance(node[5], tuple) and node[5][:1] == ('var',):
-        if prefix + node[5][2] in fns: return True
-    return isinstance(node, (tuple, list)) and any(holds_function(x, prefix, fns) for x in node)
+def nodes(tree):
+    """Every tuple and list in tree, parents first. A loop, so a very long expression cannot overflow Python's C stack."""
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (tuple, list)):
+            yield node
+            todo.extend(reversed(node))
 
-def reads(node, fields):
+def holds_function(body, prefix, fns):
+    """True if the code keeps one of the program's functions in a variable:  let op = double"""
+    return any(isinstance(n, tuple) and len(n) == 6 and n[0] == 'let' and isinstance(n[5], tuple) and n[5][:1] == ('var',)
+               and prefix + n[5][2] in fns for n in nodes(body))
+
+def reads(body, fields):
     """True if the code reads a field with one of these names."""
     if not fields: return False
-    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'field' and node[3] in fields: return True
-    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'call' and isinstance(node[2], Method) and node[2].rsplit('.', 1)[-1] in fields: return True
-    return isinstance(node, (tuple, list)) and any(reads(x, fields) for x in node)
+    return any(isinstance(n, tuple) and len(n) == 4 and (n[0] == 'field' and n[3] in fields
+               or n[0] == 'call' and isinstance(n[2], Method) and n[2].rsplit('.', 1)[-1] in fields) for n in nodes(body))
 
 def serial_functions(fns, fn_fields, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
@@ -4952,6 +4969,26 @@ def find_cc():
     if shutil.which('zig'): return ['zig', 'cc']
     sys.exit("oxy: no C compiler found. Install clang, gcc or zig (or set OXY_CC).")
 
+def deep(work):
+    """Runs work() with room to recurse: long 'else if' chains and long expressions nest one level per part."""
+    done = []
+    def run():
+        try: done.append((True, work()))
+        except BaseException as x: done.append((False, x))
+    limit = sys.getrecursionlimit()
+    try:
+        old = threading.stack_size(512 << 20)   # reserved, and only used as far as needed
+        sys.setrecursionlimit(100000)
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        threading.stack_size(old)
+    except (ValueError, RuntimeError, MemoryError): run()   # no big stack on this system
+    else: thread.join()
+    finally: sys.setrecursionlimit(max(limit, sys.getrecursionlimit()) if not done else limit)
+    ok, value = done[0]
+    if ok: return value
+    raise value
+
 CACHE_SIZE = 50   # programs kept by  oxy run
 
 def cache_folder():
@@ -5001,11 +5038,13 @@ def main():
         sys.exit(fmt(paths, '--check' in a))
     if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug]\n       oxy run file.og [--native] [--quick] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
     cmd, path = a[0], a[1]
+    quick = False
     rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
     while rest:
         if rest[0] == '--native': native = True; rest = rest[1:]
+        elif rest[0] == '--quick' and cmd in ('run', 'build', 'test'): quick = True; rest = rest[1:]
         elif rest[0] == '--debug' and cmd in ('build', 'c'): debug = True; rest = rest[1:]
         elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
         else: break
@@ -5013,13 +5052,14 @@ def main():
     if rest and cmd != 'run': sys.exit(f"oxy: unexpected argument '{rest[0]}'")
     if not path.endswith('.og'): sys.exit("oxy: source files end in .og")
     files = []
-    try:
-        program = load(path, files)
-        gen = Gen(*program)
+    def translate():
+        gen = Gen(*load(path, files))
         gen.folder = os.path.dirname(path) or '.'
         gen.debug = files if debug else None
         gen.checking = cmd == 'check'   # a module has no main() and can still be checked
-        code = gen.program(cmd == 'test')
+        return gen, gen.program(cmd == 'test')
+    try:
+        gen, code = deep(translate)
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
     except (OSError, oxypkg.Fail) as x: sys.exit(f"oxy: {x}")
@@ -5051,7 +5091,11 @@ def main():
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
         opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
-        if debug: opt = ['-g', '-O0', *(['-fno-sanitize=undefined'] if 'zig' in find_cc() else [])]   # zig checks C undefined behaviour at -O0
+        if quick: opt = ['-O0']   # builds several times sooner; the program runs slower
+        if debug: opt = ['-g', '-O0']
+        if (debug or quick) and 'zig' in find_cc(): opt.append('-fno-sanitize=undefined')   # zig checks C undefined behaviour at -O0
+        cc = os.path.basename(find_cc()[0])
+        if 'clang' in cc or 'zig' in find_cc(): opt.append('-fbracket-depth=100000')   # clang stops at 256 nested blocks
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']
