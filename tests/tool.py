@@ -39,6 +39,7 @@ check("empty map typed by its use", "run", "fn main() { var m = {}\n for w in \"
 check("empty set typed by add", "run", "fn main() { var s = {}; for c in \"aab\" { s.add(c) }; print(s) }\n", 0, "{\"a\", \"b\"}")
 check("empty map with no use", "check", "fn main() { var m = {}; print(m) }\n", 1, "only starts a new map with a type")
 check("no C compiler warnings on the screen", "run", "fn main() { let a: Option[int] = None; print(a == a) }\n", 0, "true")
+check("negative index hint", "check", "fn main() { let xs = [1]; print(xs[-1]) }\n", 1, "len(xs) - 1")
 check("env", "run", "fn main() { print(env(\"OXY_DEMO\") + \"|\" + env(\"OXY_UNSET\") + \"|\") }\n", 0, "hi there||")
 check("env kept in a list", "run", "fn main() { var xs: [str] = []; for i in 0..3 { xs.push(env(\"OXY_DEMO\")) }; print(xs) }\n", 0, "[\"hi there\", \"hi there\", \"hi there\"]")
 check("env name from a slice", "run", "fn main() { let s = \"OXY_DEMOxx\"; print(env(s[0..8])) }\n", 0, "hi there")

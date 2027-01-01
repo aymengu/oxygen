@@ -1275,6 +1275,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if base[0] == 'index' and n is not None and s.changed_by(e[3], n):
             raise Err(e[1], f"'{n}' is changed by this index while one of its elements is in use")
 
+    def not_negative(s, i, line):
+        """xs[-1], as written in Python, would only panic when run: say so now. Not for map keys."""
+        if i[0] == 'neg' and i[2][0] == 'int' and int(i[2][2]) or i[0] == 'int' and int(i[2]) < 0:
+            raise Err(line, "an index cannot be negative: the last item is  xs[len(xs) - 1]")
+
     def value(s, e, later, hint=None):
         """Like expr, but the result stays as it was even if a later expression changes the variable."""
         c, t = s.expr(e, hint)
@@ -1508,7 +1513,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if look and not (isinstance(ta.val, str) and ta.val in PRIM): return f"{a}.vals[{at}]", ta.val
                 return s.temp(ta.val, f"{a}.vals[{at}]", line), ta.val
             if not isinstance(ta, tuple) and ta != 'str': raise Err(line, f"cannot index {tname(ta)}")
-            s.check_index(e)
+            s.check_index(e); s.not_negative(e[3], line)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
             if ta == 'str': return s.temp('int', f"(unsigned char){a}.p[ox_idx({i}, {a}.len, {line})]", line), 'int'
             data, count = (f"{a}.data", f"{a}.len") if is_list(ta) else (f"{a}.v", ta[2])
@@ -2613,7 +2618,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 at = s.map_at(a, ta, e, line)
                 return f"{a}.vals[{at}]", ta.val
             if not isinstance(ta, tuple): raise Err(line, f"cannot index {tname(ta)}")
-            s.check_index(e)
+            s.check_index(e); s.not_negative(e[3], line)
             i, ti = s.expr(e[3]); s.want(ti, 'int', line, "index")
             if is_list(ta):
                 j = s.temp('int', f"ox_idx({i}, {a}.len, {line})", line)
