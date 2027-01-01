@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
 import bisect, math, threading
-import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
+import difflib, gc, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 import oxypkg
 
 class Err(Exception):
@@ -59,27 +59,31 @@ SPAN = 1_000_000   # a line is file number * SPAN + line in that file; file 0 is
 class Pos(int):
     """A line number that also remembers the column, so an error can point at the spot. It counts as the line."""
     def __new__(cls, line, col):
-        p = super().__new__(cls, line); p.col = col
+        p = int.__new__(cls, line); p.col = col   # one per token, so no super()
         return p
 
 def lex(src, start=1, at=None):
     """at: the position to give every token, for the code inside {} in an f-string."""
     out, pos, line, depth = [], 0, start, []
-    def here(): return at if at is not None else Pos(line, pos - src.rfind('\n', 0, pos))
+    first = 0   # where this line starts; searching back for it at every token is slow on long lines
+    match, end_of_src = TOKEN.match, len(src)
+    def here(): return at if at is not None else Pos(line, pos - first + 1)
     def newline():
         if (not depth or depth[-1] == '{') and out and out[-1][1] not in CONTINUES and out[-1][0] != 'nl':
             out.append(('nl', '\n', here()))
-    while pos < len(src):
-        if src.startswith('/*', pos):
+    while pos < end_of_src:
+        c = src[pos]
+        if c == '/' and src.startswith('/*', pos):
             end = src.find('*/', pos + 2)
             if end < 0: raise Err(here(), "the comment is not closed: add */")
             rows = src.count('\n', pos, end)
-            if rows: newline()
+            if rows:
+                newline()
+                first = src.rfind('\n', pos, end) + 1
             pos, line = end + 2, line + rows
             continue
-        m = token(src, pos)
+        m = token(src, pos) if c == 'f' else match(src, pos)
         if not m:
-            c = src[pos]
             hint = {'!': "write 'not', not '!'",
                     "'": "strings use double quotes; '...' is one ASCII character", '#': 'comments start with //', '?': "there is no '?': write  if x > 0 { 1 } else { 2 }",
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
@@ -88,16 +92,17 @@ def lex(src, start=1, at=None):
             raise Err(here(), f"unexpected character {c!r}" + (f": {hint}" if hint else ""))
         k, v = m.lastgroup, m.group()
         if k == 'nl':
-            newline(); line += 1; pos = m.end()
+            newline(); line += 1; pos = first = m.end()
             continue
         where, pos = here(), m.end()
         if k == 'char':   # 'a' is the byte number of that character, the same value as s[i]
             c = v[1:-1]
             k, v = 'int', str(ord({'n': '\n', 't': '\t', 'r': '\r'}.get(c[1:], c[-1]) if c[0] == '\\' else c))
         if k == 'ws':
+            if '//' not in v: continue
             if (re.fullmatch(r'[ \t\r]*//[ \t]*\d+[ \t\r]*', v) and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']'))):
                 raise Err(where, "'//' starts a comment; to divide ints write  a / b, or add words if this is a comment")
-            if '//' in v and depth and depth[-1] in ('(', '[') and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']')):
+            if depth and depth[-1] in ('(', '[') and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']')):
                 rest = v.split('//', 1)[1]
                 after = re.sub(r'(?:\s|//[^\n]*|/\*.*?\*/)+', ' ', src[pos:pos + 500], flags=re.S).lstrip()
                 if (rest.count(')') + rest.count(']') > rest.count('(') + rest.count('[')
@@ -518,6 +523,7 @@ class Parser:
             if n is None: raise Err(s.line(), "array size must be a number or an int constant defined above")
             s.need(']')
             return ('arr', e, n)
+        if s.peek() == '(': raise Err(s.line(), "there are no tuple types: declare a struct, such as  struct Pair { a: int, b: str }")
         n = s.name()
         if n in s.imports and s.eat('.'): n += '.' + s.name()   # a struct of an imported file
         if s.peek() == '[' and s.t[s.i+1][1] != ']':   # int[] is left for the message about [int]
@@ -5395,6 +5401,9 @@ def main():
     if a[:1] in (['lsp'], ['lsp-check']):
         import oxylsp
         return oxylsp.serve() if a[0] == 'lsp' else oxylsp.check_stdin()
+    # One short run that builds millions of small objects and no cycles worth freeing: the collector only costs time.
+    # The language server above stays running, so it keeps it.
+    gc.disable()
     if a[:1] == ['fmt']:
         paths = [x for x in a[1:] if x != '--check']
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
