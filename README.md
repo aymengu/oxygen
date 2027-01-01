@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. A second round let built-ins be passed as functions (`words.map(int)`), typed more empty maps and added hints for more habits from other languages. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)), and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. A second round let built-ins be passed as functions (`words.map(int)`), typed more empty maps and added hints for more habits from other languages. `let item = items[0]` now works for items that hold lists, without copying. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)),. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
 
@@ -239,6 +239,14 @@ Name a C type to hold objects that a library hands out:
     fclose(f)
 
 A handle can be copied, compared, and stored in structs and lists. It cannot be printed. Passing a NULL handle to a C function is a panic. Oxygen does not close or free handles, and does not notice when one is used after closing: that is up to the program. Functions that return a result through a pointer argument, such as `sqlite3_open`, cannot be declared yet.
+
+## Naming a part of a value
+    let item = items[0]          // nothing is copied
+    let tags = item.tags
+    print(item.name, len(tags))
+    items.push(other)            // fine: 'item' and 'tags' are not used again
+
+A `let` may name an item or a field that holds a list, map or set. The name is read-only and reads the value where it is. Until the last line that uses the name, the variable it is part of cannot change, and the compiler says so. A `var` cannot name a part, and the name cannot be returned or stored: use `copy()` for a value of your own. A borrow declared outside a loop and used inside it lasts for the whole loop.
 
 ## Swapping and slicing
     a, b = b, a                    // swap

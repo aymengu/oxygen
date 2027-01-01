@@ -82,7 +82,7 @@ fn main() {
 0:9 1:1 2:16 3:1 
 ```
 
-Lists are not copied by `=`. Write `let b = copy(a)` when you want a second one.
+Lists are not copied by `=`. Write `let b = copy(a)` when you want a second one. `let row = grid[0]` names a list inside another without copying it; `grid` cannot change while `row` is still used.
 
 ## 5. Text and maps
 
