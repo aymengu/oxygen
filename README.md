@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: a program can now be split into folders (`import "core/board"`), and imported files can declare generic enums; before, both were errors. Acting as a new user with habits from Python, Rust and C++, most mistakes already got an error that says what to write; list comprehensions, `substring`, `dict()`, `lambda` and `def` now do too. A generated project of 51 files and 6,000 lines checked in 0.6 s, built with `--quick` in 2.6 s and optimised in 11 s on a one-core VM.
+What changed last: a program can now be split into folders (`import "core/board"`), and imported files can declare generic enums; before, both were errors. Acting as a new user with habits from Python, Rust and C++, most mistakes already got an error that says what to write; list comprehensions, `substring`, `dict()`, `lambda` and `def` now do too. A generated project of 51 files and 6,000 lines checked in 0.6 s, built with `--quick` in 2.6 s and optimised in 11 s on a one-core VM. Long tables of strs, structs or map pairs written in the code now build about 25 to 50 times faster. At run time, a program holding a million records and a million-key map ran in 0.64 s using 391 MB.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -75,7 +75,7 @@ Checked 2027-01-01 on a one-core cloud VM with gcc 13.3, using a generated progr
 | `oxy run` (optimised) | about 25 s |
 | `oxy run --quick` | about 6 s |
 
-Almost all of the build time is the C compiler, because the whole program becomes one C file ([plan](../../issues/194)). Use `check` while editing and `--quick` while trying things out. An `else if` chain of 3,000 branches and a sum of 5,000 parts work; much longer ones are rejected as nested too deeply. A long list of numbers written in the code is fast to build; a long list of other values is not yet.
+Almost all of the build time is the C compiler, because the whole program becomes one C file ([plan](../../issues/194)). Use `check` while editing and `--quick` while trying things out. An `else if` chain of 3,000 branches and a sum of 5,000 parts work; much longer ones are rejected as nested too deeply. Long tables written in the code are fast to build when every item is a literal: numbers, bools, strs, structs made only of those, and map pairs. With 5,000 items, build and run took 0.22 s for strs (before: 11 s), 0.38 s for structs (17 s) and 0.35 s for a map (9 s). A table that holds variables, calls or lists is still slow to build.
 
 ## Example programs
     python oxy build examples/fuzzy.og      # then:  ./fuzzy [folder]     type to filter, Enter picks, Esc quits
