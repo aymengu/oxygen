@@ -95,7 +95,7 @@ Almost all of the build time is the C compiler, because the whole program become
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
 - A whole number written where a float is expected is a float: `let x: float = 1`, `p.x += 1`, `x > 0`, `sqrt(16)`. This is only for numbers written in the code; an int variable needs `float(x)`, and `1 / 2` on its own is still int division
-- `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
+- `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for var x in xs` to change the items ([below](#changing-items-in-a-loop)), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
 - `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
@@ -286,6 +286,13 @@ A handle can be copied, compared, and stored in structs and lists. It cannot be 
 
 A `let` may name an item or a field that holds a list, map or set. The name is read-only and reads the value where it is. Until the last line that uses the name, the variable it is part of cannot change, and the compiler says so. A `var` cannot name a part, and the name cannot be returned or stored: use `copy()` for a value of your own. A borrow declared outside a loop and used inside it lasts for the whole loop.
 
+## Changing items in a loop
+    for var p in players { p.score += 1 }
+    for i, var x in xs { x = x * 10 + i }
+    for var row in grid { for var v in row { v *= 2 } }
+
+With `var`, `x` is the item itself, in the list or array, so nothing is copied. The list must be in a `var` (or a `var` parameter), and its name, or the name of the struct that holds it, cannot appear anywhere inside the loop: `x` is changing it. So `push` cannot move the items under the loop. To read other items, or to add and remove, loop over positions with `for i in 0..len(xs)`. A str, map or set cannot be looped over with `var`.
+
 ## Swapping and slicing
     a, b = b, a                    // swap
     xs[i], xs[j] = xs[j], xs[i]
@@ -470,7 +477,7 @@ For now all packages share one set of names: two files called `util.og`, in your
 
 A variant is written by its name alone (`Empty`), or with its enum in front (`Shape.Empty`, `Shape.Circle(1.0)`), both to build it and in a `match` arm. The second form is for enums declared in the same file; for an imported file write `file.Empty`.
 
-`match` must list every variant exactly once, or end with an `else` arm for the ones not listed:
+`match` must list every variant exactly once, or end with an `else` arm for the ones not listed. Several variants can share an arm, by name only (`Block, Barrier { hit() }`):
 
     match s {
         Empty { return true }

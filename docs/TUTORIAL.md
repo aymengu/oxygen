@@ -106,6 +106,8 @@ fn main() {
 0:9 1:1 2:16 3:1 
 ```
 
+To change the items where they are, write `for var x in xs { x *= 2 }`. Inside that loop only `x` names the list.
+
 Lists are not copied by `=`. Write `let b = copy(a)` when you want a second one. `let row = grid[0]` names a list inside another without copying it; `grid` cannot change while `row` is still used.
 
 ## 5. Text and maps

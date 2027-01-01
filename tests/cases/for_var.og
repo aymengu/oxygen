@@ -1,0 +1,37 @@
+struct P { x: int, name: str, tags: [str] }
+struct B { ps: [P] }
+enum C { Red, Green, Blue, Num(int) }
+fn bump(var n: int) { n += 1 }
+fn warm(c: C) -> bool {
+    match c {
+        Red, Green { return true }
+        Blue, Num { return false }
+    }
+}
+fn main() {
+    var ps = [P(1, "a", []), P(3, "b", [])]
+    for var p in ps { p.x += 10; p.tags.push("t" + str(p.x)); p.name += "!" }
+    print(ps)
+    var xs = [1, 2, 3]
+    for i, var x in xs { x = x * 10 + i }
+    for var x in xs { bump(x) }
+    print(xs)
+    var grid = [[1], [2, 3]]
+    for var row in grid { row.push(9); for var v in row { v *= 2 } }
+    for var row in grid { row = [len(row)] }
+    print(grid)
+    var words = ["a" + "b", "c" + "d"]
+    for var w in words { w = w + w; w += "?" }
+    print(words)
+    var b = B([P(0, "z", [])])
+    for var p in b.ps { p = P(5, "new", ["q" + "r"]) }
+    print(b.ps)
+    var k = 0
+    var g2 = [[1, 2], [3]]
+    for var v in g2[k] { k = 1; v += 100 }
+    print(g2, k)
+    var fixed = [[0; 3]; 2]
+    for var row in fixed { for var v in row { v = 7 } }
+    print(fixed, warm(Red), warm(Num(3)))
+    match 2 { 1, 2 { print("low") } else { print("high") } }
+}

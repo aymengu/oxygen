@@ -1,0 +1,4 @@
+tests/cases/match_bar.og:3:17: error: '|' here is bit-or, not 'either': list the values with commas, as in  1, 2 { ... }
+    match 3 { 1 | 2 { print("one or two") } else { print("other") } }
+                ^
+exit 1

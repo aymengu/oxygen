@@ -730,7 +730,7 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn f(s: S) { push(s.a, 1) }\nfn main() { }', 'cannot change', 1),
     ('struct S { a: [int] }\nfn g(var s: S) -> int { return 1 }\nfn f(s: S, n: int) {}\nfn main() { var s = S([1])\n f(s, g(s)) }', 'cannot be copied', 1),
     ('fn main() { let x = [] }', 'needs a type', 1),
-    ('struct V { x: int }\nfn main() { var vs = [V(1)]\n for v in vs { v.x += 1 } }', 'loop over positions and change vs[i]', 1),
+    ('struct V { x: int }\nfn main() { var vs = [V(1)]\n for v in vs { v.x += 1 } }', 'write  for var v in vs', 1),
     ('fn main() { let t = "abc"\n print(t[0] == "a") }', 'for one character write s[i..i+1]', 1),
     ('fn main() { var t = 0.5\n for i in 0..3 { t += i } }', 'write float(x) around the int', 1),
     ('fn main() { var xs = []\n for i in 0..3 { xs.push(i)\n xs.push("a") } }', 'int', 1),

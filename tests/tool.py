@@ -45,7 +45,10 @@ check("built-ins passed as functions", "run", "fn main() { print(\"1 2\".split(\
 check("sort_by a built-in", "run", "fn main() { var w = [\"ccc\", \"a\"]; w.sort_by(len); print(w) }\n", 0, "[\"a\", \"ccc\"]")
 check("grouping into an untyped map", "run", "fn main() { var g = {}\n for w in [\"ab\", \"cd\", \"ae\"] { let k = w[0..1]\n if k not in g { g[k] = [] }\n g[k].push(w) }\n print(g) }\n", 0, "{\"a\": [\"ab\", \"ae\"], \"c\": [\"cd\"]}")
 check("untyped map of written lists", "run", "fn main() { var g = {}; g[\"x\"] = [1]; print(g) }\n", 0, "{\"x\": [1]}")
-check("hint for a var in for", "check", "fn main() { for var x in [1] {} }\n", 1, "without 'var'")
+check("hint for a let in for", "check", "fn main() { for let x in [1] {} }\n", 1, "without 'let'")
+check("for var needs a variable", "check", "fn main() { for var x in [1] {} }\n", 1, "changes the items of a variable")
+check("several variants need no brackets", "check", "enum E { A(int), B }\nfn main() { match B { A, B {} } }\nfn f(e: E) { match e { A(x), B {} } }\n", 1, "lists only their names")
+check("or between variants", "check", "enum E { A, B }\nfn main() { match B { A or B {} } }\n", 1, "with commas")
 check("hint for sep=", "check", "fn main() { print(1, sep=\"\") }\n", 1, "use write()")
 check("hint for splitting a list into names", "check", "fn main() { let a, b = \"x y\".split(\" \") }\n", 1, "parts[0]")
 check("hint for reversing a str", "check", "fn main() { let s = \"ab\"; print(s.reverse()) }\n", 1, "reversed(chars(s))")
@@ -81,4 +84,12 @@ if sys.platform.startswith("linux") and shutil.which("gcc"):
         env.pop("OXY_CC", None)
         check("gcc takes over from a clang without OpenMP", "run", "fn main() { var a = 0\n parallel for i in 0..10 sum a { a += i }\n print(a) }\n", 0, "45", without="OpenMP not available")
         env.clear(); env.update(old)
+# our options may stand before the file, and what follows it still reaches the program
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "t.og")
+    with open(path, "w") as f: f.write("fn main() { print(args()) }\n")
+    r = subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", "--quick", path, "a", "--native"], capture_output=True, text=True, env=env)
+    ok = (r.returncode, r.stdout) == (0, '["a", "--native"]\n')
+    print("PASS" if ok else "FAIL", "option before the file")
+    if not ok: print(r.stdout + r.stderr); failed += 1
 sys.exit(1 if failed else 0)
