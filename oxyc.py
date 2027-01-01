@@ -3908,7 +3908,7 @@ static inline int64_t ox_char_len(ox_str s, int64_t i) {
     while (n < want && i + n < s.len && ((unsigned char)s.p[i + n] & 0xC0) == 0x80) n++;
     return n;
 }
-static _Noreturn void ox_die(const char *m, int l) { fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
+static _Noreturn void ox_die(const char *m, int l) { static int dying; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) {} fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
 static _Noreturn void ox_assert_fail(ox_str why, int l) {
     char m[512]; int n = why.len > 400 ? 400 : (int)why.len;
     snprintf(m, sizeof m, "assertion failed%s%.*s", n ? ": " : "", n, why.p);
