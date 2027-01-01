@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Plays examples/snake.og in a real pseudo-terminal: steers to the food, then quits or crashes."""
-import os, pty, re, select, signal, sys, time
+import os, pty, re, select, signal, sys, tempfile, time
 
 def screen_of(text):
     frame = text.split("\x1b[H")[-1].replace("\r", "").split("\n")
@@ -51,7 +51,13 @@ def play(cmd, goal, ending, seed=12345):
 
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    cmd = [sys.executable, os.path.join(here, "..", "oxy"), "run", os.path.join(here, "..", "examples", "snake.og")]
+    with open(os.path.join(here, "..", "examples", "snake.og"), encoding="utf-8") as f: game = f.read()
+    # A slower game: a busy CI machine can keep this script waiting for longer than the game's own 120 ms step.
+    if "sleep(120)" not in game: sys.exit("FAIL snake: the game's step is no longer sleep(120): update this test")
+    tmp = tempfile.TemporaryDirectory()
+    slow = os.path.join(tmp.name, "snake.og")
+    with open(slow, "w", encoding="utf-8") as f: f.write(game.replace("sleep(120)", "sleep(300)"))
+    cmd = [sys.executable, os.path.join(here, "..", "oxy"), "run", slow]
     for goal, ending in ((10, "q"), (5, "crash")):
         status, score, rows, out = play(cmd, goal, ending)
         print("\n".join(rows))
