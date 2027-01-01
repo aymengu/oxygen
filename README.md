@@ -7,7 +7,9 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: `--trace` makes a panic list the calls that led to it, across files, which was the weakest point when [finding a bug](#which-calls-led-to-a-panic) in a large program. Misspelled fields, variables and variants now get a "did you mean" hint. Earlier the same day, after testing with 2 million records and a 22,000-line project: `for var x in xs`, several variants in one `match` arm, the silent `1 | 2` bug became an error, and `sort_by` got 2.5 times faster on numbers. The score is unchanged at 6.5: the blockers below are what hold it back.
+What changed last: testing as a new user with larger programs turned up two problems, both fixed. `values(m)` now works on a map whose values hold lists, giving separate copies. A long function that moved many values into lists was slow to check, growing with the square of its length: 4,000 pushes took 5.6 s and now take 0.8 s (one-core cloud VM). The score is unchanged at 6.5: the blockers below are what hold it back.
+
+Also seen in that test and still missing: maps cannot be compared with `==`, there are no tuple types (use a struct), and no `min_by` or `max_by` (use `sort_by`).
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
