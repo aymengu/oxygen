@@ -284,6 +284,8 @@ class Parser:
             if s.peek() == '=' and s.t[s.i+1][1] == '>': hint = ": there is no '=>'; write  fn(x: int) -> int { return x * 2 }"
             if v == '{' and s.peek() == ':': hint = ": a block is written with { }, not ':'"
             if v == ':' and s.peek() in (',', ')'): hint = ': give it a type, as in  a: int'
+            if v == ']' and s.peek() == 'for': hint = ': there are no list comprehensions; use map() or filter(), or push in a for loop'
+            if s.t[s.i-1][1] == 'lambda': hint = ": there is no 'lambda'; write  fn(x) { return x * 2 }"
             if s.peek() == '?': hint = ": there is no '?'; write  if x > 0 { 1 } else { 2 }"
             if s.peek() == 'as' and v != 'as': hint = ": there is no 'as': write float(x) or int(x)"
             if v == '{' and s.t[s.i-1][1] == ')' and s.kind() == 'name': hint = ": write '->' before the return type"
@@ -305,7 +307,7 @@ class Parser:
             s.i += 1; declares = s.peek() == '='; s.i -= 1
             return f": there is no ':='; write  var {word} = ..." if declares else f": declare it with  let {word}: type = ...  or  var"
         if word == 'print' and s.kind() in ('str', 'fstr', 'int', 'float', 'name'): return ': print needs brackets, as in print("hi")'
-        hint = {'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
+        hint = {'def': "a function starts with 'fn' and goes outside other functions", 'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
                 'switch': "there is no 'switch': use match", 'try': "there are no exceptions: put 'try' before a call that returns a Result, or use match"}.get(word)
         if word in ('int', 'float', 'str', 'bool', 'string', 'char', 'double', 'auto') and s.kind() == 'name':
             hint = f"a type goes after the name: write  let {s.peek()} = ...  or  var"
@@ -551,6 +553,7 @@ class Parser:
                 hint = ": write 'else if'" if s.peek() in ('elif', 'elsif') else ''
                 if s.peek() == '{' and [x[1] for x in s.t[s.i+2:s.i+3]] == [':']: hint = ': a struct is built with its values in order, like  Point(1, 2)'
                 if s.peek() == 'as': hint = ": there is no 'as': write float(x) or int(x)"
+                if s.t[s.i-1][1] == 'lambda': hint = ": there is no 'lambda'; write  fn(x) { return x * 2 }"
                 raise Err(s.line(), f"unexpected {s.peek()!r}" + hint)
             s.skip()
         return body
@@ -908,7 +911,8 @@ CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(
 
 # habits from other languages that need more than another name
 CALL_ADVICE = {**dict.fromkeys(['includes', 'has_key', 'contains_key'], 'use contains() or has()'),
-               'enumerate': 'write  for i, x in xs', **dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
+               'enumerate': 'write  for i, x in xs', **dict.fromkeys(['substring', 'substr'], 'take a slice, such as  s[0..3]'),
+               **dict.fromkeys(['iter', 'into_iter'], 'not needed: write  for x in xs'), 'dict': 'write  var m: {str: int} = {}', **dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
                **dict.fromkeys(['format', 'printf', 'sprintf'], 'put values in an f-string, such as  f"{x} of {n}"')}
 
 def did_you_mean(name, known):

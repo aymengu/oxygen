@@ -5,7 +5,19 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. A round on 2027-01-01 with [large programs](#large-programs) fixed long `else if` chains and long expressions being rejected, and a 100,000-number list taking a minute to build. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; the [language server](#editors) is new and basic (errors while typing, completion, hover and go to definition, but no rename); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The language server was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
+
+What changed last: a program can now be split into folders (`import "core/board"`), and imported files can declare generic enums; before, both were errors. Acting as a new user with habits from Python, Rust and C++, most mistakes already got an error that says what to write; list comprehensions, `substring`, `dict()`, `lambda` and `def` now do too. A generated project of 51 files and 6,000 lines checked in 0.6 s, built with `--quick` in 2.6 s and optimised in 11 s on a one-core VM.
+
+The biggest blockers:
+- The repository is private, so only people given access can get it.
+- No one outside the project has tried the language yet.
+- Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
+- No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
+- Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits.
+- The [language server](#editors) is basic: no rename. It was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor.
+
+See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
 
