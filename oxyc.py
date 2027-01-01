@@ -328,11 +328,12 @@ class Parser:
             if s.peek() == 'import':
                 s.next()
                 if structs or fns or s.enums or any('.' not in c for c in s.consts): raise Err(line, "put every 'import' at the top of the file")
-                if s.kind() != 'str' or not re.fullmatch(r'"[A-Za-z_]\w*"', s.peek()):
-                    raise Err(line, 'write import "name" to load name.og from the same folder')
-                name = s.next()[1:-1]
+                if s.kind() != 'str' or not re.fullmatch(r'"(?:[A-Za-z_]\w*/)*[A-Za-z_]\w*"', s.peek()):
+                    raise Err(line, 'write import "name" to load name.og, or import "folder/name" for a file in a folder (no ".." or ".og")')
+                spec = s.next()[1:-1]
+                name = spec.rsplit('/', 1)[-1]   # import "game/board" is used as board.thing
                 s.imports[name] = line
-                consts, variants = s.load(name, line)   # read now: constants below can use them
+                consts, variants = s.load(spec, line)   # read now: constants below can use them
                 for c, entry in consts.items(): s.consts[f"{name}.{c}"] = entry
                 s.shared.update(f"{name}.{v}" for v in variants)
             elif s.eat('let'):
@@ -1601,7 +1602,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not s.fresh(e): raise Err(line, f"'try' takes the value out, and {tname(t)} holds a list: use it on a call, or use match")
         else: c = s.temp(t, c, line)
         def part(pt, variant):
-            src = f"{c}.u.v_{variant}.a0"
+            src = f"{c}.u.v_{variant.replace('.', '$')}.a0"
             if not s.owns(pt): return ('done', line, src, pt)
             s.n += 1; held = f"t{s.n}"
             s.own(pt, held, s.take(pt, src, line), line)
@@ -2159,7 +2160,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c = s.temp(t, c, line)
             d, dt = s.expr(args[1], 'float' if ok == 'float' else ok if s.builds(args[1]) else None)
             s.want(dt, ok, line, "the fallback of unwrap_or()")
-            return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good}.a0 : {d}", line), ok
+            return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good.replace('.', '$')}.a0 : {d}", line), ok
         if name == 'len' and s.builtin(name) and len(args) == 1 and s.held_str(args[0]):
             c, _ = s.read_str(args[0], [])
             return s.temp('int', f"{c}.len", line), 'int'
@@ -4093,9 +4094,13 @@ def load(path, files, unsaved={}):
     packages = os.path.join(root, oxypkg.FOLDER) if root else None
     where = {}   # module name -> the file it was read from
     def find(name, near):
-        """The file that  import "name"  means in a file of the folder near: its neighbour, else a package."""
+        """The file that  import "name"  means in a file of the folder near: its neighbour, else a package.
+        "folder/name" is looked for beside the importing file, then from the folder of the main file."""
         other = (near + '/' if near else '') + name + '.og'
         if os.path.isfile(other): return other
+        if '/' in name:
+            other = (folder + '/' if folder else '') + name + '.og'
+            return other if os.path.isfile(other) else None
         if root and name in oxypkg.read(root)['lock']:   # only what oxy.json lists, never a stray folder
             other = os.path.join(packages, name, name + '.og')
             if os.path.isfile(other): return other
@@ -4106,22 +4111,24 @@ def load(path, files, unsaved={}):
                 try: src = f.read()
                 except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
         files.append((file, src))
-        def imported(name, line):
+        def imported(spec, line):
             """The constants of an imported file, loading it the first time."""
+            name = spec.rsplit('/', 1)[-1]
             if name == (module or main_name): raise Err(line, "a file cannot import itself")
             if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
-            other = find(name, near)
+            other = find(spec, near)
             if name in exports:
-                if other and where.get(name) and not os.path.samefile(other, where[name]):
-                    raise Err(line, f"two files are imported as '{name}': {where[name]} and {other}; rename one")
+                if other and (name not in where or not os.path.samefile(other, where[name])):
+                    raise Err(line, f"two files are imported as '{name}': {where.get(name, 'the built-in module')} and {other}; rename one")
             elif other:
                 where[name] = other
                 exports[name] = parse(other, name, loading | {name}, near=os.path.dirname(other))
-            elif name in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
+            elif spec in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
             else:
-                listed = root and name in oxypkg.read(root)['lock']
-                raise Err(line, f"cannot import '{name}': " + (f"the package is not installed: run  oxy install" if listed else
-                          f"there is no {name}.og next to this file (for a package, first: oxy add <git url>)"))
+                listed = root and spec in oxypkg.read(root)['lock']
+                raise Err(line, f"cannot import '{spec}': " + (f"the package is not installed: run  oxy install" if listed else
+                          f"there is no {spec}.og next to this file or the main file" if '/' in spec else
+                          f"there is no {spec}.og next to this file (for a package, first: oxy add <git url>)"))
             return exports[name]
         parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
         structs, own = parser.program()
@@ -4129,8 +4136,6 @@ def load(path, files, unsaved={}):
             enum_templates.update(parser.enum_templates)
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
-        for name, (_, _, line) in parser.enum_templates.items():
-            raise Err(line, f"'{name}': a generic enum can only be declared in the main file for now")
         open_types = set()   # the type parameters of the function being renamed
         for name, (header, spelled, line) in parser.handles.items():
             if name in PRIM or name in RESERVED or name in own or name in parser.templates: raise Err(line, f"'{name}' is already taken")
@@ -4146,7 +4151,7 @@ def load(path, files, unsaved={}):
             if t in open_types: return t
             if t in parser.handles: return f"{module}.{t}"
             if isinstance(t, App):
-                return App(f"{module}.{t.base}" if t.base in parser.templates else t.base, [kind(x, line) for x in t.args])
+                return App(f"{module}.{t.base}" if t.base in parser.templates or t.base in parser.enum_templates else t.base, [kind(x, line) for x in t.args])
             if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
             use = TYPE_HINTS.get(t)
@@ -4166,6 +4171,14 @@ def load(path, files, unsaved={}):
             variants += [v for v, _ in found]
             unit.update(v for v, payload in found if not payload)
             enums[f"{module}.{name}"] = ([(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
+        for name, (names, found, line) in parser.enum_templates.items():
+            for n in (name, *(v for v, _ in found)):
+                if n in PRIM or n in RESERVED or n in parser.consts or n in own or n in structs: raise Err(line, f"'{n}' is already taken")
+            variants += [v for v, _ in found]
+            unit.update(v for v, payload in found if not payload)
+            open_types.clear(); open_types.update(names)
+            enum_templates[f"{module}.{name}"] = (names, [(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
+        open_types.clear()
         local = {*own, *structs, *parser.templates, *variants}, unit
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
         def moved(e):

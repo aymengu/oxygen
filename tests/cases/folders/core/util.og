@@ -1,0 +1,3 @@
+let MARK = "*"
+
+fn mark(s: str) -> str { return MARK + s }

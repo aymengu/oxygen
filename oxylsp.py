@@ -103,10 +103,23 @@ def local_names(code):
             if n: found.setdefault(n, '')
     return found
 
+def read(path):
+    try: return Path(path).read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeDecodeError): return ''
+
+def blank_comments(text):
+    return re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+
+def import_specs(text):
+    return re.findall(r'^[ \t]*import\s+"((?:\w+/)*\w+)"', text, re.M)
+
 def module_file(path, name, unsaved):
     """The file that  import "name"  in path means, and its text. The file is None for a built-in module."""
     folder = os.path.dirname(path)
-    files = [os.path.join(folder, name + '.og')]
+    # name is what follows the dot; the import may have been written "folder/name"
+    own = blank_comments(unsaved.get(os.path.realpath(path)) or read(path))
+    spec = next((s for s in import_specs(own) if s.rsplit('/', 1)[-1] == name), name)
+    files = [os.path.join(folder, spec + '.og')]
     try:
         root = oxyc.oxypkg.find_root(folder)
         if root and name in oxyc.oxypkg.read(root)['lock']: files.append(os.path.join(root, oxyc.oxypkg.FOLDER, name, name + '.og'))
@@ -164,7 +177,7 @@ def declaration(text, line, character, path, unsaved):
     if not word: return None
     name, head = word[0], row[:word.start()]
     end = sum(len(l) + 1 for l in lines[:line]) + len(row)
-    imports = re.findall(r'^[ \t]*import\s+"(\w+)"', text, re.M)
+    imports = [s.rsplit('/', 1)[-1] for s in import_specs(text)]
     names = local_names(code[:end])
     owner = re.search(r'([\w\])]*)\.$', head)
     file, source, offset = path, text, None
@@ -213,7 +226,7 @@ def completions(text, line, character, path, unsaved):
     everything = strip('\n'.join(lines))
     names, fields, variants = declarations(everything)
     local = local_names(code)
-    imports = re.findall(r'^[ \t]*import\s+"(\w+)"', '\n'.join(lines), re.M)
+    imports = [s.rsplit('/', 1)[-1] for s in import_specs('\n'.join(lines))]
 
     def module(name): return declarations(strip(module_file(path, name, unsaved)[1]))
 
@@ -309,7 +322,7 @@ class Server:
         """Checks this file again, and the open files that import it."""
         stem = os.path.splitext(os.path.basename(to_path(uri) or ''))[0]
         s.pending.add(uri)
-        s.pending.update(u for u, text in s.documents.items() if re.search(rf'^[ \t]*import\s+"{re.escape(stem)}"', text, re.M))
+        s.pending.update(u for u, text in s.documents.items() if re.search(rf'^[ \t]*import\s+"(?:\w+/)*{re.escape(stem)}"', text, re.M))
 
     def handle(s, message):
         method, params, number = message.get('method'), message.get('params') or {}, message.get('id')

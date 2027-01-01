@@ -1,0 +1,7 @@
+*6 *
+*none *
+s
+4
+shapes.Here("s") shapes.Missing 3
+7
+exit 0
