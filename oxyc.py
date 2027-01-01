@@ -12,9 +12,38 @@ MAX_ERRORS = 10   # in one run
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
- |(?P<fstr>f"(?:\\[ntr"\\]|\{\{|\{(?!\{)(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|[^{}"\n])*\}|[^{}"\n])*\}|[^{}"\n])*\}|[^"\\\n{])*"|f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
+ |(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+PLAIN = re.compile(r'''"(?:\\[ntr"\\]|[^"\\\n])*"''')   # a str token
+
+class FString:
+    """An f"..." token. Braces inside it can nest to any depth, which a regular expression cannot follow."""
+    lastgroup = 'fstr'
+    def __init__(s, src, start, end): s.text, s.stop = src[start:end], end
+    def group(s): return s.text
+    def end(s): return s.stop
+
+def token(src, pos):
+    """The token at pos, or None. A f"..." that is not well formed is read as TOKEN reads it, which gives the error."""
+    if src.startswith('f"', pos):
+        i, depth = pos + 2, 0
+        while i < len(src) and src[i] != '\n':
+            c = src[i]
+            if depth:
+                if c == '"':
+                    quoted = PLAIN.match(src, i)
+                    if not quoted: break
+                    i = quoted.end(); continue
+                depth += {'{': 1, '}': -1}.get(c, 0)
+            elif c == '"': return FString(src, pos, i + 1)
+            elif c == '\\':
+                if src[i+1:i+2] not in ('n', 't', 'r', '"', '\\'): break
+                i += 1
+            elif src.startswith('{{', i): i += 1
+            elif c == '{': depth = 1
+            i += 1
+    return TOKEN.match(src, pos)
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match','try'}
 CONTINUES = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','+=','-=','*=','/=','%=','&','|','^','~','<<','>>','&=','|=','^=','<<=','>>=',',','and','or','not','in','(','[','{','.','->'}
 
@@ -41,7 +70,7 @@ def lex(src, start=1, at=None):
             if rows: newline()
             pos, line = end + 2, line + rows
             continue
-        m = TOKEN.match(src, pos)
+        m = token(src, pos)
         if not m:
             c = src[pos]
             hint = {'!': "write 'not', not '!'",
@@ -89,7 +118,7 @@ def indent_source(src):
                 comment, pos = False, end + 2
             elif line.startswith('/*', pos): comment, pos = True, pos + 2
             else:
-                m = TOKEN.match(line, pos)
+                m = token(line, pos)
                 if not m: raise Err(Pos(number + 1, pos + 1), f"unexpected character {line[pos]!r}")
                 pos = m.end()
                 if m.lastgroup != 'ws': tokens.append(m.group())

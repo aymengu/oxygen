@@ -19,3 +19,5 @@ jobs:
         run: python3 tests/lang.py
       - name: Fuzz the compiler
         run: python3 tests/fuzz.py
+      - name: Random programs (sanitizers, compared with Python)
+        run: python3 tests/random_programs.py 40

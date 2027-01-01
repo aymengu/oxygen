@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders, the same as before: this round removed small annoyances, not a big blocker. Updated 2027-01-01: `match` can now give a value, two written lists can be joined (`[1, 2] + [3]`), f-strings accept one more level of `{ }`, and errors say "1 value" instead of "1 values". No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.1 out of 10 for general use by other coders. Updated 2027-01-01: a new test writes random valid programs, runs them under memory sanitizers and compares their output with Python. It found one bug, now fixed: an f-string with deeply nested `{ }` was rejected. It covers only part of the language, so passing it does not mean there are no bugs. Also new: `match` can give a value and two written lists can be joined. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.75 on a 1-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 2 ms on `loop` and 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C 6 ms, C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than Rust and C++, but slower than C. This says little about large programs.
 
@@ -617,18 +617,19 @@ A variable passed to a `var` parameter cannot also appear in another argument of
     python tests/run.py     # cases, `oxy test`, plus snake games on Linux/macOS
     python tests/lang.py    # lists and var parameters (needs gcc with sanitizers)
     python tests/fuzz.py    # damaged sources must give errors, not crashes
+    python tests/random_programs.py   # random programs, output compared with Python, under sanitizers (needs gcc)
     python tests/docs.py    # the tutorial's examples and the reference (also part of run.py)
 
 ## Roadmap to 1.0
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 62% (44/70)**
+**Overall: 64% (45/70)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
-| Safety and correctness | 50% (4/8) |
+| Safety and correctness | 62% (5/8) |
 | Standard library | 66% (10/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
@@ -661,12 +662,12 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Public and private names in modules
 - [x] Text by character: length and indexing, with `chars(s)`
 
-### Safety and correctness · 50% (4/8)
+### Safety and correctness · 62% (5/8)
 - [x] Index, overflow, divide-by-zero and shift checks
 - [x] Lists and maps freed without a garbage collector, with copy and move rules
 - [x] Sanitizer tests for lists and `var` parameters
 - [x] Fuzzer: damaged source gives an error, not a compiler crash
-- [ ] Fuzzer that runs valid random programs under sanitizers
+- [x] Fuzzer that runs valid random programs under sanitizers
 - [ ] Type check generic code that is never used
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification

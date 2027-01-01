@@ -1,0 +1,5 @@
+// { } nested deeply inside an f-string; found by tests/random_programs.py
+fn main() {
+    let n = 5
+    print(f"{if n > 1 { match n { 5 { if n > 2 { match n { 5 { "deep}" } else { "" } } } else { "" } } else { "" } } } else { "" }}!")
+}
