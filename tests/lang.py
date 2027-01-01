@@ -674,6 +674,12 @@ BAD = [  # source, expected message, exit code
     ('enum C { Red }\nfn main() { match Red { _ { } } }', 'write  else', 1),
     ('fn main() { var s = "a"\ns.clear() }', 'needs a list, map or set', 1),
     ('fn main() { var m = {"a": 1}\nm.remove("a") }', 'use del(m, key)', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { return H(g) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(var h: H, g: fn(int) -> int) { h.op = g }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn main() { let h = H(fn(x: int) -> int { return x }) }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn main() { let h = H(id_)\nprint(h.op(1)) }', 'is a function field', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn main() { print(H(id_) == H(id_)) }', 'cannot compare', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn use_(h: H) -> int { let g = h.op\nreturn g(1) }\nfn main() { let h = H(id_)\nvar t = 0\nparallel for i in 0..9 sum t { t += use_(h) } }', 'not allowed inside a parallel loop', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

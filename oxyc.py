@@ -311,12 +311,13 @@ class Parser:
                     if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
                 s.need('{'); s.skip(); fields = []
                 while not s.eat('}'):
-                    f = s.name(); s.need(':'); fields.append((f, s.type())); s.eat(','); s.skip()
+                    f = s.name(); s.need(':'); fields.append((f, s.param_type())); s.eat(','); s.skip()
                 if n in structs or n in s.templates: raise Err(line, f"struct '{n}' is defined twice")
                 if not fields: raise Err(line, f"struct '{n}' is empty: it needs at least one field")
                 have = [f for f, _ in fields]
                 for f in have:
                     if have.count(f) > 1: raise Err(line, f"struct '{n}' has the field '{f}' twice")
+                if names and any(isinstance(t, Func) for _, t in fields): raise Err(line, f"'{n}': a generic struct cannot have a function field yet")
                 if names: s.templates[n] = (names, fields, line)
                 else: structs[n] = (fields, line)
             elif s.eat('enum'):
@@ -443,7 +444,7 @@ class Parser:
         s.i += used; return c[1]
 
     def type(s):
-        if s.peek() == 'fn': raise Err(s.line(), "a function type such as fn(int) -> int can only be the type of a parameter")
+        if s.peek() == 'fn': raise Err(s.line(), "a function type such as fn(int) -> int can only be the type of a parameter or a struct field")
         if s.eat('{'):
             k = s.type()
             if s.eat('}'): return Set(k)
@@ -910,7 +911,7 @@ class Gen:
         s.pending, s.helpers, s.lists, s.cnames = {}, {}, 0, {}
         s.includes, s.libs = {}, {}   # for extern functions, in the order first seen   # list functions waiting for their item type; print and == functions
         s.ui = s.fs = s.proc = False
-        s.serial = serial_functions(fns, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
+        s.serial = serial_functions(fns, {f for fields, _ in structs.values() for f, t in fields if isinstance(t, Func)}, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.debug, s.at = None, 0   # debug: the source files, for --debug; at: the line being compiled
         s.outer, s.caps = None, {}   # while an anonymous function is compiled: the frame around it, and what it used from there
@@ -927,6 +928,8 @@ class Gen:
             return s.done[t]
         s.done[t] = None
         if isinstance(t, Func):
+            for a in (*t.args, t.ret):
+                if isinstance(a, str) and a in s.done and s.done[a] is None: raise Err(line, f"a function field cannot take or return its own struct, {tname(a)}, yet")
             args = ', '.join(f"const {s.ctype(a, line)} *" if s.byref(a, line) else s.ctype(a, line) for a in t.args) or 'void'
             ret = s.ctype(t.ret, line); name = f"F{len(s.done)}"
             s.types.append(f"typedef struct {{ {ret} (*f)({', '.join(['const void *'] + ([args] if t.args else []))}); const void *e; }} {name};")
@@ -968,6 +971,7 @@ class Gen:
             fields, l = s.structs[t]; name = s.cname(t); body, size = '', 0
             if isinstance(t, Several): name = f"R{len(s.done)}"   # (int, [int]) and ([int], int) must not share a name
             for f, ft in fields:
+                if isinstance(t, App) and isinstance(ft, Func): raise Err(line, "a generic struct cannot hold a function yet")
                 if is_map(ft) and (ft.val == t or t in s.inside(ft.val)): raise Err(l, "a struct cannot hold itself through a map yet: use a list")
                 body += f"{s.ctype(ft, l)} f_{f}; "; size += s.sizes[ft]
         elif t in s.enums:
@@ -1692,8 +1696,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit("}")
         else: raise Err(line, f"cannot {verb} {tname(t) if t else 'a call that returns no value'}")
 
+    def reads_field(s, a):
+        """h.on_click, as opposed to file.name of an imported file."""
+        return a[0] == 'field' and not (a[2][0] == 'var' and not s.local(a[2][2], a[1]))
+
+    def stored_function(s, a, want, line):
+        """The value of a function field. A parameter or variable may hold an anonymous function, which must not
+        outlive the variables it uses, so only your own function's name or another function field is accepted."""
+        n = key_name(a)
+        if s.reads_field(a): c, t = s.expr(a)
+        elif n is None or s.local(n, line) or 'lambda$' in n:
+            raise Err(line, "a function field takes the name of one of your functions, or another function field")
+        else: c, t = s.func_value(a, want, line)
+        s.want(t, want, line, "function field")
+        return c, t
+
     def func_value(s, a, want, line):
         """An argument for a parameter of function type: your own function's name, or such a parameter passed on."""
+        if s.reads_field(a): return s.expr(a)
         n = key_name(a)
         if n is None: raise Err(line, f"pass the name of a function here, one of type {want}")
         if s.local(n, line): return s.expr(a)
@@ -2039,6 +2059,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 vals.append(s.lvalue(a))
             elif name in s.fns and i < len(hints) and isinstance(hints[i], Func):
                 vals.append(s.func_value(a, hints[i], line))
+            elif name in s.structs and i < len(hints) and isinstance(hints[i], Func):
+                vals.append(s.stored_function(a, hints[i], line))
             elif (name in s.structs or name in s.variants) and i < len(hints) and s.owns(hints[i]):
                 if is_map(hints[i]) and a[0] == 'map':
                     s.n += 1; r = f"t{s.n}"
@@ -2327,6 +2349,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name == 'last': raise Err(line, "unknown function 'last': write xs[len(xs) - 1]")
+        t = s.type_of(args[0]) if args else None
+        if isinstance(t, str) and t in s.structs and any(f == name and isinstance(ft, Func) for f, ft in s.structs[t][0]):
+            raise Err(line, f"'{name}' is a function field: write  let f = x.{name}  and then  f(...)")
         if name == 'first': raise Err(line, "unknown function 'first': write xs[0]")
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
@@ -2445,6 +2470,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def is_test(s, e, line):
         """Whether count()'s second value is a function that tests items, not something to look for."""
+        if s.reads_field(e): return isinstance(s.type_of(e), Func)
         if e[0] != 'var': return False
         local = s.local(e[2], line)
         return e[2] in s.fns or bool(local) and isinstance(local[0], Func)
@@ -2814,6 +2840,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.scopes.pop(); s.emit("}")
         elif k == 'assign':
             _, _, target, op, e = st
+            if target[0] == 'field' and isinstance(s.type_of(target), Func):
+                if op: raise Err(line, f"'{op}=' does not work on a function")
+                e = ('done', line, *s.stored_function(e, s.type_of(target), line))
             if not op and target[0] == 'var' and s.local(target[2], line) and isinstance(s.local(target[2], line)[0], Func): e = s.named_function(e)
             if not op and target[0] == 'var' and target[2] not in s.consts and not s.local(target[2], line):
                 near = did_you_mean(target[2], [v for sc in s.scopes for v in sc])
@@ -3848,7 +3877,13 @@ def holds_function(node, prefix, fns):
         if prefix + node[5][2] in fns: return True
     return isinstance(node, (tuple, list)) and any(holds_function(x, prefix, fns) for x in node)
 
-def serial_functions(fns, types):
+def reads(node, fields):
+    """True if the code reads a field with one of these names."""
+    if not fields: return False
+    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'field' and node[3] in fields: return True
+    return isinstance(node, (tuple, list)) and any(reads(x, fields) for x in node)
+
+def serial_functions(fns, fn_fields, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
     def counts_value(n):
         prefix = n[:n.index('.') + 1] if '.' in n else ''
@@ -3862,6 +3897,7 @@ def serial_functions(fns, types):
     found, more = {n: 'a function value' for n, (params, _, _, _) in fns.items() if any(isinstance(t, Func) for _, t in params)}, True
     found.update({n: 'a C function' for n, (_, _, body, _) in fns.items() if body and body[0][0] == 'extern'})
     found.update({n: 'a function value' for n, (_, _, body, _) in fns.items() if holds_function(body, n[:n.index('.') + 1] if '.' in n else '', fns)})
+    found.update({n: 'a function value' for n, (_, _, body, _) in fns.items() if reads(body, fn_fields)})
     while more:
         more = False
         for n, names in calls.items():

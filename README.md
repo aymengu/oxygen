@@ -5,13 +5,13 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is a tested [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), and automatic tests run on Linux for every change. Enum variants can now be written `Color.Red` as well as `Red`, and `::`, `=>` and `_` get errors that say what to write instead. When several threads of a `parallel for` fail at once, the panic is now printed once, not once per thread. `x.clear()` now empties a list, map or set. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions cannot be kept in structs or lists ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is a tested [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), and automatic tests run on Linux for every change. Enum variants can now be written `Color.Red` as well as `Red`, and `::`, `=>` and `_` get errors that say what to write instead. When several threads of a `parallel for` fail at once, the panic is now printed once, not once per thread. `x.clear()` now empties a list, map or set. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
 | Good for today | Missing or weak |
 |---|---|
-| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions cannot be stored in structs or lists, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
+| Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions can be stored in struct fields only, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No language server; debugging is basic (gdb, C-style names) |
@@ -93,7 +93,7 @@ A parameter can take a function. Pass one of your own functions by name:
 
     map_all([1, 2, 3], double)       // [2, 4, 6]
 
-The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a C function pointer and a pointer to the captured values, with no allocation. A parameter of this type can be called or passed on. It cannot be stored in a struct, list or map, or returned.
+The type is written `fn(int, str) -> bool`, or `fn(int)` when nothing is returned. It compiles to a C function pointer and a pointer to the captured values, with no allocation. A parameter of this type can be called or passed on. It cannot be returned or stored in a list or map.
 
 A variable can hold one of your functions, so code can choose which to call:
 
@@ -115,6 +115,16 @@ It takes the same form as any other function. It can use the file's constants an
     sort_by(points, fn(p: Point) -> int { return abs(p.x - target) })
 
 Numbers, bools, strs, arrays, function parameters, and structs and enums without lists or maps are captured **by copy** when the function is passed. Lists, maps, sets and values holding them are **borrowed**: nothing is copied. Either way the variable is read-only inside (`total += x` or `seen.add(x)` is an error, so return a value instead). A call cannot also change a variable that its anonymous function uses. Nothing is allocated. It cannot use the type parameters of a generic function in its own signature, and it can only be written as an argument of a parameter of function type, or as the key of `sort_by`.
+
+A struct field can hold one of your functions, which is how to keep handlers or a choice of strategy:
+
+    struct Command { name: str, action: fn(int) -> int }
+
+    let c = Command("double", double)
+    let f = c.action
+    print(f(21))                     // 42
+
+A field takes the name of your own function, or another function field. It does not take a parameter, a variable or an anonymous function, because those may use variables that are gone by the time it is called. For now a field is read into a variable to call it (`c.action(21)` is not accepted), its function cannot take or return that same struct, and a generic struct cannot have function fields. Structs holding one cannot be printed or compared, and stored functions cannot be called in a `parallel for`.
 
 ## Working with lists
     let big = xs.filter(fn(x: int) -> bool { return x > 10 })
@@ -645,7 +655,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Anonymous functions that use nothing around them
 - [x] Closures that copy numbers, bools, strs and plain structs
 - [x] Closures that read lists and maps around them
-- [ ] Storing functions in variables, structs and lists (variables done; plan for the rest in [#165](../../issues/165))
+- [ ] Storing functions in variables, structs and lists (variables and struct fields done; plan for the rest in [#165](../../issues/165))
 - [ ] A way for different types to share behaviour (traits or interfaces)
 - [ ] Public and private names in modules
 - [x] Text by character: length and indexing, with `chars(s)`
