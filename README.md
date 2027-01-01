@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is a tested [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), and automatic tests run on Linux for every change. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions cannot be kept in structs or lists ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is a tested [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), and automatic tests run on Linux for every change. Enum variants can now be written `Color.Red` as well as `Red`, and `::`, `=>` and `_` get errors that say what to write instead. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions cannot be kept in structs or lists ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -371,6 +371,8 @@ An imported file's functions see the built-ins, that file's own declarations and
             Empty { return 0.0 }
         }
     }
+
+A variant is written by its name alone (`Empty`), or with its enum in front (`Shape.Empty`, `Shape.Circle(1.0)`), both to build it and in a `match` arm. The second form is for enums declared in the same file; for an imported file write `file.Empty`.
 
 `match` must list every variant exactly once, or end with an `else` arm for the ones not listed:
 

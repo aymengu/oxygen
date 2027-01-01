@@ -195,10 +195,30 @@ class Several(str):
         t.items = items
         return t
 
+def declared_enums(toks):
+    """Each enum declared in these tokens with its variant names, so that Color.Red can be read as Red.
+    An enum whose name is also used for a variable, parameter or field is left out."""
+    text = [t[1] for t in toks]
+    found = {}
+    for i, t in enumerate(text[:-1]):
+        if t != 'enum': continue
+        name, j, depth, variants = text[i+1], i + 2, 0, []
+        while j < len(text) - 1 and text[j] != '{': j += 1   # past any [T]
+        while j < len(text) - 1:
+            if text[j] in ('{', '(', '['): depth += 1
+            elif text[j] in ('}', ')', ']'): depth -= 1
+            if depth == 0: break
+            if depth == 1 and toks[j][0] == 'name': variants.append(text[j])
+            j += 1
+        found[name] = variants
+    for i, t in enumerate(text[1:-1], 1):
+        if t in found and (text[i-1] in ('let', 'var', 'for') or text[i+1] in ('in', ':') and text[i+2:i+3] != [':']): del found[t]
+    return found
+
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
 
 class Parser:
-    def __init__(s, toks, load=None): s.lambdas, s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = {}, load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
+    def __init__(s, toks, load=None): s.lambdas, s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = {}, load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}; s.own_variants = declared_enums(toks) if toks else {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
     def peek(s): return s.t[s.i][1]
     def kind(s): return s.t[s.i][0]
     def line(s): return s.t[s.i][2]
@@ -241,6 +261,16 @@ class Parser:
         if word in ('int', 'float', 'str', 'bool', 'string', 'char', 'double', 'auto') and s.kind() == 'name':
             hint = f"a type goes after the name: write  let {s.peek()} = ...  or  var"
         return f": {hint}" if hint else ''
+    def variant_name(s):
+        """A name in an expression or a match arm. Color.Red is another way to write Red."""
+        line, n = s.line(), s.name()
+        have = s.own_variants.get(n)
+        if have is None or n in s.imports: return n
+        if s.peek() == ':' and s.t[s.i+1][1] == ':': raise Err(line, f"there is no '::': write  {n}.Name")
+        if s.peek() != '.' or s.t[s.i+1][0] != 'name': return n
+        s.next(); v = s.next()
+        if v not in have: raise Err(line, f"enum {n} has no variant '{v}'" + did_you_mean(v, have))
+        return v
     def range_dots(s):
         s.need('..')
         if s.peek() == '=': raise Err(s.line(), "there is no '..=': the end is never included, so write  0..n+1")
@@ -495,7 +525,8 @@ class Parser:
                 if s.eat('else'): arms.append((l, None, [], s.block())); s.skip(); continue   # every variant not listed
                 def pattern():
                     if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'): return s.expr()   # an int or str value
-                    l, v = s.line(), s.name()
+                    l, v = s.line(), s.variant_name()
+                    if v == '_': raise Err(l, "there is no '_' arm: write  else { ... }")
                     if s.peek() == '.':
                         if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
                         s.next(); v += '.' + s.name()
@@ -507,6 +538,7 @@ class Parser:
                     while not s.eat(')'):
                         binds.append(s.name())
                         if s.peek() != ')': s.need(',')
+                if s.peek() == '=' and s.t[s.i+1][1] == '>': raise Err(s.line(), "there is no '=>': write the block right after the pattern, as in  Red { ... }")
                 arms.append((l, v, binds, s.block())); s.skip()
             return ('match', line, value, arms)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
@@ -699,7 +731,7 @@ class Parser:
                     e = ('array', line, items)
                 s.need(']')
         else:
-            n = s.name()
+            n = s.variant_name()
             if n in s.imports and s.peek() == '.' and [t[0] for t in s.t[s.i+1:s.i+2]] == ['name'] and s.t[s.i+2][1] == '(':
                 s.next(); n += '.' + s.next()   # a function of an imported file
             elif s.peek() == '.' and (f"{n}.{s.t[s.i+1][1]}" in s.consts or f"{n}.{s.t[s.i+1][1]}" in s.shared):

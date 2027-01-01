@@ -668,6 +668,10 @@ BAD = [  # source, expected message, exit code
     ('fn app(f: fn() -> [int]) {}\nfn main() { var xs = [1]\nxs.push(2)\napp(fn() -> [int] { return xs }) }', 'return copy(xs)', 1),
     ('struct N { xs: [int], n: int }\nfn app(f: fn() -> int) -> int { return f() }\nfn g() -> N { var xs = [1]\nxs.push(2)\nreturn N(xs, app(fn() -> int { return len(xs) })) }\nfn main() {}', 'cannot be copied', 1),
     ('fn app(f: fn(int) -> int) -> bool { return f == f }\nfn main() {}', 'functions cannot be compared', 1),
+    ('enum C { Red }\nfn main() { print(C.Rde) }', "enum C has no variant 'Rde'", 1),
+    ('enum C { Red }\nfn main() { print(C::Red) }', "write  C.Name", 1),
+    ('enum C { Red }\nfn main() { match Red { Red => { } } }', 'right after the pattern', 1),
+    ('enum C { Red }\nfn main() { match Red { _ { } } }', 'write  else', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
