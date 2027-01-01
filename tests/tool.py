@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Checks 'oxy test' and env()."""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 env = {**os.environ, "OXY_DEMO": "hi there"}
 env.pop("OXY_UNSET", None)
 failed = 0
 
-def check(name, cmd, src, code, *parts):
+def check(name, cmd, src, code, *parts, without=None):
     global failed
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "t.og")
         with open(path, "w") as f: f.write(src)
         r = subprocess.run([sys.executable, os.path.join(root, "oxy"), cmd, path], capture_output=True, text=True, env=env)
     out = r.stdout + r.stderr
-    ok = r.returncode == code and all(p in out for p in parts)
+    ok = r.returncode == code and all(p in out for p in parts) and not (without and without in out)
     print("PASS" if ok else "FAIL", name)
     if not ok: print(out); failed += 1
 
@@ -39,6 +39,7 @@ check("empty map typed by its use", "run", "fn main() { var m = {}\n for w in \"
 check("empty set typed by add", "run", "fn main() { var s = {}; for c in \"aab\" { s.add(c) }; print(s) }\n", 0, "{\"a\", \"b\"}")
 check("empty map with no use", "check", "fn main() { var m = {}; print(m) }\n", 1, "only starts a new map with a type")
 check("no C compiler warnings on the screen", "run", "fn main() { let a: Option[int] = None; print(a == a) }\n", 0, "true")
+check("hint for storing a sort", "check", "fn main() { let a = [2, 1]; var b = [1]; b.push(2); let c = b.sort(); print(a, c) }\n", 1, "write sorted(xs)")
 check("negative index hint", "check", "fn main() { let xs = [1]; print(xs[-1]) }\n", 1, "len(xs) - 1")
 check("built-ins passed as functions", "run", "fn main() { print(\"1 2\".split(\" \").map(int), [\"a\"].map(upper), [1, 2].map(str), [\"1\", \"x\"].filter(is_int)) }\n", 0, "[1, 2] [\"A\"] [\"1\", \"2\"] [\"1\"]")
 check("sort_by a built-in", "run", "fn main() { var w = [\"ccc\", \"a\"]; w.sort_by(len); print(w) }\n", 0, "[\"a\", \"ccc\"]")
@@ -70,4 +71,14 @@ if not ok: print(got); failed += 1
 check("fmt rewrites", "fmt", "fn main() {\nprint(1)\n}\n", 0, "formatted")
 check("fmt leaves a neat file alone", "fmt", "fn main() {\n    print(1)\n}\n", 0)
 check("fmt refuses unbalanced brackets", "fmt", "fn main() {\n", 1, "is never closed")
+if sys.platform.startswith("linux") and shutil.which("gcc"):
+    # a 'clang' without OpenMP beside a gcc that has it: parallel loops must still be built with gcc
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "clang"), "w") as f: f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(d, "clang"), 0o755)
+        old = dict(env)
+        env.update(PATH=d + os.pathsep + env["PATH"], OXY_NO_CACHE="1")
+        env.pop("OXY_CC", None)
+        check("gcc takes over from a clang without OpenMP", "run", "fn main() { var a = 0\n parallel for i in 0..10 sum a { a += i }\n print(a) }\n", 0, "45", without="OpenMP not available")
+        env.clear(); env.update(old)
 sys.exit(1 if failed else 0)
