@@ -101,6 +101,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 |---|---|
 | `key()` | A key press, or 0; arrows are 1 to 4 |
 | `clear()`, `home()` | Clears the terminal; moves to the top |
+| `x.clear()` | Empties a list, map or set |
 | `window(title, w, h)`, `running()`, `show()` | Open, test and update a window (Windows only) |
 | `rect(x, y, w, h, color)`, `text(x, y, value, color)` | Draw in it |
 | `mouse_x()`, `mouse_y()`, `key_text()` | The last click and the typed character |

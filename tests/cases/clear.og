@@ -1,0 +1,34 @@
+// x.clear() empties a list, map or set
+struct Bag { names: [str] }
+
+fn reset(var b: Bag) { b.names.clear() }
+
+fn used(n: int) -> int {
+    var xs = [n, n]
+    xs.clear()
+    xs.push(n)
+    return len(xs)
+}
+
+fn main() {
+    var xs = [1, 2]
+    xs.clear()
+    print(xs, len(xs))
+    var bag = Bag(["a" + "b"])
+    reset(bag)
+    bag.names.push("c")
+    print(bag)
+    var grid = [[1], [2]]
+    grid[0].clear()
+    print(grid)
+    var ages = {"ann": 30}
+    ages.clear()
+    ages["bo"] = 4
+    print(ages)
+    var seen = {1, 2}
+    clear(seen)
+    print(len(seen))
+    var total = 0
+    parallel for i in 0..10 sum total { total += used(i) }
+    print(total)
+}
