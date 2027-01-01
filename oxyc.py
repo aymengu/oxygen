@@ -300,6 +300,7 @@ class Parser:
             if s.peek() == '|': hint = ": there is no '|x|'; write  fn(x: int) -> int { return x * 2 }"
             if s.peek() == '(' and s.t[s.i-1][1] in ('let', 'var', 'for'): hint = ": there are no tuples; write  let a, b = 1, 2  without brackets"
             if s.peek() == '&': hint = ": there is no '&'; values are passed without it, and 'var' before a parameter lets the function change the caller's variable"
+            if s.peek() == 'let' and s.t[s.i-1][1] == 'while': hint = ": there is no 'while let'; use 'while true' with a match, and 'break'"
             if s.peek() == 'let' and s.t[s.i-1][1] == 'if': hint = ": there is no 'if let'; use match"
             raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
@@ -310,7 +311,7 @@ class Parser:
             return f": there is no ':='; write  var {word} = ..." if declares else f": declare it with  let {word}: type = ...  or  var"
         if word == 'print' and s.kind() in ('str', 'fstr', 'int', 'float', 'name'): return ': print needs brackets, as in print("hi")'
         hint = {'def': "a function starts with 'fn' and goes outside other functions", 'const': "there is no 'const': write  let NAME = ...", 'mut': "there is no 'mut': write  var x = ...",
-                'switch': "there is no 'switch': use match", 'try': "there are no exceptions: put 'try' before a call that returns a Result, or use match"}.get(word)
+                'switch': "there is no 'switch': use match", 'loop': "there is no 'loop': write  while true", 'try': "there are no exceptions: put 'try' before a call that returns a Result, or use match"}.get(word)
         if word in ('int', 'float', 'str', 'bool', 'string', 'char', 'double', 'auto') and s.kind() == 'name':
             hint = f"a type goes after the name: write  let {s.peek()} = ...  or  var"
         return f": {hint}" if hint else ''
