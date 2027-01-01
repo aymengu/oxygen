@@ -84,6 +84,9 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `read_file(path)`, `write_file(path, text)` | Whole file; panic on failure |
 | `try_read_file(path)`, `try_write_file(path, text)` | The same, returning the reason |
 | `append_file(path, text)` | Adds to the end |
+| `read_part(path, start, count)` | Up to `count` bytes from byte `start`; `""` past the end |
+| `base_name(path)`, `dir_name(path)`, `extension(path)` | `"a/b.txt"` gives `"b.txt"`, `"a"` and `".txt"` |
+| `join_path(folder, name)` | Joins with one `/` |
 | `is_file(path)`, `is_dir(path)`, `list_dir(path)` | Look at folders |
 | `make_dir(path)`, `remove_file(path)`, `rename_file(from, to)` | Return true on success |
 | `run([program, argument])` | Returns the exit status and the output |

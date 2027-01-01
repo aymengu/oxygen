@@ -1,0 +1,19 @@
+// path helpers, and reading a file in pieces
+fn main() {
+    for p in ["a/b.txt", "b.tar.gz", "/x", "dir/", ".bashrc", "a/.env", "a.d/file", "", "C:\\t\\n.og"] {
+        print(f"[{base_name(p)}] [{dir_name(p)}] [{extension(p)}]")
+    }
+    print(join_path("a", "b"), join_path("a/", "b"), join_path("", "b"), join_path("a", "/b"))
+    let name = "paths_test.tmp"
+    write_file(name, "hello large file")
+    var at = 0
+    while true {
+        let part = read_part(name, at, 5)
+        if part == "" { break }
+        write(f"<{part}>")
+        at += len(part)
+    }
+    print()
+    print(len(read_part(name, 100, 5)), len(read_part(name, 0, 0)), read_part(name, 6, 1000000000000))
+    remove_file(name)
+}

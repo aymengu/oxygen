@@ -899,7 +899,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unwrap_or', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unwrap_or', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', 'read_part', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -2332,6 +2332,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"{{ int64_t count; char **names = ox_names({vals[0][0]}, &count, {line});")
             s.emit(f"for (int64_t i = 0; i < count; i++) {{ ox_push_{cl}(&{r}, ox_heap(names[i], (int64_t)strlen(names[i]))); free(names[i]); }} free(names); }}")
             return r, t
+        if name == 'read_part' and s.builtin(name):
+            if [t for _, t in vals] != ['str', 'int', 'int']: raise Err(line, "'read_part' takes a path (str), a start (int) and a count (int)")
+            return s.temp('str', f"ox_read_part({vals[0][0]}, {vals[1][0]}, {vals[2][0]}, {line})", line, True), 'str'
         if name in ('append_file', 'make_dir', 'remove_file', 'rename_file') and s.builtin(name):
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
             count = 1 if name in ('make_dir', 'remove_file') else 2
@@ -3415,6 +3418,34 @@ def qualify(node, prefix, local, kind):
 # A program's own functions come first: these are kept under '$.' names, and imported files see them too.
 # The ox_ and Ox names keep their variables apart from the program's own constants and types.
 HELPERS = {
+    'base_name': '''fn base_name(ox_p: str) -> str {
+    var ox_i = len(ox_p)
+    while ox_i > 0 and ox_p[ox_i - 1] != 47 and ox_p[ox_i - 1] != 92 { ox_i -= 1 }
+    return ox_p[ox_i..]
+}''',
+    'dir_name': '''fn dir_name(ox_p: str) -> str {
+    var ox_i = len(ox_p)
+    while ox_i > 0 and ox_p[ox_i - 1] != 47 and ox_p[ox_i - 1] != 92 { ox_i -= 1 }
+    if ox_i > 1 { ox_i -= 1 }
+    return ox_p[..ox_i]
+}''',
+    'extension': '''fn extension(ox_p: str) -> str {
+    var ox_i = len(ox_p) - 1
+    while ox_i > 0 and ox_p[ox_i] != 47 and ox_p[ox_i] != 92 {
+        if ox_p[ox_i] == 46 {
+            if ox_p[ox_i - 1] == 47 or ox_p[ox_i - 1] == 92 { return "" }
+            return ox_p[ox_i..]
+        }
+        ox_i -= 1
+    }
+    return ""
+}''',
+    'join_path': '''fn join_path(ox_a: str, ox_b: str) -> str {
+    if len(ox_a) == 0 { return ox_b }
+    if len(ox_b) > 0 and ox_b[0] == 47 { return ox_b }
+    if ox_a[len(ox_a) - 1] == 47 { return ox_a + ox_b }
+    return ox_a + "/" + ox_b
+}''',
     'map': '''fn map[OxT, OxU](ox_xs: [OxT], ox_f: fn(OxT) -> OxU) -> [OxU] {
     var ox_out: [OxU] = []
     for ox_x in ox_xs { ox_out.push(ox_f(ox_x)) }
@@ -4272,6 +4303,27 @@ static inline ox_str ox_read_file(ox_str path, int l) {
     FILE *f = ox_open_read(path, l);
     if (!f) ox_die("cannot open file", l);
     ox_str s = ox_read(f, EOF, l, 0); fclose(f); return s;
+}
+static inline ox_str ox_read_part(ox_str path, int64_t start, int64_t count, int l) {   /* up to count bytes from start */
+    if (start < 0 || count < 0) ox_die("read_part() needs a start and a count of 0 or more", l);
+    FILE *f = ox_open_read(path, l);
+    if (!f) ox_die("cannot open file", l);
+#ifdef _WIN32
+#define OX_SEEK _fseeki64
+#define OX_TELL _ftelli64
+#else
+#define OX_SEEK fseek
+#define OX_TELL ftell
+#endif
+    if (OX_SEEK(f, 0, SEEK_END)) ox_die("cannot read file", l);
+    int64_t size = OX_TELL(f);
+    if (size < 0) ox_die("cannot read file", l);
+    int64_t n = start >= size ? 0 : size - start < count ? size - start : count;
+    if (!n) { fclose(f); return (ox_str){"", 0, 0}; }
+    char *buffer = malloc((size_t)n); if (!buffer) ox_die("out of memory", l);
+    if (OX_SEEK(f, start, SEEK_SET) || fread(buffer, 1, (size_t)n, f) != (size_t)n) ox_die("cannot read file", l);
+    fclose(f);
+    ox_str s = ox_heap(buffer, n); free(buffer); return s;
 }
 static inline const char *ox_try_load(ox_str path, ox_str *out, int l) {   /* 0, or why the file could not be read */
     FILE *f = ox_open_read(path, l);
