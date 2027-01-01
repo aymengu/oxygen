@@ -188,6 +188,8 @@ class Func(str):
         t = super().__new__(cls, f"fn({', '.join(map(tname, args))})" + (f" -> {tname(ret)}" if ret is not None else ''))
         t.args, t.ret = args, ret
         return t
+class Method(str):
+    """The name in x.f(a). It is f(x, a), unless x is a struct with a function field f."""
 class Several(str):
     """The type of a function that returns several values, such as (int, str). It is a struct named like that."""
     def __new__(cls, items):
@@ -318,6 +320,8 @@ class Parser:
                 for f in have:
                     if have.count(f) > 1: raise Err(line, f"struct '{n}' has the field '{f}' twice")
                 if names and any(isinstance(t, Func) for _, t in fields): raise Err(line, f"'{n}': a generic struct cannot have a function field yet")
+                for f, t in fields:
+                    if isinstance(t, Func) and f in BUILTINS | MORE_BUILTINS | set(HELPERS) | {'del', 'get', 'has', 'set', 'sort', 'key_text', 'mouse_x', 'mouse_y'}: raise Err(line, f"'{f}' is a built-in function: give the function field another name")
                 if names: s.templates[n] = (names, fields, line)
                 else: structs[n] = (fields, line)
             elif s.eat('enum'):
@@ -761,7 +765,7 @@ class Parser:
                 while not s.eat(')'):
                     args.append(s.expr())
                     if s.peek() != ')': s.need(',')
-                e = ('call', l, n, args)
+                e = ('call', l, Method(n), args)
             else: return e
 
 DOTTED = set()   # (line, x) for each x.f(...), to suggest a missing import
@@ -1915,6 +1919,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def call(s, e, want=None):
         _, line, name, args = e
+        if isinstance(name, Method) and args:   # h.on_click(x) calls the function in the field
+            field = name.rsplit('.', 1)[-1]
+            t = s.receiver_type(args[0])
+            ft = dict(s.structs[t][0]).get(field) if isinstance(t, str) and t in s.structs else None
+            if isinstance(ft, Func):
+                if name in s.fns: raise Err(line, f"'{field}' is both a function and a function field of {tname(t)}: rename one of them")
+                c, _ = s.expr(('field', line, args[0], field))
+                return s.call_value(s.temp(ft, c, line), ft, field, args[1:], line)
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
         if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
@@ -2349,9 +2361,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name == 'last': raise Err(line, "unknown function 'last': write xs[len(xs) - 1]")
-        t = s.type_of(args[0]) if args else None
+        t = s.receiver_type(args[0]) if args else None
         if isinstance(t, str) and t in s.structs and any(f == name and isinstance(ft, Func) for f, ft in s.structs[t][0]):
-            raise Err(line, f"'{name}' is a function field: write  let f = x.{name}  and then  f(...)")
+            raise Err(line, f"'{name}' is a function field: call it as  x.{name}(...)")
+        if isinstance(name, Method) and any(f == name and isinstance(ft, Func) for fields, _ in s.structs.values() for f, ft in fields):
+            raise Err(line, f"'{name}' is a function field: put the struct in a variable first, then call  x.{name}(...)")
         if name == 'first': raise Err(line, "unknown function 'first': write xs[0]")
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
@@ -2534,6 +2548,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """The entry number of m[key], for maps whose values cannot be copied out with get()."""
         key, kt = s.expr(e[3]); s.want(kt, t.key, line, "key")
         return s.temp('int', f"ox_at_{s.ctype(t, line)}(&{m}, {key}, {line})", line)
+
+    def receiver_type(s, e):
+        """type_of for the x in x.f(), which may also be an enum variant or anything else: then None or not a struct."""
+        try: return s.type_of(e)
+        except Err: return None
 
     def place_type(s, target):
         """The type of an assignment target. The code this emits is dropped."""
@@ -3308,7 +3327,7 @@ def qualify(node, prefix, local, kind):
     """Inside an imported file, its own functions and structs get the file's name in front. kind does the same for a type."""
     if isinstance(node, list): return [qualify(x, prefix, local, kind) for x in node]
     if not isinstance(node, tuple): return node
-    if len(node) == 4 and node[0] == 'call' and node[2] in local[0]: node = ('call', node[1], prefix + node[2], node[3])
+    if len(node) == 4 and node[0] == 'call' and node[2] in local[0]: node = ('call', node[1], type(node[2])(prefix + node[2]), node[3])
     if len(node) == 4 and node[0] == 'call' and node[2] == 'sort_by' and len(node[3]) == 2 and node[3][1][0] == 'var' and node[3][1][2] in local[0]:
         node = (*node[:3], [node[3][0], ('var', node[3][1][1], prefix + node[3][1][2])])
     if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
@@ -3881,6 +3900,7 @@ def reads(node, fields):
     """True if the code reads a field with one of these names."""
     if not fields: return False
     if isinstance(node, tuple) and len(node) == 4 and node[0] == 'field' and node[3] in fields: return True
+    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'call' and isinstance(node[2], Method) and node[2].rsplit('.', 1)[-1] in fields: return True
     return isinstance(node, (tuple, list)) and any(reads(x, fields) for x in node)
 
 def serial_functions(fns, fn_fields, types):

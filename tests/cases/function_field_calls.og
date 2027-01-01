@@ -1,0 +1,31 @@
+// h.f(x) calls the function held in the field f
+let LIMIT = 5
+enum Color { Red, Green }
+fn shade(c: Color) -> str { match c { Red { return "r" } Green { return "g" } } }
+struct Ops { op: fn(int) -> int, label: fn(int) -> str, many: fn(int) -> [str], note: fn(str) }
+struct Box { ops: Ops, n: int }
+
+fn inc(x: int) -> int { return x + 1 }
+fn dbl(x: int) -> int { return x * 2 }
+fn tag(x: int) -> str { return "#" + str(x) }
+fn two(x: int) -> [str] { return [tag(x), tag(x + 1)] }
+fn say(s: str) { print("say", s) }
+fn swap(var b: Box) -> int { b.ops.op = dbl
+    return 5 }
+
+fn main() {
+    var b = Box(Ops(inc, tag, two, say), 1)
+    print(b.ops.op(1), b.ops.label(2), b.ops.many(3))
+    b.ops.note("hi" + "!")
+    var all: [str] = []
+    all.push(b.ops.label(b.ops.op(b.n)))
+    let items = b.ops.many(7)
+    var list = [b]
+    list.push(b)
+    for x in list { print(x.ops.op(10)) }
+    print(all, items, list[1].ops.label(9))
+    // the function is read before the arguments are worked out
+    print(b.ops.op(swap(b)), b.ops.op(5))
+    // x.f() on a constant or a variant is still f(x)
+    print(LIMIT.inc(), Red.shade(), Color.Green.shade())
+}

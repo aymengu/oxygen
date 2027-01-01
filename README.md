@@ -121,10 +121,9 @@ A struct field can hold one of your functions, which is how to keep handlers or 
     struct Command { name: str, action: fn(int) -> int }
 
     let c = Command("double", double)
-    let f = c.action
-    print(f(21))                     // 42
+    print(c.action(21))              // 42
 
-A field takes the name of your own function, or another function field. It does not take a parameter, a variable or an anonymous function, because those may use variables that are gone by the time it is called. For now a field is read into a variable to call it (`c.action(21)` is not accepted), its function cannot take or return that same struct, and a generic struct cannot have function fields. Structs holding one cannot be printed or compared, and stored functions cannot be called in a `parallel for`.
+A field takes the name of your own function, or another function field. It does not take a parameter, a variable or an anonymous function, because those may use variables that are gone by the time it is called. To call one, the struct must be in a variable, field or item, as in `c.action(21)` or `cmds[0].action(21)`; for the result of a call, store it first. A field cannot be named like a built-in, or like one of your functions if you call it this way. For now its function cannot take or return that same struct, and a generic struct cannot have function fields. Structs holding one cannot be printed or compared, and stored functions cannot be called in a `parallel for`.
 
 ## Working with lists
     let big = xs.filter(fn(x: int) -> bool { return x > 10 })
