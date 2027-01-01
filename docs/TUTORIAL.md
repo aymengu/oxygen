@@ -108,7 +108,7 @@ ABC a;b ell 2
 
 ## 6. Your own types
 
-A struct is built with its values in order. An enum is one of several shapes, and `match` must cover them all.
+A struct is built with its values in order. An enum is one of several shapes, and `match` must cover them all. You may write `Circle` or `Shape.Circle`.
 
 ```og
 struct Point { x: int, y: int }

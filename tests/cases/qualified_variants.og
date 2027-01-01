@@ -1,0 +1,20 @@
+// Color.Red is another way to write Red
+enum Color { Red, Green, Rgb(int, int, int) }
+enum Box[T] { Full(T), Empty }
+
+fn name(c: Color) -> str {
+    match c {
+        Color.Red { return "red" }
+        Green { return "green" }
+        Color.Rgb(r, g, b) { return f"rgb {r} {g} {b}" }
+    }
+}
+
+fn main() {
+    let colors = [Color.Red, Green, Color.Rgb(1, 2, 3)]
+    for c in colors { print(name(c)) }
+    print(Color.Red == Red, Color.Red in colors)
+    print(f"last: {name(Color.Green)}")
+    let b: Box[int] = Box.Empty
+    print(b, Box.Full(3))
+}
