@@ -1,0 +1,9 @@
+struct V { x: int, y: int }
+struct Bag[T] { items: [T] }
+fn add(a: V, b: V) -> V { return V(a.x + b.x, a.y + b.y) }
+fn grow(var a: V, by: int) { a.x += by; a.y += by }
+fn total(a: V, extra: [int]) -> int { return a.x + a.y + sum(extra) }
+fn count(a: V) -> int { return 2 }
+fn take[T](var b: Bag[T], x: T) { b.items.push(x) }
+fn size[T](b: Bag[T]) -> int { return len(b.items) }
+fn twice(a: V) -> V { return a.add(a) }

@@ -2181,9 +2181,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 c, _ = s.expr(('field', line, args[0], field))
                 return s.call_value(s.temp(ft, c, line), ft, field, args[1:], line)
         if isinstance(name, Method) and args and name not in s.fns:   # x.f() where f is in the file that x's type is from
-            t = s.receiver_type(args[0])
-            if isinstance(t, str) and '.' in t and f"{t.rsplit('.', 1)[0]}.{name}" in s.fns:
-                raise Err(line, f"'{name}' is in an imported file: write {t.rsplit('.', 1)[0]}.{name}(x, ...)")
+            found = s.imported_method(name, args[0])
+            if found:
+                name = found
+                if s.par and name in s.serial:
+                    why = s.serial[name]; why = why if why.startswith('a ') else why + '()'
+                    raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
         if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
@@ -2852,6 +2855,23 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         try: return s.type_of(e)
         except Err: return None
 
+    def imported_method(s, name, receiver):
+        """For x.f(): file.f when x's type is from that file and it has an f, else None."""
+        t = s.result_type(receiver)
+        if isinstance(t, App): t = t.base
+        if not isinstance(t, str) or '.' not in t: return None
+        found = f"{t.rsplit('.', 1)[0]}.{name}"
+        return found if found in s.fns else None
+
+    def result_type(s, e):
+        """receiver_type, which also follows calls, so that  a.add(b).add(c)  and  file.Type(1).f()  work."""
+        if e[0] != 'call': return s.receiver_type(e)
+        _, _, name, args = e
+        if isinstance(name, Method) and args and name not in s.fns: name = s.imported_method(name, args[0]) or name
+        if name in s.structs: return name
+        if name in s.fns and name not in s.generics: return s.fns[name][1]
+        return None
+
     def place_type(s, target):
         """The type of an assignment target. The code this emits is dropped."""
         mark, n = len(s.out), s.n
@@ -2919,6 +2939,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         found = index.get(n, [])
         return [body[j] for j in found[bisect.bisect_right(found, i):]]
 
+    def named(s, name):
+        """The function a call names, before types are known: for x.f() the only imported f, if there is one."""
+        if name in s.fns or not isinstance(name, Method): return name
+        found = [k for k in s.fns if k.endswith('.' + name) and not k.startswith('$.')]
+        return found[0] if len(found) == 1 else name
+
     def needs_list(s, n, node):
         """Whether the code in node uses n in a way only a list allows, so that  var n = [1, 2]  should make a list."""
         if isinstance(node, list): return any(s.needs_list(n, x) for x in node)
@@ -2931,7 +2957,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 target = args[0]
                 while target[0] == 'index': target = target[2]   # grid[y].push(x) needs grid to be a list of lists
                 if is_n(target): return True
-            if name in s.fns: wants = [t for _, t in s.fns[name][0]]
+            if s.named(name) in s.fns: wants = [t for _, t in s.fns[s.named(name)][0]]
             elif '$.' + name in s.fns and name not in s.structs: wants = [t for _, t in s.fns['$.' + name][0]]
             elif name in s.structs: wants = [t for _, t in s.structs[name][0]]
             elif name in s.templates: wants = [t for _, t in s.templates[name][1]]
@@ -2982,7 +3008,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                         item = s.evident(args[-1], env)
                         if item is not None: return ('list', item)
                 else:
-                    wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants and not s.generic_variant(name) else []
+                    wants = [t for _, t in s.fns[s.named(name)][0] if s.named(name) not in s.generics] if s.named(name) in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants and not s.generic_variant(name) else []
                     for a, t in zip(args, wants):
                         if is_n(a) and fits(t): return t
             elif pushes == 'wanted' and node[0] == 'return' and len(node) == 3 and isinstance(node[2], tuple):
@@ -4422,6 +4448,9 @@ def serial_functions(fns, fn_fields, types):
             for c in names:
                 if '.' in n and '.' not in c: why = c if c in SERIAL else found.get('$.' + c)   # an imported file sees only built-ins and imports
                 else: why = c if c in SERIAL and c not in fns and c not in types else found.get(c if c in fns else '$.' + c)   # write_file may be the program's own
+                if not why and isinstance(c, Method) and c not in fns:
+                    # x.f() may be f of the file that x's type is from, which is not known yet: any of them could be meant
+                    why = next((found[k] for k in list(found) if k.endswith('.' + c) and not k.startswith('$.')), None)
                 if why: found[n], more = why, True; break
     return found
 
