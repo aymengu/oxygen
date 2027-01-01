@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; the [language server](#editors) is new and basic (errors while typing and completion, but no hover, go to definition or rename); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The language server was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; the [language server](#editors) is new and basic (errors while typing, completion, hover and go to definition, but no rename); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The language server was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor, not yet in VS Code itself.
 
 Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
 
@@ -16,7 +16,7 @@ Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six sm
 | Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions can be stored in struct fields only, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | Packages are new: git only, no registry; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
-| Clear compile errors, shown while you type, and completion | The language server is basic; so is debugging (gdb, C-style names) |
+| Clear compile errors shown while you type, completion, hover and go to definition | The language server is basic; so is debugging (gdb, C-style names) |
 | Test cases, sanitizer tests and a compiler fuzzer | Automatic tests cover Linux only |
 | | Window UI is Windows only; the language can still change |
 
@@ -62,7 +62,7 @@ On Windows, without a C compiler:
 `fuzzy -q words folder` prints the ten best matches without the screen. `render` draws a spinning torus or a Wavefront OBJ model with a depth buffer and flat lighting. Both were tried on Linux only.
 
 ## Editors
-`oxy lsp` is a language server: it marks errors while you type, unsaved changes and imported files included, and completes names, fields, methods and imported names. For VS Code, [editors/vscode](editors/vscode/README.md) uses it and adds syntax highlighting. That page also has a setup for Neovim, and lists the limits.
+`oxy lsp` is a language server: it marks errors while you type, unsaved changes and imported files included, completes names, fields, methods and imported names, shows a declaration on hover and goes to it. For VS Code, [editors/vscode](editors/vscode/README.md) uses it and adds syntax highlighting. That page also has a setup for Neovim, and lists the limits.
 
 ## Language
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
@@ -683,14 +683,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 67% (49/73)**
+**Overall: 67% (50/74)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
 | Safety and correctness | 62% (5/8) |
 | Standard library | 73% (11/15) |
-| Tools | 78% (11/14) |
+| Tools | 80% (12/15) |
 | Speed | 33% (2/6) |
 | Platforms and release | 40% (4/10) |
 <!-- /progress -->
@@ -748,7 +748,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 78% (11/14)
+### Tools · 80% (12/15)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
@@ -760,7 +760,8 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] `oxy test` for users' own tests
 - [x] Debugging that steps through `.og` lines
 - [x] Language server: completion and errors while typing
-- [ ] Language server: hover, go to definition, rename, and completion from checked types
+- [x] Language server: hover and go to definition
+- [ ] Language server: rename, and completion from checked types
 - [x] Package manager: git repositories, pinned to commits
 - [ ] A package index, version ranges, and packages that do not share one set of file names
 

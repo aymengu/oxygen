@@ -1,8 +1,8 @@
 # Oxygen for VS Code
 
-Syntax highlighting, bracket matching, comment toggling, indentation, errors while you type and completion for `.og` files.
+Syntax highlighting, bracket matching, comment toggling, indentation, errors while you type, completion, hover and go to definition for `.og` files.
 
-Errors and completion come from `oxy lsp`, so the `oxy` command must be installed (see the main README). To use a clone instead, add this to your user settings:
+These come from `oxy lsp`, so the `oxy` command must be installed (see the main README). To use a clone instead, add this to your user settings:
 
     "oxygen.command": ["python3", "/path/to/oxygen/oxy"]
 
@@ -27,4 +27,5 @@ Tried with Neovim 0.9.5 on Linux.
 ## Limits
 - Completion goes by the text, not by full type checking: after a dot it knows a value's fields only when its type is written or it is built by name, as in `let p = Point(1, 2)`.
 - As with `oxy check`, a syntax error is reported alone, and type errors one per function.
-- No hover, go to definition or rename yet.
+- Hover and go to definition cover your own functions, types, constants, variables, fields and imports, not built-ins. Like completion, they go by the text.
+- No rename yet.
