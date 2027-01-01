@@ -1,0 +1,16 @@
+import "lib"
+enum Kind { A, B }
+struct S { k: Kind = Kind.B, x: float = -1, label: str = "hi", seen: {str: int} = {}, o: Option[int] = None }
+struct Req { id: int, n: int = 5 }
+struct Box[T] { item: T, n: int = 1 }
+fn main() {
+    var g = lib.Game()
+    var h = lib.Game()
+    g.names.push("a")
+    g.player.lives -= 1
+    print(g)
+    print(h)
+    print(lib.Game(score: 7), lib.Game(player: lib.Player(lane: 4)))
+    print(S())
+    print(Req(1), Req(id: 2), Req(3, 4), Box("q"), Box(2, n: 9))
+}
