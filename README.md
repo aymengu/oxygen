@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: checking a project split into many files is much faster (200 files and 6,400 functions: 3.4 s before, 0.7 s now). Just before that, a written list put into a generic type, as in `Box([1])` or `Some([1, 2])`, is now a list that can grow; before, it became a fixed array, so `push` failed, and `Some([1, 2])` did not compile. Large programs are built with gcc on Linux even when clang is installed, with no setting. Earlier the same day: a function with thousands of untyped lists no longer takes close to a minute to type check (2,000 empty lists: 52 s before, about 5 s now; 8,000 written lists: 25 s before, 1.6 s now); gcc builds large programs on all cores (a 20,000-line program: 28 s before, 20 s now on two cores); a `[x; n]` too big for the stack becomes a list instead of an error; and parallel loops no longer run on one core when clang lacks OpenMP and gcc is installed too. Tried as a new user with large data on a two-core cloud VM: reading a million lines took 43 ms, counting them in a map 0.25 s, and sorting five million ints 52 ms. Most mistakes from Python or C habits already got an error that says what to write.
+What changed last: four things found by writing programs as a new user. `panic("...")` and `input("name? ")` now exist. A value of an imported type takes method calls (`a.add(b)`), which matters in programs split into many files. A variant can hold an enum, so `Option[Color]`, `Result[int, ParseError]` and enums of enums compile. `let (a, b)`, `&T`, `loop`, `while let` and `dict[str, int]` get errors that say what to write. The same session wrote a bank ledger and a small expression interpreter, both free of leaks and memory errors under AddressSanitizer. The score is unchanged: these remove friction, but the larger blockers below remain.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -15,13 +15,14 @@ The biggest blockers:
 - Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
 - No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
 - Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits.
+- A map cannot hold maps, and a variant cannot hold a map: put the inner map in a struct.
 - The [language server](#editors) is basic: no rename. It was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor.
 
 See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
 
-Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. [Large programs](#large-programs) build slowly.
+Speed, checked 2027-01-01 with gcc 13.3 and rustc on a two-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level, or within 3 ms, on `primes`, `loop`, `calls`, `arrays` and `lists`, and clearly behind on `structs` (14 ms against 8 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C. [Large programs](#large-programs) build slowly.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -67,6 +68,8 @@ On Windows, without a C compiler:
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
 ## Large programs
+A project of 21 files and 8,144 lines, on two cores with gcc: `check` 0.7 s, `run --quick` 3.0 s, `run` 8.1 s (2027-01-01).
+
 Checked 2027-01-01 on a one-core cloud VM with gcc 13.3, using a generated program of 2,000 structs and 2,000 functions (18,000 lines):
 
 | Step | Time |

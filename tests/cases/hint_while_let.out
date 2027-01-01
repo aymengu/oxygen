@@ -1,0 +1,4 @@
+tests/cases/hint_while_let.og:2:11: error: expected a name, found 'let': there is no 'while let'; use 'while true' with a match, and 'break'
+    while let Some(x) = next() { }
+          ^
+exit 1
