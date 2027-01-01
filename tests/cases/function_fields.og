@@ -1,0 +1,34 @@
+// struct fields can hold your own functions
+struct Command { name: str, run_: fn(int) -> int, check: fn(str) -> bool }
+
+fn double(x: int) -> int { return x * 2 }
+fn square(x: int) -> int { return x * x }
+fn short(s: str) -> bool { return len(s) < 3 }
+fn apply(f: fn(int) -> int, x: int) -> int { return f(x) }
+
+fn dispatch(cmds: [Command], name: str, x: int) -> int {
+    for c in cmds {
+        if c.name == name {
+            let f = c.run_
+            return f(x)
+        }
+    }
+    return -1
+}
+
+fn main() {
+    var cmds = [Command("double", double, short)]
+    cmds.push(Command("sq" + "uare", square, short))
+    print(dispatch(cmds, "double", 5), dispatch(cmds, "square", 5), dispatch(cmds, "x", 1))
+    var c = cmds[0]
+    c.run_ = square
+    print(apply(c.run_, 3))
+    c.run_ = cmds[0].run_
+    let d = Command("copy", c.run_, c.check)
+    var f = d.run_
+    let ok = d.check
+    print(f(7), ok("ab"), ok("abc"))
+    f = square
+    print(f(7), apply(cmds[1].run_, 4))
+    print([1, 2].map(d.run_), ["a", "abcd"].count(d.check))
+}
