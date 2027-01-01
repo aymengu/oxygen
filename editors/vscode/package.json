@@ -1,8 +1,8 @@
 {
   "name": "oxygen-language",
   "displayName": "Oxygen",
-  "description": "Syntax highlighting, errors while typing and completion for Oxygen (.og)",
-  "version": "0.3.0",
+  "description": "Syntax highlighting, errors while typing, completion, hover and go to definition for Oxygen (.og)",
+  "version": "0.4.0",
   "publisher": "oxygen",
   "engines": {
     "vscode": "^1.60.0"

@@ -1,4 +1,4 @@
-"""oxy lsp: a small language server. It reports errors while you type and completes names.
+"""oxy lsp: a small language server: errors while you type, completion, hover and go to definition.
 
 Each check runs in its own process (oxy lsp-check), so a slow or broken one cannot take the server down
 and nothing is left over from one check to the next."""
@@ -101,6 +101,104 @@ def local_names(code):
             if n: found.setdefault(n, '')
     return found
 
+def module_file(path, name, unsaved):
+    """The file that  import "name"  in path means, and its text. The file is None for a built-in module."""
+    folder = os.path.dirname(path)
+    files = [os.path.join(folder, name + '.og')]
+    try:
+        root = oxyc.oxypkg.find_root(folder)
+        if root and name in oxyc.oxypkg.read(root)['lock']: files.append(os.path.join(root, oxyc.oxypkg.FOLDER, name, name + '.og'))
+    except (OSError, ValueError, KeyError, oxyc.oxypkg.Fail): pass   # a broken oxy.json is reported by the check
+    for file in files:
+        source = unsaved.get(os.path.realpath(file))
+        if source is None and os.path.isfile(file):
+            try: source = Path(file).read_text(encoding='utf-8-sig')
+            except (OSError, UnicodeDecodeError): source = ''
+        if source is not None: return file, source
+    return None, oxyc.MODULES.get(name, '')
+
+# ---------- hover and go to definition ----------
+def blank(text):
+    """The text with comments and the words of strs turned into spaces, so every position stays where it was.
+    What is inside { } in an f-string stays."""
+    def spaces(part): return re.sub(r'[^\n]', ' ', part)
+    def one(m):
+        if not m[0].startswith('f"'): return spaces(m[0])
+        return ''.join(part if part.startswith('{') and part != '{{' else spaces(part)
+                       for part in re.split(r'(\{\{|\{[^{}]*\})', m[0]))
+    return re.sub(r'(?:\bf)?"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', one, text, flags=re.S)
+
+def top_level(code, name):
+    """Where a file declares name: the offset, or None."""
+    for pattern in (rf'^[ \t]*(?:fn|struct|enum)\s+({name})\b', rf'^[ \t]*extern\b[^\n]*?\b(?:fn|type)\s+({name})\b', rf'^let\s+({name})\b'):
+        m = re.search(pattern, code, re.M)
+        if m: return m.start(1)
+    for e in re.finditer(r'^[ \t]*enum\s+\w+[^{\n]*\{([^}]*)\}', code, re.M):
+        for v in re.finditer(r'(\w+)(?:\([^)]*\))?', e[1]):
+            if v[1] == name: return e.start(1) + v.start(1)
+
+def field_of(code, struct, name):
+    m = re.search(rf'^[ \t]*struct\s+{struct}\b[^{{\n]*\{{([^}}]*)\}}', code, re.M)
+    found = m and re.search(rf'\b({name})\s*:', m[1])
+    return m.start(1) + found.start(1) if found else None
+
+def local(code, name, end):
+    """Where the function around the offset end declares name, the nearest one above."""
+    starts = [m.start() for m in re.finditer(r'^[ \t]*fn\s+\w+', code[:end], re.M)]
+    if not starts: return None
+    patterns = (rf'\b(?:let|var)\s+(?:\w+\s*,\s*)*({name})\b', rf'\bfor\s+(?:\w+\s*,\s*)?({name})\b',
+                rf'[(,]\s*(?:var\s+)?({name})\s*:', rf'\b[A-Z]\w*\([\w\s,]*?\b({name})\b[\w\s,]*\)\s*\{{')
+    found = [m.start(1) for p in patterns for m in re.finditer(p, code[starts[-1]:end])]
+    return starts[-1] + max(found) if found else None
+
+def declaration(text, line, character, path, unsaved):
+    """What the name at this position means: {file, line, start, end, text}, or None. file is None for a built-in module."""
+    lines = text.split('\n')
+    if line >= len(lines): return None
+    code = blank(text)
+    row = code.split('\n')[line]
+    at = len(before(lines[line], character))
+    word = next((m for m in re.finditer(r'[A-Za-z_]\w*', row) if m.start() <= at <= m.end()), None)
+    if not word: return None
+    name, head = word[0], row[:word.start()]
+    end = sum(len(l) + 1 for l in lines[:line]) + len(row)
+    imports = re.findall(r'^[ \t]*import\s+"(\w+)"', text, re.M)
+    names = local_names(code[:end])
+    owner = re.search(r'([\w\])]*)\.$', head)
+    file, source, offset = path, text, None
+    if owner:
+        owner = owner[1]
+        if owner in imports and owner not in names:
+            file, source = module_file(path, owner, unsaved)
+            offset = top_level(blank(source), name)
+        else:
+            enum = re.search(rf'^[ \t]*enum\s+{re.escape(owner)}\b', code, re.M) if owner else None
+            kind = names.get(owner, '')
+            if '.' in kind:
+                where, kind = kind.split('.', 1)
+                file, source = module_file(path, where, unsaved)
+            if re.fullmatch(r'\w+', kind): offset = field_of(blank(source), kind, name)
+            if offset is None:   # a variant after its enum, or a method call
+                file, source = path, text
+                offset = top_level(code, name) if enum or row[word.end():].lstrip().startswith('(') else None
+    else:
+        offset = None if row[word.end():].lstrip().startswith('(') else local(code, name, end)
+        if offset is None: offset = top_level(code, name)
+        if offset is None and name in imports:
+            file, source = module_file(path, name, unsaved)
+            if file: return {'file': file, 'line': 0, 'start': 0, 'end': 0, 'text': f'import "{name}"'}
+    if offset is None: return None
+    n = source.count('\n', 0, offset)
+    rows = source.split('\n')
+    first = rows[n].strip()
+    if re.match(r'(struct|enum)\b.*\{', first) and '}' not in first:   # show the whole of it
+        block = rows[n:next((i for i in range(n, len(rows)) if '}' in rows[i]), n) + 1]
+        first = '\n'.join(r.rstrip() for r in block[:30])
+    elif first.startswith('fn '): first = first.split('{')[0].rstrip()
+    column = offset - (source.rfind('\n', 0, offset) + 1)
+    start = units(rows[n][:column])
+    return {'file': file, 'line': n, 'start': start, 'end': start + units(name), 'text': first}
+
 def item(name, kind, detail=''):
     return {'label': name, 'kind': kind, **({'detail': detail} if detail else {})}
 
@@ -115,15 +213,7 @@ def completions(text, line, character, path, unsaved):
     local = local_names(code)
     imports = re.findall(r'^[ \t]*import\s+"(\w+)"', '\n'.join(lines), re.M)
 
-    def module(name):
-        file = os.path.join(os.path.dirname(path), name + '.og')
-        source = unsaved.get(os.path.realpath(file))
-        if source is None:
-            if os.path.isfile(file):
-                try: source = Path(file).read_text(encoding='utf-8-sig')
-                except (OSError, UnicodeDecodeError): source = ''
-            else: source = oxyc.MODULES.get(name, '')
-        return declarations(strip(source))
+    def module(name): return declarations(strip(module_file(path, name, unsaved)[1]))
 
     dot = re.search(r'([\w\])"]*)\.(\w*)$', head)
     if dot and not re.fullmatch(r'\d+', dot[1]):
@@ -225,7 +315,8 @@ class Server:
         result = None
         if method == 'initialize':
             result = {'capabilities': {'textDocumentSync': {'openClose': True, 'change': 1, 'save': True},
-                                       'completionProvider': {'triggerCharacters': ['.']}},
+                                       'completionProvider': {'triggerCharacters': ['.']},
+                                       'hoverProvider': True, 'definitionProvider': True},
                       'serverInfo': {'name': 'oxy lsp'}}
         elif method == 'textDocument/didOpen': s.documents[uri] = params['textDocument']['text']; s.changed(uri)
         elif method == 'textDocument/didChange': s.documents[uri] = params['contentChanges'][-1]['text']; s.changed(uri)
@@ -238,6 +329,14 @@ class Server:
             path = to_path(uri)
             at = params['position']
             result = completions(s.documents[uri], at['line'], at['character'], path, s.unsaved()) if path and uri in s.documents else []
+        elif method in ('textDocument/hover', 'textDocument/definition'):
+            path = to_path(uri)
+            at = params['position']
+            d = declaration(s.documents[uri], at['line'], at['character'], path, s.unsaved()) if path and uri in s.documents else None
+            if d and method == 'textDocument/hover': result = {'contents': {'kind': 'markdown', 'value': f"```oxygen\n{d['text']}\n```"}}
+            elif d and d['file']:
+                target = uri if d['file'] == path else next((u for u in s.documents if to_path(u) == d['file']), None) or Path(os.path.realpath(d['file'])).as_uri()
+                result = {'uri': target, 'range': {'start': {'line': d['line'], 'character': d['start']}, 'end': {'line': d['line'], 'character': d['end']}}}
         elif number is not None and method != 'shutdown':
             return s.send({'id': number, 'error': {'code': -32601, 'message': f'unsupported: {method}'}})
         if number is not None and method is not None: s.send({'id': number, 'result': result})

@@ -13,13 +13,17 @@ fs.writeFileSync(main, text);
 const uri = pathToFileURL(main).toString();
 const document = { languageId: 'oxygen', version: 1, uri: { scheme: 'file', fsPath: main, toString: () => uri }, getText: () => text };
 const events = {}, published = new Map(), subscriptions = [];
-let provider = null, done = () => {};
+let provider = null, hover = null, definition = null, done = () => {};
 const on = name => f => { events[name] = f; return { dispose() {} }; };
 const vscode = {
     workspace: { textDocuments: [document], getConfiguration: () => ({ get: () => [python, path.join(root, 'oxy')] }),
         onDidOpenTextDocument: on('open'), onDidChangeTextDocument: on('change'), onDidSaveTextDocument: on('save'), onDidCloseTextDocument: on('close') },
     languages: { createDiagnosticCollection: () => ({ set: (u, list) => { published.set(u, list); done(); }, clear: () => published.clear(), dispose() {} }),
-        registerCompletionItemProvider: (_, p) => { provider = p; return { dispose() {} }; } },
+        registerCompletionItemProvider: (_, p) => { provider = p; return { dispose() {} }; },
+        registerHoverProvider: (_, p) => { hover = p; return { dispose() {} }; },
+        registerDefinitionProvider: (_, p) => { definition = p; return { dispose() {} }; } },
+    Hover: class { constructor(text) { this.text = text; } }, MarkdownString: class { constructor(value) { this.value = value; } },
+    Location: class { constructor(uri, range) { this.uri = uri; this.range = range; } },
     window: { showWarningMessage: m => fail(m) }, Uri: { parse: s => s }, DiagnosticSeverity: { Error: 0 },
     Range: class { constructor(a, b, c, d) { this.at = [a, b, c, d]; } },
     Diagnostic: class { constructor(range, message) { this.range = range; this.message = message; } },
@@ -48,6 +52,10 @@ const next = () => new Promise(r => { const t = setTimeout(() => fail('no answer
     events.change({ document });   // not saved: the error goes while typing
     await answer;
     if (published.get(uri).length) fail('the error stayed after it was fixed');
+    const shown = await hover.provideHover(document, { line: 0, character: 4 });
+    if (!shown || !shown.text.value.includes('fn main()')) fail('no hover for main');
+    const place = await definition.provideDefinition(document, { line: 0, character: 4 });
+    if (!place || place.uri !== uri || place.range.at.join() !== '0,3,0,7') fail('wrong definition ' + JSON.stringify(place));
     extension.deactivate();
     fs.rmSync(folder, { recursive: true, force: true });
     console.log('PASS editor errors');

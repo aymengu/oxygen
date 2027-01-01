@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds and runs every case against its .out file, then plays snake."""
-import glob, os, subprocess, sys
+import difflib, glob, os, subprocess, sys
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 os.chdir(root)
@@ -23,8 +23,10 @@ def check(name, command, **options):
 
 for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.og")):
     src = src.replace("\\", "/")
-    ok = output(src) == open(src[:-3] + ".out").read()
+    seen, wanted = output(src), open(src[:-3] + ".out").read()
+    ok = seen == wanted
     print("PASS" if ok else "FAIL", src)
+    if not ok: sys.stdout.writelines(difflib.unified_diff(wanted.splitlines(True), seen.splitlines(True), "expected", "got"))
     result(src, ok)
 for script in ("editor", "lsp", "readme", "docs", "tool", "debug", "cache", "jsontext", "packages"):
     check(f"tests/{script}.py", [sys.executable, f"tests/{script}.py"])
