@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
+import math
 import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 import oxypkg
 
@@ -14,8 +15,9 @@ MAX_ERRORS = 10   # in one run
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
  |(?P<name>[A-Za-z_]\w*)
+ |(?P<char>'(?:\\[ntr'"\\]|[^'\\\n\x80-\U0010ffff])')
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
-STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+STRING = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'""")   # a str or a character, whose braces do not count
 PLAIN = re.compile(r'''"(?:\\[ntr"\\]|[^"\\\n])*"''')   # a str token
 
 class FString:
@@ -32,6 +34,10 @@ def token(src, pos):
         while i < len(src) and src[i] != '\n':
             c = src[i]
             if depth:
+                if c == "'":
+                    one = TOKEN.match(src, i)
+                    if not one or one.lastgroup != 'char': break
+                    i = one.end(); continue
                 if c == '"':
                     quoted = PLAIN.match(src, i)
                     if not quoted: break
@@ -75,7 +81,7 @@ def lex(src, start=1, at=None):
         if not m:
             c = src[pos]
             hint = {'!': "write 'not', not '!'",
-                    "'": 'strings use double quotes', '#': 'comments start with //', '?': "there is no '?': write  if x > 0 { 1 } else { 2 }",
+                    "'": "strings use double quotes; '...' is one ASCII character", '#': 'comments start with //', '?': "there is no '?': write  if x > 0 { 1 } else { 2 }",
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
             if c == '!' and out and out[-1][1] in ('println', 'print', 'format', 'vec', 'panic', 'assert'):
                 hint = 'there are no macros, so no \'!\': use print(...), f"...", [a, b] or assert(cond, message)'
@@ -85,6 +91,9 @@ def lex(src, start=1, at=None):
             newline(); line += 1; pos = m.end()
             continue
         where, pos = here(), m.end()
+        if k == 'char':   # 'a' is the byte number of that character, the same value as s[i]
+            c = v[1:-1]
+            k, v = 'int', str(ord({'n': '\n', 't': '\t', 'r': '\r'}.get(c[1:], c[-1]) if c[0] == '\\' else c))
         if k == 'ws':
             if (re.fullmatch(r'[ \t\r]*//[ \t]*\d+[ \t\r]*', v) and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']'))):
                 raise Err(where, "'//' starts a comment; to divide ints write  a / b, or add words if this is a comment")
@@ -454,11 +463,11 @@ class Parser:
                 if op in ('<<', '>>') and not 0 <= b <= 63: raise Err(line, "shift must be 0 to 63 in a constant")
                 v = a & b if op == '&' else a | b if op == '|' else a ^ b if op == '^' else a >> b if op == '>>' else ((a << b) + 2**63) % 2**64 - 2**63
             elif t == 'str' and op == '+': v = a[:-1] + b[1:]
-            elif t not in ('int', 'float') or op not in ('+', '-', '*', '/', '%') or (t == 'float' and op == '%'):
+            elif t not in ('int', 'float') or op not in ('+', '-', '*', '/', '%'):
                 raise Err(line, f"'{op}' on {t} is not allowed in a constant")
             elif op in ('/', '%'):
                 if b == 0: raise Err(line, "division by zero in a constant")
-                if t == 'float': v = a / b
+                if t == 'float': v = a / b if op == '/' else math.fmod(a, b)
                 else:   # towards zero, like at run time
                     q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
                     if q == 2**63: raise Err(line, "integer overflow in a constant")
@@ -785,12 +794,15 @@ class Parser:
             elif s.peek() == '.' and (f"{n}.{s.t[s.i+1][1]}" in s.consts or f"{n}.{s.t[s.i+1][1]}" in s.shared):
                 s.next(); n += '.' + s.next()   # a constant or enum variant of an imported file
             if s.eat('('):
-                args = []
+                args, names = [], {}
                 while not s.eat(')'):
+                    if s.kind() == 'name' and s.t[s.i+1][1] == ':' and s.t[s.i+2][1] != ':':   # P(x: 1, y: 2): checked against the fields later
+                        at = s.line(); names[len(args)] = (s.next(), at); s.next()
                     args.append(s.expr())
                     if s.peek() == ':': raise Err(s.line(), f"there are no named values: give them in order, as in {n}(a, b)")
                     if s.peek() == '=': raise Err(s.line(), "there are no named values such as sep= or end=: use write() to print without spaces or a new line" if n in ('print', 'write') else f"there are no named values: give them in order, as in {n}(a, b)")
                     if s.peek() != ')': s.need(',')
+                if names: args = Args(args); args.names = names
                 e = ('call', line, n, args)
             else: e = ('var', line, n)
         while True:
@@ -812,14 +824,18 @@ class Parser:
                 e = ('call', l, Method(n), args)
             else: return e
 
+class Args(list):
+    """The values of a call where some are written as  name: value. names maps a position to (name, line)."""
+    names = {}
+
 DOTTED = set()   # (line, x) for each x.f(...), to suggest a missing import
 
 # ---------- type checker + C generator ----------
 PRIM = {'int':'int64_t', 'float':'double', 'bool':'bool', 'str':'ox_str'}
-BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','text','show','input','eof','read_file','args','is_int','is_float','split'}
+BUILTINS = {'push','pop','print','len','str','int','float','sqrt','write','key','sleep','random','clear','home','window','running','rect','triangle','text','show','input','eof','read_file','args','is_int','is_float','split'}
 # the only built-in names a program cannot define itself; its own definition of any other one is used instead
 RESERVED = {'push', 'pop', 'print', 'len', 'str', 'int', 'float'}
-UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'text': ['int','int',None,'int'], 'show': [],
+UI = {'window': ['str','int','int'], 'running': [], 'rect': ['int']*5, 'triangle': ['int']*7, 'text': ['int','int',None,'int'], 'show': [],
       'mouse_x': [], 'mouse_y': [], 'key_text': []}
 # enums that come with a built-in call
 STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str'])]),
@@ -926,7 +942,10 @@ def substitute(t, bound):
 
 def substitute_body(node, bound):
     """The same for the types written on 'let' and 'var' in a function body."""
-    if isinstance(node, list): return [substitute_body(x, bound) for x in node]
+    if isinstance(node, list):
+        out = [substitute_body(x, bound) for x in node]
+        if isinstance(node, Args): out = Args(out); out.names = node.names
+        return out
     if not isinstance(node, tuple): return node
     if len(node) == 6 and node[0] == 'let': return (*node[:4], substitute(node[4], bound), substitute_body(node[5], bound))
     return tuple(substitute_body(x, bound) for x in node)
@@ -1484,10 +1503,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return (same if op == '==' else s.temp('bool', f"!{same}", line)), 'bool'
             if ta == 'str' and op == '+': return s.temp('str', f"ox_concat({a}, {b}, {line})", line, True), 'str'
             if ta == 'str' and PREC[op] == 4: return s.temp('bool', f"ox_str_cmp({a}, {b}) {op} 0", line), 'bool'
-            if ta not in ('int','float') or (op == '%' and ta != 'int'):
+            if ta not in ('int','float'):
                 raise Err(line, f"'{op}' does not work on {tname(ta)}")
             if PREC[op] == 4: return s.temp('bool', f"{a} {op} {b}", line), 'bool'
-            if ta == 'float': return s.temp(ta, f"{a} {op} {b}", line), ta
+            if ta == 'float': return s.temp(ta, f"fmod({a}, {b})" if op == '%' else f"{a} {op} {b}", line), ta
             # a positive constant divisor cannot fail, and plain C lets the compiler replace the division
             if op in ('/', '%') and b.startswith('INT64_C(') and b != 'INT64_C(0)': return s.temp(ta, f"{a} {op} {b}", line), ta
             f = {'+':'ox_add','-':'ox_sub','*':'ox_mul','/':'ox_div','%':'ox_mod'}[op]
@@ -1992,6 +2011,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {base}[{', '.join(['int'] * len(names))}] = {name}(...)")
         return App(base, [bound[n] for n in names]), new
 
+    def check_names(s, name, args, line):
+        """Names in a constructor do not reorder anything: each must be the field at that position."""
+        if name in s.templates: fields = s.templates[name][1]
+        elif name in s.structs: fields = s.structs[name][0]
+        else: raise Err(line, f"only a struct can be built with names: give the values in order, as in {name}(a, b)")
+        order = [f for f, _ in fields]
+        for i, (field, at) in args.names.items():
+            if field not in order: raise Err(at, f"{name} has no field '{field}' (its fields are {', '.join(order)})")
+            if i >= len(order) or order[i] != field:
+                raise Err(at, f"'{field}' is out of order: fields are given as declared, {', '.join(order)}")
+
     def extern(s, proto, params, ret, node):
         """A function that hands its values to a C function. The C compiler checks them against the header."""
         _, line, header, lib, name = node
@@ -2044,6 +2074,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 text = args[0][0] not in ('array', 'repeat', 'map') and s.peek_type(args[0]) == 'str'
                 name = 'count_str' if text else 'count_value'
             name = '$.' + name
+        if isinstance(args, Args): s.check_names(name, args, line)
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -3606,6 +3637,11 @@ HELPERS = {
     if ox_start < ox_len { ox_out.push(ox_s[ox_start..ox_len]) }
     return ox_out
 }''',
+    'clamp': '''fn clamp[OxT](ox_x: OxT, ox_lo: OxT, ox_hi: OxT) -> OxT {
+    if ox_x < ox_lo { return ox_lo }
+    if ox_x > ox_hi { return ox_hi }
+    return ox_x
+}''',
     'repeat': '''fn repeat(ox_s: str, ox_n: int) -> str {
     var ox_out = ""
     for ox_i in 0..ox_n { ox_out += ox_s }
@@ -4717,6 +4753,13 @@ static void ox_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
     if (!ox_dc) return;
     RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
     SetDCBrushColor(ox_dc, ox_rgb(color)); FillRect(ox_dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+static void ox_triangle(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t x3, int64_t y3, int64_t color) {
+    if (!ox_dc) return;
+    POINT p[3] = {{(LONG)x1, (LONG)y1}, {(LONG)x2, (LONG)y2}, {(LONG)x3, (LONG)y3}};
+    SetDCBrushColor(ox_dc, ox_rgb(color)); SetDCPenColor(ox_dc, ox_rgb(color));
+    SelectObject(ox_dc, GetStockObject(DC_BRUSH)); SelectObject(ox_dc, GetStockObject(DC_PEN));
+    Polygon(ox_dc, p, 3);   /* the pen covers the edges, so triangles that share one leave no gap */
 }
 static void ox_text_str(int64_t x, int64_t y, ox_str s, int64_t color) {
     if (!ox_dc) return;
