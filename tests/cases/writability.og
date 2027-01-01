@@ -1,0 +1,13 @@
+struct P { x: int, y: float }
+struct Box[T] { item: T, n: int }
+fn g[T](v: T) -> P { return P(x: 1, y: 2) }
+let R = 7.5 % 2.0
+fn main() {
+    print(P(x: 1, y: 2), P(1, y: 2.5), Box(item: "a", n: 1), g(1))
+    var f = -7.5
+    f %= 2.0
+    print(R, f, 7.5 % 2, -7 % 2)
+    let s = "a(\n'"
+    print('a', s[0] == 'a', s[1] == '(', s[2] == '\n', s[3] == '\'', f"{'}'} {'"'}")
+    print(clamp(5, 0, 3), clamp(-1.5, 0.0, 1.0), clamp(f, 0, 1), clamp(2.5, 0, 1))
+}

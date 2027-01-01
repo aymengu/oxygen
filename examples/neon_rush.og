@@ -1,0 +1,538 @@
+// Neon Rush: a 3D runner written in Oxygen.
+// Left/Right or A/D change lane, Up/W/Space jump, P pause, Esc menu/quit.
+// Window programs run on Windows: oxy build examples/neon_rush.og
+
+enum Mode { Title, Playing, Paused, Over }
+enum Kind { Block, Barrier, Gem, Shield }
+
+struct Thing { kind: Kind, lane: int, z: float, live: bool }
+struct Spark { x: float, y: float, vx: float, vy: float, life: float, color: int }
+struct Game {
+    mode: Mode,
+    lane: int, x: float, y: float, vy: float,      // the ship: target lane, position and jump speed
+    speed: float, dist: float,
+    next_row: float, safe: int,                    // distance to the next row, and its free lane
+    score: int, bank: float,                       // bank holds the fraction of a point
+    best: int, gems: int, combo: int, shields: int,
+    shake: float, safe_time: float, clock: float, flash: float, new_best: bool
+}
+
+let SHIP_Z = 6.0
+let FAR_Z = 70.0
+let BEST_FILE = "neon_rush_best.txt"
+
+// Where the middle of a lane is, from -4 for lane 0 to 4 for lane 4.
+fn lane_x(lane: int) -> float { return float(lane * 2 - 4) }
+
+fn new_game(mode: Mode, best: int) -> Game {
+    return Game(
+        mode: mode,
+        lane: 2, x: 0.0, y: 0.0, vy: 0.0,
+        speed: 20.0, dist: 0.0,
+        next_row: 12.0, safe: 2,
+        score: 0, bank: 0.0,
+        best: best, gems: 0, combo: 1, shields: 3,
+        shake: 0.0, safe_time: 0.0, clock: 0.0, flash: 0.0, new_best: false
+    )
+}
+
+// ---------- projection ----------
+
+fn sx(x: float, z: float) -> int { return 450 + int(x * 520.0 / z) }
+fn sy(y: float, z: float) -> int { return 230 + int((2.6 - y) * 520.0 / z) }
+
+// Mixes two colours; t goes from 0 (a) to 1 (b).
+fn mix(a: int, b: int, t: float) -> int {
+    let k = int(clamp(t, 0, 1) * 256)
+    let r = ((a >> 16 & 255) * (256 - k) + (b >> 16 & 255) * k) >> 8
+    let g = ((a >> 8 & 255) * (256 - k) + (b >> 8 & 255) * k) >> 8
+    let c = ((a & 255) * (256 - k) + (b & 255) * k) >> 8
+    return r << 16 | g << 8 | c
+}
+
+fn fog(color: int, z: float) -> int { return mix(color, 0x3A1460, (z - 25.0) / 50.0) }
+
+// A four-cornered shape, corners given in order around it.
+fn quad(x1: int, y1: int, x2: int, y2: int, x3: int, y3: int, x4: int, y4: int, color: int) {
+    triangle(x1, y1, x2, y2, x3, y3, color)
+    triangle(x1, y1, x3, y3, x4, y4, color)
+}
+
+// A shape with level top and bottom edges.
+fn trapezoid(y1: int, left1: int, right1: int, y2: int, left2: int, right2: int, color: int) {
+    quad(left1, y1, right1, y1, right2, y2, left2, y2, color)
+}
+
+// A box on the road: the faces the camera can see, then glowing edges.
+fn box(x: float, y: float, z: float, w: float, h: float, d: float, color: int) {
+    let near = max(1.5, z - d / 2.0)
+    let far = z + d / 2.0
+    if far <= near { return }
+    let l = x - w / 2.0
+    let r = x + w / 2.0
+    let top = y + h
+    let side = fog(mix(color, 0x000000, 0.45), z)
+    if sx(l, near) > 450 { quad(sx(l, far), sy(top, far), sx(l, near), sy(top, near), sx(l, near), sy(y, near), sx(l, far), sy(y, far), side) }
+    if sx(r, near) < 450 { quad(sx(r, near), sy(top, near), sx(r, far), sy(top, far), sx(r, far), sy(y, far), sx(r, near), sy(y, near), side) }
+    if top < 2.6 { trapezoid(sy(top, far), sx(l, far), sx(r, far), sy(top, near), sx(l, near), sx(r, near), fog(mix(color, 0xFFFFFF, 0.3), z)) }
+    let fx = sx(l, near)
+    let fy = sy(top, near)
+    let fw = sx(r, near) - fx
+    let fh = sy(y, near) - fy
+    rect(fx, fy, fw, fh, fog(color, z))
+    let edge = fog(mix(color, 0xFFFFFF, 0.65), z)
+    rect(fx, fy, fw, 2, edge)
+    rect(fx, fy + fh - 2, fw, 2, edge)
+    rect(fx, fy, 2, fh, edge)
+    rect(fx + fw - 2, fy, 2, fh, edge)
+}
+
+// A diamond shaped gem that spins by changing its width.
+fn gem(x: float, y: float, z: float, turn: float, color: int) {
+    if z < 1.5 { return }
+    let cx = sx(x, z)
+    let cy = sy(y, z)
+    let h = int(0.55 * 520.0 / z)
+    let w = int(0.42 * 520.0 / z * (0.25 + 0.75 * abs(cos(turn))))
+    trapezoid(cy - h, cx, cx, cy, cx - w, cx + w, fog(mix(color, 0xFFFFFF, 0.4), z))
+    trapezoid(cy, cx - w, cx + w, cy + h, cx, cx, fog(color, z))
+    rect(cx - 1, cy - h / 2, 2, h, fog(0xFFFFFF, z))
+}
+
+// ---------- block letters ----------
+
+fn make_font() -> {str: str} {
+    var f: {str: str} = {}
+    f["A"] = "01110100011000111111100011000110001"
+    f["B"] = "11110100011000111110100011000111110"
+    f["C"] = "01111100001000010000100001000001111"
+    f["D"] = "11110100011000110001100011000111110"
+    f["E"] = "11111100001000011110100001000011111"
+    f["F"] = "11111100001000011110100001000010000"
+    f["G"] = "01111100001000010011100011000101111"
+    f["H"] = "10001100011000111111100011000110001"
+    f["I"] = "11111001000010000100001000010011111"
+    f["L"] = "10000100001000010000100001000011111"
+    f["M"] = "10001110111010110101100011000110001"
+    f["N"] = "10001110011010110011100011000110001"
+    f["O"] = "01110100011000110001100011000101110"
+    f["P"] = "11110100011000111110100001000010000"
+    f["R"] = "11110100011000111110101001001010001"
+    f["S"] = "01111100001000001110000010000111110"
+    f["T"] = "11111001000010000100001000010000100"
+    f["U"] = "10001100011000110001100011000101110"
+    f["V"] = "10001100011000110001100010101000100"
+    f["W"] = "10001100011000110101101011010101010"
+    f["X"] = "10001100010101000100010101000110001"
+    f["Y"] = "10001100010101000100001000010000100"
+    f["0"] = "01110100011001110101110011000101110"
+    f["1"] = "00100011000010000100001000010001110"
+    f["2"] = "01110100010000100010001000100011111"
+    f["3"] = "11110000010000101110000010000111110"
+    f["4"] = "00010001100101010010111110001000010"
+    f["5"] = "11111100001111000001000011000101110"
+    f["6"] = "00110010001000011110100011000101110"
+    f["7"] = "11111000010001000100010000100001000"
+    f["8"] = "01110100011000101110100011000101110"
+    f["9"] = "01110100011000101111000010001001100"
+    return f
+}
+
+fn big_width(s: str, size: int) -> int { return len(s) * 6 * size - size }
+
+fn big(font: {str: str}, s: str, x: int, y: int, size: int, color: int) {
+    for i in 0..len(s) {
+        let bits = font.get(s[i..i + 1], "")
+        if bits == "" { continue }
+        for p in 0..35 {
+            if bits[p] == '1' { rect(x + i * 6 * size + p % 5 * size, y + p / 5 * size, size - 1, size - 1, color) }
+        }
+    }
+}
+
+// Centred block letters with a coloured shadow.
+fn title(font: {str: str}, s: str, y: int, size: int, color: int, shadow: int) {
+    let x = 450 - big_width(s, size) / 2
+    big(font, s, x + size / 2 + 1, y + size / 2 + 1, size, shadow)
+    big(font, s, x, y, size, color)
+}
+
+fn panel(x: int, y: int, w: int, h: int, edge: int) {
+    rect(x, y, w, h, 0x120A26)
+    rect(x, y, w, 3, edge)
+    rect(x, y + h - 3, w, 3, edge)
+    rect(x, y, 3, h, edge)
+    rect(x + w - 3, y, 3, h, edge)
+}
+
+// ---------- scenery ----------
+
+fn sky(g: Game) {
+    for i in 0..23 { rect(0, i * 10, 900, 10, mix(0x07041A, 0x5A1A6E, float(i) / 22.0)) }
+    for i in 0..60 {
+        let x = (i * 149 + 37) % 900
+        let y = (i * 83 + 11) % 150
+        let s = if (i + int(g.clock * 3.0)) % 11 == 0 { 3 } else { 2 }
+        rect(x, y, s, s, 0x9FA8E0)
+    }
+    // the sun, cut by dark bands near its foot
+    for i in -50..50 {
+        let dy = i * 2
+        let half = int(sqrt(float(10000 - dy * dy)))
+        if dy > 10 and (dy + int(g.clock * 12.0)) % 14 < 4 { continue }
+        rect(450 - half, 150 + dy, half * 2, 2, mix(0xFFE45C, 0xFF2E88, float(dy + 100) / 200.0))
+    }
+    // city on the horizon, drifting as the ship moves
+    let shift = int(g.x * 12.0)
+    for i in 0..26 {
+        let h = 18 + (i * 53 + 29) % 47
+        let x = i * 38 - 40 - shift
+        if x > 330 and x < 540 { continue }
+        rect(x, 230 - h, 32, h, 0x140A2E)
+        rect(x, 230 - h, 32, 2, 0x8A3CFF)
+        for w in 0..3 { rect(x + 6 + w * 9, 236 - h + (i * 7 + w * 5) % 14, 3, 4, 0xFFD46B) }
+    }
+}
+
+fn road(g: Game, cam: float) {
+    var y = 230
+    while y < 600 {
+        let z = 2.6 * 520.0 / float(y - 229)
+        let far = (z - 25.0) / 50.0
+        let stripe = int((z + g.dist) / 4.0) % 2
+        rect(0, y, 900, 3, mix(if stripe == 0 { 0x1A0B33 } else { 0x220F40 }, 0x3A1460, far))
+        let l = sx(-5.0 - cam, z)
+        let r = sx(5.0 - cam, z)
+        rect(l, y, r - l, 3, mix(if stripe == 0 { 0x17172B } else { 0x1D1D36 }, 0x3A1460, far))
+        let edge = max(2, int(0.22 * 520.0 / z))
+        let glow = mix(0x18F0FF, 0x3A1460, far)
+        rect(l - edge, y, edge, 3, glow)
+        rect(r, y, edge, 3, glow)
+        if int((z + g.dist) / 2.0) % 2 == 0 {
+            let thick = max(1, int(0.07 * 520.0 / z))
+            let dash = mix(0xB44CFF, 0x3A1460, far)
+            for i in 0..4 { rect(sx(-3.0 + float(i) * 2.0 - cam, z) - thick / 2, y, thick, 3, dash) }
+        }
+        y += 3
+    }
+    // lamp posts on both sides
+    for i in 0..8 {
+        let z = 66.0 - (g.dist + float(i) * 9.0) % 72.0
+        if z < 3.0 { continue }
+        for side in 0..2 {
+            let x = float(side) * 14.0 - 7.0 - cam
+            box(x, 0.0, z, 0.25, 2.2, 0.25, if side == 0 { 0xFF2E88 } else { 0x18F0FF })
+        }
+    }
+}
+
+// ---------- the ship ----------
+
+fn ship(g: Game, cam: float) {
+    let z = SHIP_Z
+    let cx = sx(g.x - cam, z)
+    let ground = sy(0.0, z)
+    let cy = sy(0.45 + g.y, z)
+    let spread = int(48.0 - g.y * 9.0)
+    rect(cx - spread, ground - 4, spread * 2, 6, 0x07040F)
+    if g.safe_time > 0 and int(g.clock * 16.0) % 2 == 0 { return }
+    let lean = int((lane_x(g.lane) - g.x) * 9.0)
+    let flame = 10 + random(14)
+    for side in 0..2 {
+        let ex = cx - 30 + side * 46
+        trapezoid(cy + 16, ex, ex + 14, cy + 16 + flame, ex + 7, ex + 7, 0xFF8A1E)
+        trapezoid(cy + 16, ex + 4, ex + 10, cy + 10 + flame, ex + 7, ex + 7, 0xFFF2A0)
+    }
+    trapezoid(cy - 34, cx + lean - 4, cx + lean + 4, cy + 4, cx - 26, cx + 26, 0x37E6FF)
+    trapezoid(cy + 4, cx - 26, cx + 26, cy + 18, cx - 34, cx + 34, 0x1593C9)
+    trapezoid(cy - 6, cx - 26, cx - 20, cy + 16 - lean / 3, cx - 66, cx - 30, 0xB44CFF)
+    trapezoid(cy - 6, cx + 20, cx + 26, cy + 16 + lean / 3, cx + 30, cx + 66, 0xB44CFF)
+    trapezoid(cy - 24, cx + lean / 2 - 3, cx + lean / 2 + 3, cy - 4, cx - 10, cx + 10, 0x0B1E3A)
+    rect(cx - 34, cy + 16, 68, 3, 0xFFFFFF)
+}
+
+// ---------- rules ----------
+
+// A new row far ahead. One lane is always free, and it never moves by more than one.
+fn add_row(var g: Game, var things: [Thing]) {
+    g.safe = clamp(g.safe + random(3) - 1, 0, 4)
+    let fill = min(70, 30 + int(g.dist / 40.0))
+    for lane in 0..5 {
+        if lane == g.safe { continue }
+        if random(100) < fill {
+            let kind = if random(100) < 30 { Barrier } else { Block }
+            things.push(Thing(kind: kind, lane: lane, z: FAR_Z, live: true))
+        }
+    }
+    let roll = random(100)
+    if roll < 3 and g.shields < 3 { things.push(Thing(kind: Shield, lane: g.safe, z: FAR_Z, live: true)) }
+    else if roll < 65 { things.push(Thing(kind: Gem, lane: g.safe, z: FAR_Z, live: true)) }
+}
+
+fn burst(var sparks: [Spark], x: int, y: int, color: int, count: int) {
+    for i in 0..count {
+        let vx = float(random(400) - 200)
+        let vy = float(random(400) - 300)
+        let life = 0.4 + float(random(40)) / 100.0
+        sparks.push(Spark(x: float(x), y: float(y), vx: vx, vy: vy, life: life, color: color))
+    }
+}
+
+fn end_run(var g: Game) {
+    g.mode = Over
+    if g.score <= g.best { return }
+    g.best = g.score
+    g.new_best = true
+    let _ = try_write_file(BEST_FILE, str(g.best))
+}
+
+fn move_ship(var g: Game, dt: float) {
+    g.x += (lane_x(g.lane) - g.x) * min(1.0, dt * 16.0)
+    if g.y > 0 or g.vy > 0 {
+        g.vy -= 26.0 * dt
+        g.y += g.vy * dt
+        if g.y <= 0 {
+            g.y = 0.0
+            g.vy = 0.0
+        }
+    }
+    g.safe_time -= dt
+}
+
+// What happens when the ship reaches a thing in its lane. False if it jumped over it or cannot be hurt.
+fn touch(var g: Game, kind: Kind, var sparks: [Spark]) -> bool {
+    let px = sx(g.x * 0.4, SHIP_Z)
+    let py = sy(0.6 + g.y, SHIP_Z)
+    match kind {
+        Gem {
+            if g.y > 1.6 { return false }
+            g.gems += 1
+            g.score += 100 * g.combo
+            g.combo = min(8, g.combo + 1)
+            burst(sparks, px, py, 0xFFD23F, 14)
+        }
+        Shield {
+            if g.y > 1.6 { return false }
+            g.shields = min(3, g.shields + 1)
+            burst(sparks, px, py, 0x4CFF9A, 22)
+        }
+        Block { return crash(g, 2.0, sparks) }
+        Barrier { return crash(g, 0.55, sparks) }
+    }
+    return true
+}
+
+// Running into something solid, unless the ship is high enough or was just hit.
+fn crash(var g: Game, height: float, var sparks: [Spark]) -> bool {
+    if g.safe_time > 0 or g.y > height { return false }
+    g.shields -= 1
+    g.combo = 1
+    g.shake = 0.45
+    g.flash = 0.18
+    g.safe_time = 1.3
+    burst(sparks, sx(g.x * 0.4, SHIP_Z), sy(0.6 + g.y, SHIP_Z), 0xFF3B5C, 40)
+    if g.shields <= 0 { end_run(g) }
+    return true
+}
+
+fn update(var g: Game, var things: [Thing], var sparks: [Spark], dt: float) {
+    g.speed = min(52.0, 20.0 + g.dist / 45.0)
+    g.dist += g.speed * dt
+    g.bank += g.speed * dt * float(g.combo)
+    g.score += int(g.bank)
+    g.bank %= 1.0
+    move_ship(g, dt)
+
+    g.next_row -= g.speed * dt
+    if g.next_row <= 0 {
+        add_row(g, things)
+        g.next_row += max(12.0, g.speed * 0.5)
+    }
+
+    for i in 0..len(things) {
+        let before = things[i].z
+        things[i].z -= g.speed * dt
+        let t = things[i]
+        if not t.live or t.z > 6.6 or before < 5.4 { continue }
+        if abs(lane_x(t.lane) - g.x) > 1.1 { continue }
+        if touch(g, t.kind, sparks) { things[i].live = false }
+    }
+    // rows are added at the far end, so the oldest things are at the front
+    while len(things) > 0 and things[0].z < 2.0 { things.remove(0) }
+}
+
+fn move_sparks(var sparks: [Spark], dt: float) {
+    for i in len(sparks) - 1..-1 step -1 {   // backwards, as some are removed
+        sparks[i].x += sparks[i].vx * dt
+        sparks[i].y += sparks[i].vy * dt
+        sparks[i].vy += 500.0 * dt
+        sparks[i].life -= dt
+        if sparks[i].life <= 0 { sparks.remove(i) }
+    }
+}
+
+// ---------- drawing ----------
+
+fn hud(g: Game, font: {str: str}) {
+    panel(14, 14, 230, 66, 0x18F0FF)
+    text(28, 22, "SCORE", 0x8FD8FF)
+    big(font, str(g.score), 28, 46, 3, 0xFFFFFF)
+
+    panel(656, 14, 230, 66, 0xFF2E88)
+    text(670, 22, "SHIELDS", 0xFF9AC4)
+    for i in 0..3 { rect(670 + i * 38, 48, 30, 18, if i < g.shields { 0x4CFF9A } else { 0x33234D }) }
+    text(800, 22, "GEMS", 0xFFD23F)
+    big(font, str(g.gems), 800, 46, 3, 0xFFD23F)
+
+    panel(330, 14, 240, 40, 0xB44CFF)
+    text(344, 24, "SPEED", 0xD9B3FF)
+    let bars = int((g.speed - 20.0) / 32.0 * 14.0) + 1
+    for i in 0..15 { rect(404 + i * 10, 26, 7, 16, if i < bars { mix(0x18F0FF, 0xFF2E88, float(i) / 14.0) } else { 0x2A1C45 }) }
+    if g.combo > 1 { title(font, "X" + str(g.combo), 66, 4, 0xFFE45C, 0xFF2E88) }
+}
+
+fn draw(g: Game, things: [Thing], sparks: [Spark], font: {str: str}) {
+    let cam = g.x * 0.6
+    sky(g)
+    road(g, cam)
+    var drawn = false
+    for i in len(things) - 1..-1 step -1 {   // far things first, so near ones cover them
+        let t = things[i]
+        if not t.live { continue }
+        if t.z < SHIP_Z and not drawn {
+            ship(g, cam)
+            drawn = true
+        }
+        let x = lane_x(t.lane) - cam
+        match t.kind {
+            Block { box(x, 0.0, t.z, 1.6, 1.5, 1.4, 0xE8274B) }
+            Barrier { box(x, 0.0, t.z, 1.8, 0.55, 0.5, 0xFF9E1F) }
+            Gem { gem(x, 0.8, t.z, g.clock * 4.0, 0xFFC21F) }
+            Shield { gem(x, 0.9, t.z, g.clock * 3.0, 0x2CFF8A) }
+        }
+    }
+    if not drawn and g.mode != Title { ship(g, cam) }
+    for s in sparks { rect(int(s.x), int(s.y), 5, 5, s.color) }
+}
+
+fn button(font: {str: str}, label: str, y: int, clock: float) {
+    let edge = mix(0x18F0FF, 0xFF2E88, (sin(clock * 4.0) + 1.0) / 2.0)
+    panel(330, y, 240, 62, edge)
+    title(font, label, y + 17, 4, 0xFFFFFF, edge)
+}
+
+fn menus(g: Game, font: {str: str}) {
+    if g.mode == Title {
+        title(font, "NEON RUSH", 70, 12, 0xFFFFFF, 0xFF2E88)
+        button(font, "PLAY", 260, g.clock)
+        panel(210, 370, 480, 160, 0x8A3CFF)
+        text(240, 388, "Left / Right  or  A / D      change lane", 0xFFFFFF)
+        text(240, 414, "Up / W / Space                   jump the orange barriers", 0xFFFFFF)
+        text(240, 440, "Gold gems                            build your combo, up to x8", 0xFFD23F)
+        text(240, 466, "Green gems                          repair a shield", 0x4CFF9A)
+        text(240, 492, "P  pause          Esc  quit", 0xB9A8E0)
+        if g.best > 0 { text(390, 550, f"Best score: {g.best}", 0xFFE45C) }
+    } else {
+        hud(g, font)
+    }
+    if g.mode == Paused {
+        panel(270, 200, 360, 190, 0x18F0FF)
+        title(font, "PAUSED", 235, 7, 0xFFFFFF, 0x18F0FF)
+        text(372, 320, "P or click to go on", 0xFFFFFF)
+        text(390, 348, "Esc for the menu", 0xB9A8E0)
+    }
+    if g.mode == Over {
+        panel(220, 110, 460, 380, 0xFF2E88)
+        title(font, "GAME OVER", 140, 7, 0xFFFFFF, 0xFF2E88)
+        text(428, 220, "SCORE", 0x8FD8FF)
+        title(font, str(g.score), 245, 8, 0xFFE45C, 0x8A3CFF)
+        text(385, 325, f"Gems {g.gems}     Best {g.best}", 0xFFFFFF)
+        if g.new_best { title(font, "NEW BEST", 355, 3, 0x4CFF9A, 0x0E5A38) }
+        button(font, "AGAIN", 400, g.clock)
+        text(372, 505, "Enter to retry, Esc for the menu", 0xB9A8E0)
+    }
+}
+
+// Returns false when the player asks to quit.
+fn press(var g: Game, var things: [Thing], var sparks: [Spark], k: int) -> bool {
+    let ok = k == 13 or k == ' ' or k == 5       // Enter, Space or a click
+    var restart = false
+    var menu = false
+    match g.mode {
+        Title {
+            if k == 27 { return false }          // Esc
+            restart = ok
+        }
+        Playing {
+            if (k == 3 or k == 'a') and g.lane > 0 { g.lane -= 1 }
+            if (k == 4 or k == 'd') and g.lane < 4 { g.lane += 1 }
+            if (k == 1 or k == 'w' or k == ' ') and g.y == 0 { g.vy = 9.0 }
+            if k == 'p' or k == 27 { g.mode = Paused }
+        }
+        Paused {
+            if k == 'p' or ok { g.mode = Playing }
+            menu = k == 27
+        }
+        Over {
+            // Space is left out, so a late jump does not skip this screen
+            restart = k == 13 or k == 'r' or k == 5
+            menu = k == 27
+        }
+    }
+    if restart or menu {
+        things.clear()
+        sparks.clear()
+        let clock = g.clock
+        g = new_game(if menu { Title } else { Playing }, g.best)
+        g.clock = clock
+    }
+    return true
+}
+
+fn load_best() -> int {
+    match try_read_file(BEST_FILE) {
+        FileText(t) { return if is_int(trim(t)) { int(trim(t)) } else { 0 } }
+        FileError(why) { return 0 }
+    }
+}
+
+fn main() {
+    window("Neon Rush", 900, 600)
+    let font = make_font()
+    var things: [Thing] = []
+    var sparks: [Spark] = []
+    var g = new_game(Title, load_best())
+    var last = time_ms()
+
+    while running() {
+        let now = time_ms()
+        let dt = min(0.05, float(now - last) / 1000.0)
+        last = now
+        g.clock += dt
+
+        var k = key()
+        while k != 0 {
+            if not press(g, things, sparks, k) { return }
+            k = key()
+        }
+
+        if g.mode == Playing { update(g, things, sparks, dt) }
+        else if g.mode == Title { g.dist += 14.0 * dt }
+        if g.mode != Paused { move_sparks(sparks, dt) }
+        g.shake = max(0.0, g.shake - dt)
+        g.flash = max(0.0, g.flash - dt)
+
+        draw(g, things, sparks, font)
+        if g.flash > 0 {
+            for i in 0..15 { rect(0, i * 40, 900, 6, 0xFF3B5C) }
+        }
+        if g.shake > 0 {
+            let w = int(g.shake * 30.0) + 2
+            rect(0, 0, w, 600, 0xFF3B5C)
+            rect(900 - w, 0, w, 600, 0xFF3B5C)
+        }
+        menus(g, font)
+        show()
+        sleep(max(1, 15 - (time_ms() - now)))
+    }
+}

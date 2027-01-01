@@ -46,4 +46,5 @@ const next = () => new Promise(r => { done = r; setTimeout(() => fail('no answer
     if (published.size) fail('the error stayed after it was fixed');
     fs.rmSync(folder, { recursive: true, force: true });
     console.log('PASS editor errors');
+    process.exit(0);   // a check still waiting would find the folder gone and report a failure
 })();

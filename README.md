@@ -7,6 +7,8 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no language server (so no completion, and no errors while typing); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
 
+Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors and `triangle`. Still awkward: a struct with many fields must give all of them every time (no defaults), a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
+
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
 
 | Good for today | Missing or weak |
@@ -53,6 +55,7 @@ On Windows, without a C compiler:
 
 ## Example programs
     python oxy build examples/fuzzy.og      # then:  ./fuzzy [folder]     type to filter, Enter picks, Esc quits
+    python oxy build examples/neon_rush.og  # Windows: a 3D runner in a window
     python oxy build examples/render.og     # then:  ./render [model.obj]     q quits
     ./render --ppm frame.ppm model.obj      # one 640 x 480 frame as an image
 
@@ -68,6 +71,9 @@ For VS Code, [editors/vscode](editors/vscode/README.md) adds syntax highlighting
 - `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
+- `'a'` is the number of one ASCII character, the same value as `s[i]`, so write `s[0] == 'a'` or `k == 'q'`; `'\n'`, `'\t'`, `'\''` and `'\\'` work too
+- `%` works on floats as on ints: the result has the sign of the left side
+- A struct can be built with field names, `Point(x: 1.0, y: 2.0)`. The names are checked, in the declared order, so two values cannot be swapped by accident
 - Ints may be written as `0xff` or `0b101`, and any number may use `_` to group digits: `1_000_000`
 - String escapes: `\n`, `\t`, `\r`, `\"`, `\\`
 - Bit operators on ints: `& | ^ ~ << >>` (and `&= |= ^= <<= >>=`). They bind tighter than comparisons, so `x & 1 == 0` means `(x & 1) == 0`. `<<` drops the bits that fall off, `>>` keeps the sign, and a shift outside 0 to 63 panics
@@ -78,7 +84,7 @@ For VS Code, [editors/vscode](editors/vscode/README.md) adds syntax highlighting
 - `x in xs` and `x not in xs` look in a list, an array, a str (for a part of it) or a map (for a key). Lists and arrays of any comparable type work, structs, enums and lists included: `Point(1, 2) in path`
 - One statement per line, or separate them with `;`. After the `}` of an `if`, loop or `match` the next one may follow directly
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
-- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, sorted, reversed, unwrap_or, key, sleep, random, clear, home, push, pop
+- Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, clamp, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, sorted, reversed, unwrap_or, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
 - `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `{}` is a map or set when the code below shows which: it is passed or returned as one, or something is stored with `m[key] = value`, `set` or `add`. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
@@ -658,7 +664,7 @@ A struct can have list fields. Such a struct is never copied: `let c = b` is an 
 A variable passed to a `var` parameter cannot also appear in another argument of the same call.
 
 ## Window UI (Windows only)
-`window(title, width, height)`, `running()`, `rect(x, y, w, h, color)`, `text(x, y, value, color)`, `show()`.
+`window(title, width, height)`, `running()`, `rect(x, y, w, h, color)`, `triangle(x1, y1, x2, y2, x3, y3, color)`, `text(x, y, value, color)`, `show()`.
 `key()` reads keys (1-4 are arrows, 5 is a left click, 8 Backspace, 13 Enter, 27 Esc; letters come in lower case) and `sleep(ms)` keeps the window responsive. After a click, `mouse_x()` and `mouse_y()` say where it was. `key_text()` is the character that the last `key()` read, as typed, so capitals and any language work. `text()` draws UTF-8.
 
 ## Parallel loops

@@ -30,6 +30,7 @@ for script in ("editor", "readme", "docs", "tool", "debug", "cache", "jsontext",
     check(f"tests/{script}.py", [sys.executable, f"tests/{script}.py"])
 for program in ("examples/fuzzy.og", "examples/render.og"):   # real programs, with their own tests
     check(program, [*oxy, "test", program], env=env)
+check("examples/neon_rush.og", [*oxy, "check", "examples/neon_rush.og"], env=env)   # a window game: type checked only
 if os.name != "nt":   # the snake test needs a Unix pseudo-terminal
     check("tests/snake.py", [sys.executable, "tests/snake.py"])
 sys.exit(f"{len(failed)} failed: {', '.join(failed)}" if failed else 0)

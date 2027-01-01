@@ -22,6 +22,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `float(s)`, `float(n)` | Makes a float |
 | `is_int(s)`, `is_float(s)` | Whether the conversion would work |
 | `abs(x)`, `min(a, b)`, `max(a, b)` | int or float (`min` and `max` also str) |
+| `clamp(x, low, high)` | `x` kept between the two; all three of one type |
 | `pow(a, b)` | Two ints or two floats |
 | `floor(x)`, `ceil(x)`, `round(x)` | float to float |
 | `sqrt(x)`, `exp(x)`, `log(x)`, `log2(x)`, `log10(x)` | float |
@@ -106,7 +107,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `clear()`, `home()` | Clears the terminal; moves to the top |
 | `x.clear()` | Empties a list, map or set |
 | `window(title, w, h)`, `running()`, `show()` | Open, test and update a window (Windows only) |
-| `rect(x, y, w, h, color)`, `text(x, y, value, color)` | Draw in it |
+| `rect(x, y, w, h, color)`, `triangle(x1, y1, x2, y2, x3, y3, color)`, `text(x, y, value, color)` | Draw in it |
 | `mouse_x()`, `mouse_y()`, `key_text()` | The last click and the typed character |
 
 ## C handles
