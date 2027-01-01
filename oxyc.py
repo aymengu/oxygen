@@ -558,6 +558,7 @@ class Parser:
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
             if s.peek() == '(': raise Err(line, "'for' takes no brackets: write  for i in 0..n")
+            if s.peek() in ('var', 'let'): raise Err(line, f"write  for x in xs, without '{s.peek()}': x is read-only, so to change items loop with  for i in 0..len(xs)  and change xs[i]")
             n = s.name(); second = s.name() if s.eat(',') else None
             s.need('in'); a = s.expr()
             if not s.eat('..'):   # for x in xs; for i, x in xs; for k, v in m
@@ -787,6 +788,7 @@ class Parser:
                 while not s.eat(')'):
                     args.append(s.expr())
                     if s.peek() == ':': raise Err(s.line(), f"there are no named values: give them in order, as in {n}(a, b)")
+                    if s.peek() == '=': raise Err(s.line(), "there are no named values such as sep= or end=: use write() to print without spaces or a new line" if n in ('print', 'write') else f"there are no named values: give them in order, as in {n}(a, b)")
                     if s.peek() != ')': s.need(',')
                 e = ('call', line, n, args)
             else: e = ('var', line, n)
@@ -823,6 +825,8 @@ STD = {'try_read_file': ('FileRead', [('FileText', ['str']), ('FileError', ['str
        'try_write_file': ('FileWrite', [('Written', []), ('WriteError', ['str'])])}
 # generic enums every program has, unless it uses one of their names for something else
 PRELUDE = {'Option': (['T'], [('Some', ['T']), ('None', [])]), 'Result': (['T', 'E'], [('Ok', ['T']), ('Err', ['E'])])}
+# built-ins of one value that can be passed as functions
+AS_VALUE = {'int', 'float', 'str', 'len', 'upper', 'lower', 'trim', 'abs', 'is_int', 'is_float', 'floor', 'ceil', 'round', 'sqrt'}
 SET_INDEX = "a set cannot be indexed: test with  x in s, and change it with add() and del()"
 # float functions from the C library, and how many values each takes
 MATH = {**dict.fromkeys(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'log2', 'log10'], 1), 'atan2': 2}
@@ -1786,6 +1790,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.want(t, want, line, "function field")
         return c, t
 
+    def builtin_function(s, n, line):
+        """The built-in n passed as a function, as in words.map(upper): the same as  fn(x) { return upper(x) }."""
+        s.n += 1
+        name = f"lambda${int(line)}_900{s.n}"   # like the parser's names, so errors call it an anonymous function
+        s.fns[name], s.var_params[name] = ([('ox_x', None)], None, [('return', line, ('call', line, n, [('var', line, 'ox_x')]))], line), set()
+        LAMBDA_NAMES[name] = set()
+        return name
+
     def func_value(s, a, want, line, unbound=()):
         """An argument for a parameter of function type: your own function's name, or such a parameter passed on."""
         if s.reads_field(a): return s.expr(a)
@@ -1793,6 +1805,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n is None: raise Err(line, f"pass the name of a function here, one of type {want}")
         if s.local(n, line): return s.expr(a)
         full = n if '.' in n else s.prefix + n
+        if full not in s.fns and n in AS_VALUE and s.builtin(n) and len(want.args) == 1 and want.ret is not None:
+            full = s.builtin_function(n, line)   # words.map(int)
         if full not in s.fns: raise Err(line, f"'{n}' is not one of your functions: pass the name of one of type {want}" + did_you_mean(n, s.fns))
         if 'lambda$' in full:
             fn, env, t = s.closure(full, line, want, unbound)
@@ -2138,6 +2152,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'sort_by' and s.builtin(name): return s.sort_by(line, args)
         if name == 'reverse' and s.builtin(name):
             if len(args) != 1: raise Err(line, "'reverse' takes 1 value")
+            if s.peek_type(args[0]) == 'str': raise Err(line, "reverse() needs a list or array, not str: join(reversed(chars(s)), \"\") reverses text")
             l, t = s.lvalue(args[0])
             if not isinstance(t, tuple): raise Err(line, f"reverse() needs a list or array, not {tname(t)}")
             data, count = (f"{l}.data", f"{l}.len") if is_list(t) else (f"{l}.v", t[2])
@@ -2731,6 +2746,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if maps and pushes == 'pushed' and node[0] == 'assign' and len(node) == 5 and node[2][0] == 'index' and is_n(node[2][2]):
                 key, val = s.evident(node[2][3], env), s.evident(node[4], env)
                 if key is not None and val is not None: return Map(key, val)
+            if maps and pushes == 'pushed' and node[0] == 'call' and len(node) == 4 and node[2] == 'push' and len(node[3]) == 2:
+                into, item = node[3][0], s.evident(node[3][1], env)   # m[k].push(x)
+                if into[0] == 'index' and is_n(into[2]):
+                    key = s.evident(into[3], env)
+                    if key is not None and item is not None: return Map(key, ('list', item))
             if node[0] == 'call' and len(node) == 4:
                 name, args = node[2], node[3]
                 if pushes == 'pushed' and maps:
@@ -2755,11 +2775,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 found = s.empty_type(n, x, pushes, env, maps)
                 if found: return found
                 if isinstance(x, tuple) and len(x) == 6 and x[0] == 'let':
-                    t = x[4] or s.evident(x[5], env)
-                    if t is None and x[5][0] == 'array' and x[5][2]:   # var q = [1, 2], for a later  x = q.pop()
-                        item = s.evident(x[5][2][0], env)
-                        t = item and ('list', item)
-                    env = {**env, x[2]: t}
+                    env = {**env, x[2]: x[4] or s.evident(x[5], env)}
 
     def evident(s, e, env={}):
         """The type of a pushed value when it can be told from how it is written; None otherwise."""
@@ -2767,6 +2783,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k in ('int', 'float', 'str', 'bool'): return k
         if k in ('pad', 'fixed'): return 'str'
         if k == 'not': return 'bool'
+        if k == 'array' and e[2]:   # a written list, such as  m[k] = [1]
+            item = s.evident(e[2][0], env)
+            return item and ('list', item)
         if k == 'neg': return s.evident(e[2], env)
         if k == 'bin':
             op = e[2]
@@ -2928,6 +2947,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             names, value = st[2], st[-1]
             s.unpacking = value
             c, t = s.expr(value)
+            if isinstance(t, tuple): raise Err(line, f"a list is not split into names: write  let parts = ...  and then parts[0], parts[1]")
             if not isinstance(t, Several): raise Err(line, f"the left side has {len(names)} names, but the right side gives one value")
             if len(t.items) != len(names): raise Err(line, f"the left side has {len(names)} names, but the function returns {len(t.items)} values")
             s.n += 1; v = f"t{s.n}"
@@ -3270,6 +3290,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         Each key is worked out once, and items with equal keys keep their order."""
         if len(args) != 2: raise Err(line, "'sort_by' takes a list or array and the name of a function")
         f = key_name(args[1])
+        if f not in s.fns and f in AS_VALUE and s.builtin(f) and not s.local(f, line): f = s.builtin_function(f, line)   # sort_by(words, len)
         if f not in s.fns: raise Err(line, "sort_by() needs the name of a function as its second value, as in sort_by(people, age)" + (did_you_mean(f, s.fns) if f else ''))
         if s.par and f in s.serial: raise Err(line, f"'{f}' calls {s.serial[f]}(), which is not allowed inside a parallel loop")
         l, t = s.lvalue(args[0])

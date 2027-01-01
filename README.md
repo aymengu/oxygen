@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)), and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. A second round let built-ins be passed as functions (`words.map(int)`), typed more empty maps and added hints for more habits from other languages. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)), and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
 
@@ -104,6 +104,11 @@ A variable can hold one of your functions, so code can choose which to call:
     print(op(7, 3))
 
 A `var` can be changed to another function of the same type. It can also hold a function parameter, but not an anonymous function or a built-in, and its type is not written. Code that keeps a function in a variable cannot run in a `parallel for`. The function passed cannot have `var` parameters, take a function, or return several values. Because it could print or change shared state, a function value cannot be called in a `parallel for`, and neither can a function that takes one.
+
+Built-ins that take one value can be passed too: `int`, `float`, `str`, `len`, `upper`, `lower`, `trim`, `abs`, `is_int`, `is_float`, `floor`, `ceil`, `round` and `sqrt`.
+
+    line.split(" ").map(int)     // "1 2" gives [1, 2]
+    words.sort_by(len)
 
 A function can also be written where it is passed, without a name:
 
