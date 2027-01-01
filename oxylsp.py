@@ -16,9 +16,11 @@ def diagnose(path, unsaved):
     """The errors of the program at path as [{file, line, column, message}]; line from 1, column from 1 or 0."""
     files = []
     try:
-        gen = oxyc.Gen(*oxyc.load(path, files, unsaved))
-        gen.folder, gen.checking = os.path.dirname(path) or '.', True
-        gen.program()
+        def check():
+            gen = oxyc.Gen(*oxyc.load(path, files, unsaved))
+            gen.folder, gen.checking = os.path.dirname(path) or '.', True
+            gen.program()
+        oxyc.deep(check)
     except (oxyc.Err, oxyc.Errors) as caught:
         found = []
         for x in caught.found if isinstance(caught, oxyc.Errors) else [caught]:

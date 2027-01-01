@@ -5,11 +5,11 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; the [language server](#editors) is new and basic (errors while typing, completion, hover and go to definition, but no rename); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The language server was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after using it as a new user: anonymous functions no longer need their types written, empty `{}` maps are typed from the code below, built-ins can be passed as functions (`words.map(int)`), and `let item = items[0]` works for items that hold lists, without copying. There is now a first [package manager](#packages), so far only tried against local repositories. A later round tried common habits from other languages: most already got an error that says what to write, and `enumerate` and `contains_key` now do too. Another round on 2027-01-01 found and fixed two more traps: a row of a fixed grid (`for row in [[1, 2], [3, 4]]`) could not be passed to a function that reads a list, or to `map`, and `", ".join(words)` was rejected. A round on 2027-01-01 with [large programs](#large-programs) fixed long `else if` chains and long expressions being rejected, and a 100,000-number list taking a minute to build. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; the [language server](#editors) is new and basic (errors while typing, completion, hover and go to definition, but no rename); no central place to find packages, and none published; no networking of its own; and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left. The language server was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor, not yet in VS Code itself.
 
 Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
 
-Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
+Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. [Large programs](#large-programs) build slowly.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -35,6 +35,7 @@ From a clone, without installing:
     python oxy build examples/snake.og     # write an executable
     python oxy check file.og               # type check only, also for a file with no main
     python oxy c file.og                   # show the generated C
+    python oxy run file.og --quick         # build sooner, run slower (also build and test)
     python oxy test file.og                # run its test_ functions
     python oxy fmt file.og                 # fix its indentation
     python oxy build file.og --debug       # for gdb: see Debugging
@@ -52,6 +53,17 @@ On Windows, without a C compiler:
 `oxy run` keeps the compiled program, so running it again without changes skips the C compiler. On one Linux machine with gcc (median of 7) `tests/cases/maps.og` went from 0.33 s to 0.04 s. The last 50 programs are kept in `~/.cache/oxygen` (`%LOCALAPPDATA%\oxygen` on Windows); set `OXY_NO_CACHE=1` to turn this off. Programs that call C, and `--native` builds, are compiled every time.
 
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
+
+## Large programs
+Checked 2027-01-01 on a one-core cloud VM with gcc 13.3, using a generated program of 2,000 structs and 2,000 functions (18,000 lines):
+
+| Step | Time |
+|---|---|
+| `oxy check` | 1.6 s |
+| `oxy run` (optimised) | about 25 s |
+| `oxy run --quick` | about 6 s |
+
+Almost all of the build time is the C compiler, because the whole program becomes one C file ([plan](../../issues/194)). Use `check` while editing and `--quick` while trying things out. An `else if` chain of 3,000 branches and a sum of 5,000 parts work; much longer ones are rejected as nested too deeply. A long list of numbers written in the code is fast to build; a long list of other values is not yet.
 
 ## Example programs
     python oxy build examples/fuzzy.og      # then:  ./fuzzy [folder]     type to filter, Enter picks, Esc quits
