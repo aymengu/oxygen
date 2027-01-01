@@ -767,7 +767,6 @@ BAD = [  # source, expected message, exit code
     ('class A { }\nfn main() {}', "there are no classes", 1),
     ('enum Option[T] { Some(T), None }\nfn main() { let x = None }', 'cannot tell which Option', 1),
     ('enum Option[T] { Some(T), None }\nfn main() { let x: Option = None }', 'takes 1 type', 1),
-    ('enum Option[T] { Some(T), None }\nfn main() { let x = Some(Some(1)) }', 'can only hold', 1),
     ('enum Option[T] { Some(T), None }\nfn main() { let x: Option[int] = Some("a") }', 'expected int, got str', 1),
     ('enum Option[T] { Some(T), None }\nfn main() { let x = Some(1)\n match x { Some(v) { } } }', 'match is missing None', 1),
     ('enum Option[T] { Some(T), None }\nfn main() { let x = Some(1)\n let y: Option[str] = x }', 'expected Option[str], got Option[int]', 1),

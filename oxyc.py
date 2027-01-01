@@ -1085,8 +1085,8 @@ class Gen:
             variants, l = s.enums[t]; name = s.ename(t)
             if isinstance(t, App):
                 for v, types in variants:
-                    if any(x not in PRIM and x not in s.structs and not is_list(x) for x in types):
-                        raise Err(line, f"{tname(t)}: '{v}' can only hold int, float, bool, str, a struct or a list")
+                    if any(x not in PRIM and x not in s.structs and x not in s.enums and not is_list(x) for x in types):
+                        raise Err(line, f"{tname(t)}: '{v}' can only hold int, float, bool, str, a struct, an enum or a list")
             union, size = '', 0
             for v, types in variants:
                 fields, total = '', 0
@@ -3654,8 +3654,6 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if v in PRIM or v in RESERVED or v in s.fns or v in s.structs or v in s.enums or v in s.variants:
                     raise Err(line, f"'{v}' is already taken")
                 if n in types: raise Err(line, f"'{v}': an enum can hold itself only through a list, as in  {v}([{n}])")
-                if any(t not in PRIM and t not in s.structs and not is_list(t) for t in types):
-                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct or a list")
                 s.variants[v] = (n, tag, types)
         for n, (names, variants, line) in s.enum_templates.items():
             taken = lambda x: x in PRIM or x in RESERVED or x in s.fns or x in s.structs or x in s.templates or dict.__contains__(s.enums, x) or x in s.enum_templates
@@ -3666,6 +3664,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if taken(v) or v in s.variants: raise Err(line, f"'{v}' is already taken")
                 s.variants[v] = (n, tag, types)
         std |= s.prelude()
+        for n, (variants, line) in declared.items():   # after prelude(), so that Option[Color] is known
+            for v, types in variants:
+                if any(t not in PRIM and t not in s.structs and t not in s.enums and not is_list(t) for t in types):
+                    raise Err(line, f"'{v}': a variant can only hold int, float, bool, str, a struct, an enum or a list")
         for n, (_, _, line) in s.consts.items():
             if n in PRIM or n in RESERVED or n in s.fns or n in s.structs or n in s.enums or n in s.variants:
                 raise Err(line, f"'{n}' is already taken")

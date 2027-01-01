@@ -1,0 +1,4 @@
+// two enums cannot hold each other directly
+enum A { X(B) }
+enum B { Y(A) }
+fn main() {}

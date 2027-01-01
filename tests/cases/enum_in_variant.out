@@ -1,0 +1,12 @@
+[Dot(Green), Txt("hi1"), Maybe(Some(Red)), Maybe(None), Fail(Bad("x2")), Many([Dot(Green), Txt("hi1"), Maybe(Some(Red)), Maybe(None), Fail(Bad("x2"))])]
+true false
+dot Green
+some Red
+none
+x2
+6
+Missing
+Bad("neg -1")
+Some(Some(3)) Some(Some("ab")) P(Some(Red), Err(Missing))
+{"k": Some(Green)} true
+exit 0

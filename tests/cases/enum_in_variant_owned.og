@@ -1,0 +1,33 @@
+enum Name { Named(str), Anon }
+enum Box { One(Name), Two(Name, Option[str]), Deep(Option[Option[str]]), Rows(Name, [Name]) }
+struct H { b: Box }
+fn make(i: int) -> Box {
+    if i % 4 == 0 { return One(Named("n" + str(i))) }
+    if i % 4 == 1 { return Two(Anon, Some("s" + str(i))) }
+    if i % 4 == 2 { return Deep(Some(Some("d" + str(i)))) }
+    return Rows(Named("r" + str(i)), [Named("q" + str(i)), Anon])
+}
+fn name(b: Box) -> Option[str] {
+    match b { Rows(n, ns) { match n { Named(s) { return Some(s) } Anon { } } } else {} }
+    return None
+}
+fn main() {
+    var bs: [Box] = []
+    for i in 0..200 { bs.push(make(i)) }
+    var copyb = copy(bs)
+    copyb[0] = make(5)
+    copyb[3] = make(3)
+    var n = 0
+    for i in 0..200 { if name(bs[i]) != None { n += 1 } }
+    let last = pop(bs)
+    var m: {int: Box} = {}
+    for i in 0..50 { m[i % 7] = make(i) }
+    var h = H(make(2))
+    h.b = make(3)
+    var e = One(Named("a" + str(1)))
+    for i in 0..20 { e = make(i) }
+    var o: Option[Name] = None
+    for i in 0..10 { o = Some(Named(str(i) + "!")) }
+    print(n, last, len(bs), copyb == bs, m[3], h, e, o)
+    print(f"{copyb[0]} {name(last)}")
+}
