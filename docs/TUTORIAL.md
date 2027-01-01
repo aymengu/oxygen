@@ -61,6 +61,30 @@ fn main() {
 17 3 2 289
 ```
 
+### How values are passed
+
+A parameter without `var` is read-only, and the caller's value cannot be changed through it. A `var` parameter is the caller's own variable: changes are seen by the caller.
+
+Passing is cheap. Lists, maps, structs that hold them and large structs are passed as a pointer, never copied. Numbers and small structs are copied. You write neither `&` nor `*`.
+
+While a function may change a variable, no other argument of that call can use it. So `f(game, game)` does not compile if `f` takes the first as `var`.
+
+```og
+struct Bag { items: [int] }
+
+fn total(b: Bag) -> int { return sum(b.items) }      // nothing is copied
+fn add(var b: Bag, x: int) { b.items.push(x) }      // changes the caller's bag
+
+fn main() {
+    var bag = Bag([1, 2])
+    add(bag, 3)
+    print(total(bag))
+}
+```
+```out
+6
+```
+
 ## 4. Lists
 
 ```og
@@ -133,6 +157,21 @@ fn main() {
 Point(11, 2)
 3.14
 6.00
+```
+
+A field can have a default. Fields can be named, in the order they are declared, and those with a default may be left out:
+
+```og
+struct Player { name: str, lives: int = 3, score: int = 0 }
+
+fn main() {
+    print(Player("ada"))
+    print(Player(name: "bo", score: 10))
+}
+```
+```out
+Player("ada", 3, 0)
+Player("bo", 3, 10)
 ```
 
 `match` can also give a value. Each arm then holds one expression:

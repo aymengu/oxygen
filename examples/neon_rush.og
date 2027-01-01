@@ -7,15 +7,25 @@ enum Kind { Block, Barrier, Gem, Shield }
 
 struct Thing { kind: Kind, lane: int, z: float, live: bool }
 struct Spark { x: float, y: float, vx: float, vy: float, life: float, color: int }
+// The values after = are what a new run starts with.
 struct Game {
-    mode: Mode,
-    lane: int, x: float, y: float, vy: float,      // the ship: target lane, position and jump speed
-    speed: float, dist: float,
-    next_row: float, safe: int,                    // distance to the next row, and its free lane
-    score: int, bank: float,                       // bank holds the fraction of a point
-    best: int, gems: int, combo: int, shields: int,
-    shake: float, safe_time: float, clock: float, flash: float, new_best: bool
+    mode: Mode = Mode.Title,
+    lane: int = 2, x: float = 0, y: float = 0, vy: float = 0,   // the ship: target lane, position, jump speed
+    speed: float = 20, dist: float = 0,
+    next_row: float = 12, safe: int = 2,           // distance to the next row, and its free lane
+    score: int = 0, bank: float = 0,               // bank holds the fraction of a point
+    best: int = 0, gems: int = 0, combo: int = 1, shields: int = 3,
+    shake: float = 0, safe_time: float = 0, clock: float = 0, flash: float = 0,
+    new_best: bool = false, save_failed: bool = false
 }
+
+// Keys that have no character, as key() numbers them
+let KEY_UP = 1
+let KEY_LEFT = 3
+let KEY_RIGHT = 4
+let CLICK = 5
+let ENTER = 13
+let ESC = 27
 
 let SHIP_Z = 6.0
 let FAR_Z = 70.0
@@ -23,18 +33,6 @@ let BEST_FILE = "neon_rush_best.txt"
 
 // Where the middle of a lane is, from -4 for lane 0 to 4 for lane 4.
 fn lane_x(lane: int) -> float { return float(lane * 2 - 4) }
-
-fn new_game(mode: Mode, best: int) -> Game {
-    return Game(
-        mode: mode,
-        lane: 2, x: 0.0, y: 0.0, vy: 0.0,
-        speed: 20.0, dist: 0.0,
-        next_row: 12.0, safe: 2,
-        score: 0, bank: 0.0,
-        best: best, gems: 0, combo: 1, shields: 3,
-        shake: 0.0, safe_time: 0.0, clock: 0.0, flash: 0.0, new_best: false
-    )
-}
 
 // ---------- projection ----------
 
@@ -283,7 +281,10 @@ fn end_run(var g: Game) {
     if g.score <= g.best { return }
     g.best = g.score
     g.new_best = true
-    let _ = try_write_file(BEST_FILE, str(g.best))
+    match try_write_file(BEST_FILE, str(g.best)) {
+        Written {}
+        WriteError(why) { g.save_failed = true }
+    }
 }
 
 fn move_ship(var g: Game, dt: float) {
@@ -367,7 +368,10 @@ fn move_sparks(var sparks: [Spark], dt: float) {
         sparks[i].y += sparks[i].vy * dt
         sparks[i].vy += 500.0 * dt
         sparks[i].life -= dt
-        if sparks[i].life <= 0 { sparks.remove(i) }
+        if sparks[i].life <= 0 {
+            sparks[i] = sparks[len(sparks) - 1]   // order does not matter, so nothing has to shift
+            pop(sparks)
+        }
     }
 }
 
@@ -392,7 +396,8 @@ fn hud(g: Game, font: {str: str}) {
 }
 
 fn draw(g: Game, things: [Thing], sparks: [Spark], font: {str: str}) {
-    let cam = g.x * 0.6
+    var cam = g.x * 0.6
+    if g.shake > 0 { cam += float(random(200) - 100) / 100.0 * g.shake }
     sky(g)
     road(g, cam)
     var drawn = false
@@ -415,16 +420,32 @@ fn draw(g: Game, things: [Thing], sparks: [Spark], font: {str: str}) {
     for s in sparks { rect(int(s.x), int(s.y), 5, 5, s.color) }
 }
 
+// Every button has this size and sits in the middle; only its height on screen differs.
+let BUTTON_X = 330
+let BUTTON_W = 240
+let BUTTON_H = 62
+let PLAY_Y = 260
+let RESUME_Y = 295
+let AGAIN_Y = 400
+
+// True if the click that key() just returned was on the button at this height.
+fn clicked(k: int, y: int) -> bool {
+    if k != CLICK { return false }
+    let x = mouse_x() - BUTTON_X
+    let down = mouse_y() - y
+    return x >= 0 and x < BUTTON_W and down >= 0 and down < BUTTON_H
+}
+
 fn button(font: {str: str}, label: str, y: int, clock: float) {
     let edge = mix(0x18F0FF, 0xFF2E88, (sin(clock * 4.0) + 1.0) / 2.0)
-    panel(330, y, 240, 62, edge)
+    panel(BUTTON_X, y, BUTTON_W, BUTTON_H, edge)
     title(font, label, y + 17, 4, 0xFFFFFF, edge)
 }
 
 fn menus(g: Game, font: {str: str}) {
     if g.mode == Title {
         title(font, "NEON RUSH", 70, 12, 0xFFFFFF, 0xFF2E88)
-        button(font, "PLAY", 260, g.clock)
+        button(font, "PLAY", PLAY_Y, g.clock)
         panel(210, 370, 480, 160, 0x8A3CFF)
         text(240, 388, "Left / Right  or  A / D      change lane", 0xFFFFFF)
         text(240, 414, "Up / W / Space                   jump the orange barriers", 0xFFFFFF)
@@ -436,10 +457,10 @@ fn menus(g: Game, font: {str: str}) {
         hud(g, font)
     }
     if g.mode == Paused {
-        panel(270, 200, 360, 190, 0x18F0FF)
-        title(font, "PAUSED", 235, 7, 0xFFFFFF, 0x18F0FF)
-        text(372, 320, "P or click to go on", 0xFFFFFF)
-        text(390, 348, "Esc for the menu", 0xB9A8E0)
+        panel(270, 200, 360, 200, 0x18F0FF)
+        title(font, "PAUSED", 225, 7, 0xFFFFFF, 0x18F0FF)
+        button(font, "RESUME", RESUME_Y, g.clock)
+        text(338, 368, "P to resume, Esc for the menu", 0xB9A8E0)
     }
     if g.mode == Over {
         panel(220, 110, 460, 380, 0xFF2E88)
@@ -448,42 +469,42 @@ fn menus(g: Game, font: {str: str}) {
         title(font, str(g.score), 245, 8, 0xFFE45C, 0x8A3CFF)
         text(385, 325, f"Gems {g.gems}     Best {g.best}", 0xFFFFFF)
         if g.new_best { title(font, "NEW BEST", 355, 3, 0x4CFF9A, 0x0E5A38) }
-        button(font, "AGAIN", 400, g.clock)
+        button(font, "AGAIN", AGAIN_Y, g.clock)
         text(372, 505, "Enter to retry, Esc for the menu", 0xB9A8E0)
+        if g.save_failed { text(345, 530, "Could not save the best score here", 0xFF8080) }
     }
 }
 
 // Returns false when the player asks to quit.
 fn press(var g: Game, var things: [Thing], var sparks: [Spark], k: int) -> bool {
-    let ok = k == 13 or k == ' ' or k == 5       // Enter, Space or a click
     var restart = false
     var menu = false
     match g.mode {
         Title {
-            if k == 27 { return false }          // Esc
-            restart = ok
+            if k == ESC { return false }
+            restart = k == ENTER or k == ' ' or clicked(k, PLAY_Y)
         }
         Playing {
-            if (k == 3 or k == 'a') and g.lane > 0 { g.lane -= 1 }
-            if (k == 4 or k == 'd') and g.lane < 4 { g.lane += 1 }
-            if (k == 1 or k == 'w' or k == ' ') and g.y == 0 { g.vy = 9.0 }
-            if k == 'p' or k == 27 { g.mode = Paused }
+            if (k == KEY_LEFT or k == 'a') and g.lane > 0 { g.lane -= 1 }
+            if (k == KEY_RIGHT or k == 'd') and g.lane < 4 { g.lane += 1 }
+            if (k == KEY_UP or k == 'w' or k == ' ') and g.y == 0 { g.vy = 9.0 }
+            if k == 'p' or k == ESC { g.mode = Paused }
         }
         Paused {
-            if k == 'p' or ok { g.mode = Playing }
-            menu = k == 27
+            if k == 'p' or k == ENTER or k == ' ' or clicked(k, RESUME_Y) { g.mode = Playing }
+            menu = k == ESC
         }
         Over {
             // Space is left out, so a late jump does not skip this screen
-            restart = k == 13 or k == 'r' or k == 5
-            menu = k == 27
+            restart = k == ENTER or k == 'r' or clicked(k, AGAIN_Y)
+            menu = k == ESC
         }
     }
     if restart or menu {
         things.clear()
         sparks.clear()
         let clock = g.clock
-        g = new_game(if menu { Title } else { Playing }, g.best)
+        g = Game(mode: if menu { Mode.Title } else { Mode.Playing }, best: g.best)
         g.clock = clock
     }
     return true
@@ -501,7 +522,7 @@ fn main() {
     let font = make_font()
     var things: [Thing] = []
     var sparks: [Spark] = []
-    var g = new_game(Title, load_best())
+    var g = Game(best: load_best())
     var last = time_ms()
 
     while running() {
@@ -525,11 +546,6 @@ fn main() {
         draw(g, things, sparks, font)
         if g.flash > 0 {
             for i in 0..15 { rect(0, i * 40, 900, 6, 0xFF3B5C) }
-        }
-        if g.shake > 0 {
-            let w = int(g.shake * 30.0) + 2
-            rect(0, 0, w, 600, 0xFF3B5C)
-            rect(900 - w, 0, w, 600, 0xFF3B5C)
         }
         menus(g, font)
         show()

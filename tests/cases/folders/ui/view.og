@@ -1,0 +1,4 @@
+import "core/shapes"
+import "core/util"
+
+fn show(x: int) { print(shapes.describe(shapes.twice(x)), util.MARK) }

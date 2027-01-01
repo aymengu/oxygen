@@ -28,7 +28,7 @@ for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.
     print("PASS" if ok else "FAIL", src)
     if not ok: sys.stdout.writelines(difflib.unified_diff(wanted.splitlines(True), seen.splitlines(True), "expected", "got"))
     result(src, ok)
-for script in ("editor", "lsp", "readme", "docs", "tool", "debug", "cache", "jsontext", "packages"):
+for script in ("editor", "lsp", "readme", "docs", "tool", "debug", "cache", "jsontext", "packages", "big"):
     check(f"tests/{script}.py", [sys.executable, f"tests/{script}.py"])
 for program in ("examples/fuzzy.og", "examples/render.og"):   # real programs, with their own tests
     check(program, [*oxy, "test", program], env=env)

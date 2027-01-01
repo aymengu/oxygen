@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
-import math
+import math, threading
 import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 import oxypkg
 
@@ -334,11 +334,12 @@ class Parser:
             if s.peek() == 'import':
                 s.next()
                 if structs or fns or s.enums or any('.' not in c for c in s.consts): raise Err(line, "put every 'import' at the top of the file")
-                if s.kind() != 'str' or not re.fullmatch(r'"[A-Za-z_]\w*"', s.peek()):
-                    raise Err(line, 'write import "name" to load name.og from the same folder')
-                name = s.next()[1:-1]
+                if s.kind() != 'str' or not re.fullmatch(r'"(?:[A-Za-z_]\w*/)*[A-Za-z_]\w*"', s.peek()):
+                    raise Err(line, 'write import "name" to load name.og, or import "folder/name" for a file in a folder (no ".." or ".og")')
+                spec = s.next()[1:-1]
+                name = spec.rsplit('/', 1)[-1]   # import "game/board" is used as board.thing
                 s.imports[name] = line
-                consts, variants = s.load(name, line)   # read now: constants below can use them
+                consts, variants = s.load(spec, line)   # read now: constants below can use them
                 for c, entry in consts.items(): s.consts[f"{name}.{c}"] = entry
                 s.shared.update(f"{name}.{v}" for v in variants)
             elif s.eat('let'):
@@ -358,10 +359,12 @@ class Parser:
                     while s.eat(','): names.append(s.name())
                     s.need(']')
                     if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
-                s.need('{'); s.skip(); fields = []
+                s.need('{'); s.skip(); fields = Fields(); fields.defaults = {}
                 while not s.eat('}'):
                     f = s.name(); s.need(':'); t = s.param_type()
-                    fields.append((f, Stored(t.args, t.ret) if isinstance(t, Func) else t)); s.eat(','); s.skip()
+                    fields.append((f, Stored(t.args, t.ret) if isinstance(t, Func) else t))
+                    if s.eat('='): fields.defaults[f] = s.expr()
+                    s.eat(','); s.skip()
                 if n in structs or n in s.templates: raise Err(line, f"struct '{n}' is defined twice")
                 if not fields: raise Err(line, f"struct '{n}' is empty: it needs at least one field")
                 have = [f for f, _ in fields]
@@ -830,6 +833,10 @@ class Parser:
                     if s.peek() != ')': s.need(',')
                 e = ('call', l, Method(n), args)
             else: return e
+
+class Fields(list):
+    """The (name, type) fields of a struct. defaults maps a field name to the value used when none is given."""
+    defaults = {}
 
 class Args(list):
     """The values of a call where some are written as  name: value. names maps a position to (name, line)."""
@@ -1605,7 +1612,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not s.fresh(e): raise Err(line, f"'try' takes the value out, and {tname(t)} holds a list: use it on a call, or use match")
         else: c = s.temp(t, c, line)
         def part(pt, variant):
-            src = f"{c}.u.v_{variant}.a0"
+            src = f"{c}.u.v_{variant.replace('.', '$')}.a0"
             if not s.owns(pt): return ('done', line, src, pt)
             s.n += 1; held = f"t{s.n}"
             s.own(pt, held, s.take(pt, src, line), line)
@@ -1681,7 +1688,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def fill(s, t, l, e, line):
         """Puts the items of [a, b, c] or [x; n] into the empty list l."""
         if e[0] == 'array':
-            for i, x in enumerate(e[2]): s.put(t, l, x, e[2][i+1:])
+            items = e[2]
+            # Numbers written in a long list are copied from a table: one push each is very slow to compile.
+            if len(items) >= 16 and t[1] in ('int', 'float') and all(x[0] == t[1] for x in items):
+                s.n += 1; k = f"k{s.n}"
+                values = ", ".join(s.expr(x)[0] for x in items)
+                s.emit(f"static const {s.ctype(t[1], line)} {k}[] = {{{values}}};")
+                s.emit(f"{l}.data = ox_list_alloc({len(items)}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {len(items)};")
+                s.emit(f"memcpy({l}.data, {k}, sizeof {k});")
+                return
+            # only a named value can be changed by a later item; slicing for every item would be quadratic
+            for i, x in enumerate(items): s.put(t, l, x, () if root_name(x) is None else items[i+1:])
             return
         _, _, item, count = e
         if isinstance(count, int): count = ('int', line, count)
@@ -2029,16 +2046,47 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {base}[{', '.join(['int'] * len(names))}] = {name}(...)")
         return App(base, [bound[n] for n in names]), new
 
-    def check_names(s, name, args, line):
-        """Names in a constructor do not reorder anything: each must be the field at that position."""
+    def fill_fields(s, name, args, line):
+        """The values of a constructor, one per field: checks the names written and puts in the defaults.
+        Names never reorder anything, so they come in the declared order; a field with a default may be left out."""
+        names = args.names if isinstance(args, Args) else {}
         if name in s.templates: fields = s.templates[name][1]
         elif name in s.structs: fields = s.structs[name][0]
-        else: raise Err(line, f"only a struct can be built with names: give the values in order, as in {name}(a, b)")
-        order = [f for f, _ in fields]
-        for i, (field, at) in args.names.items():
+        elif names: raise Err(line, f"only a struct can be built with names: give the values in order, as in {name}(a, b)")
+        else: return args
+        defaults = getattr(fields, 'defaults', {})
+        if not names and not defaults: return args
+        order, out, used = [f for f, _ in fields], [], 0
+        for field, at in names.values():
             if field not in order: raise Err(at, f"{name} has no field '{field}' (its fields are {', '.join(order)})")
-            if i >= len(order) or order[i] != field:
+        for i, field in enumerate(order):
+            if used < len(args):
+                written, at = names.get(used, (field, line))
+                if written == field: out.append(args[used]); used += 1; continue
+                if order.index(written) < i: raise Err(at, f"'{written}' is out of order: fields are given as declared, {', '.join(order)}")
+            if field not in defaults:
+                later = next((at for written, at in names.values() if written == field), None)
+                if later is not None: raise Err(later, f"'{field}' is out of order: fields are given as declared, {', '.join(order)}")
+                raise Err(line, f"{name} needs a value for '{field}'")
+            s.fixed_value(defaults[field])
+            out.append(defaults[field])
+        if used < len(args):
+            if used in names:
+                field, at = names[used]
                 raise Err(at, f"'{field}' is out of order: fields are given as declared, {', '.join(order)}")
+            raise Err(line, f"'{name}' takes {nvalues(len(order))}, got {len(args)}")
+        return out
+
+    def fixed_value(s, e):
+        """A default is copied into each constructor, so it must mean the same everywhere: no variables or functions."""
+        kind = e[0]
+        if kind in ('int', 'float', 'str', 'bool') or kind == 'array' and not e[2] or kind == 'map' and not e[2]: return
+        if kind == 'neg' and e[2][0] in ('int', 'float'): return
+        if kind == 'var' and (e[2] in s.consts or e[2] in s.variants): return
+        if kind == 'call' and (e[2] in s.structs or e[2] in s.templates or e[2] in s.variants):
+            for x in e[3]: s.fixed_value(x)
+            return
+        raise Err(e[1], "a field's default must be a fixed value: a number, str, bool, constant, enum variant, struct, [] or {}")
 
     def extern(s, proto, params, ret, node):
         """A function that hands its values to a C function. The C compiler checks them against the header."""
@@ -2092,7 +2140,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 text = args[0][0] not in ('array', 'repeat', 'map') and s.peek_type(args[0]) == 'str'
                 name = 'count_str' if text else 'count_value'
             name = '$.' + name
-        if isinstance(args, Args): s.check_names(name, args, line)
+        if isinstance(args, Args) or name in s.structs or name in s.templates: args = s.fill_fields(name, args, line)
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -2123,7 +2171,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             c = s.temp(t, c, line)
             d, dt = s.expr(args[1], 'float' if ok == 'float' else ok if s.builds(args[1]) else None)
             s.want(dt, ok, line, "the fallback of unwrap_or()")
-            return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good}.a0 : {d}", line), ok
+            return s.temp(ok, f"{c}.tag == 0 ? {c}.u.v_{good.replace('.', '$')}.a0 : {d}", line), ok
         if name == 'len' and s.builtin(name) and len(args) == 1 and s.held_str(args[0]):
             c, _ = s.read_str(args[0], [])
             return s.temp('int', f"{c}.len", line), 'int'
@@ -4058,9 +4106,13 @@ def load(path, files, unsaved={}):
     packages = os.path.join(root, oxypkg.FOLDER) if root else None
     where = {}   # module name -> the file it was read from
     def find(name, near):
-        """The file that  import "name"  means in a file of the folder near: its neighbour, else a package."""
+        """The file that  import "name"  means in a file of the folder near: its neighbour, else a package.
+        "folder/name" is looked for beside the importing file, then from the folder of the main file."""
         other = (near + '/' if near else '') + name + '.og'
         if os.path.isfile(other): return other
+        if '/' in name:
+            other = (folder + '/' if folder else '') + name + '.og'
+            return other if os.path.isfile(other) else None
         if root and name in oxypkg.read(root)['lock']:   # only what oxy.json lists, never a stray folder
             other = os.path.join(packages, name, name + '.og')
             if os.path.isfile(other): return other
@@ -4071,22 +4123,24 @@ def load(path, files, unsaved={}):
                 try: src = f.read()
                 except UnicodeDecodeError: sys.exit(f"oxy: {file}: not a UTF-8 text file")
         files.append((file, src))
-        def imported(name, line):
+        def imported(spec, line):
             """The constants of an imported file, loading it the first time."""
+            name = spec.rsplit('/', 1)[-1]
             if name == (module or main_name): raise Err(line, "a file cannot import itself")
             if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
-            other = find(name, near)
+            other = find(spec, near)
             if name in exports:
-                if other and where.get(name) and not os.path.samefile(other, where[name]):
-                    raise Err(line, f"two files are imported as '{name}': {where[name]} and {other}; rename one")
+                if other and (name not in where or not os.path.samefile(other, where[name])):
+                    raise Err(line, f"two files are imported as '{name}': {where.get(name, 'the built-in module')} and {other}; rename one")
             elif other:
                 where[name] = other
                 exports[name] = parse(other, name, loading | {name}, near=os.path.dirname(other))
-            elif name in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
+            elif spec in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
             else:
-                listed = root and name in oxypkg.read(root)['lock']
-                raise Err(line, f"cannot import '{name}': " + (f"the package is not installed: run  oxy install" if listed else
-                          f"there is no {name}.og next to this file (for a package, first: oxy add <git url>)"))
+                listed = root and spec in oxypkg.read(root)['lock']
+                raise Err(line, f"cannot import '{spec}': " + (f"the package is not installed: run  oxy install" if listed else
+                          f"there is no {spec}.og next to this file or the main file" if '/' in spec else
+                          f"there is no {spec}.og next to this file (for a package, first: oxy add <git url>)"))
             return exports[name]
         parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
         structs, own = parser.program()
@@ -4094,8 +4148,6 @@ def load(path, files, unsaved={}):
             enum_templates.update(parser.enum_templates)
             fns.update(own); var_params.update(parser.var_params)
             return {**structs, **types}, parser
-        for name, (_, _, line) in parser.enum_templates.items():
-            raise Err(line, f"'{name}': a generic enum can only be declared in the main file for now")
         open_types = set()   # the type parameters of the function being renamed
         for name, (header, spelled, line) in parser.handles.items():
             if name in PRIM or name in RESERVED or name in own or name in parser.templates: raise Err(line, f"'{name}' is already taken")
@@ -4111,18 +4163,18 @@ def load(path, files, unsaved={}):
             if t in open_types: return t
             if t in parser.handles: return f"{module}.{t}"
             if isinstance(t, App):
-                return App(f"{module}.{t.base}" if t.base in parser.templates else t.base, [kind(x, line) for x in t.args])
+                return App(f"{module}.{t.base}" if t.base in parser.templates or t.base in parser.enum_templates else t.base, [kind(x, line) for x in t.args])
             if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
             use = TYPE_HINTS.get(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
             if name in PRIM or name in RESERVED or name in parser.consts: raise Err(line, f"'{name}' is already taken")
-            types[f"{module}.{name}"] = ([(f, kind(t, line)) for f, t in fields], line)
+            types[f"{module}.{name}"] = (Fields((f, kind(t, line)) for f, t in fields), line)
         for name, (names, fields, line) in parser.templates.items():
             if name in PRIM or name in RESERVED or name in parser.consts or name in own: raise Err(line, f"'{name}' is already taken")
             open_types.clear(); open_types.update(names)
-            templates[f"{module}.{name}"] = (names, [(f, kind(t, line)) for f, t in fields], line)
+            templates[f"{module}.{name}"] = (names, Fields((f, kind(t, line)) for f, t in fields), line)
         open_types.clear()
         variants, unit = [], set()
         for name, (found, line) in parser.enums.items():
@@ -4131,8 +4183,24 @@ def load(path, files, unsaved={}):
             variants += [v for v, _ in found]
             unit.update(v for v, payload in found if not payload)
             enums[f"{module}.{name}"] = ([(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
+        for name, (names, found, line) in parser.enum_templates.items():
+            for n in (name, *(v for v, _ in found)):
+                if n in PRIM or n in RESERVED or n in parser.consts or n in own or n in structs: raise Err(line, f"'{n}' is already taken")
+            variants += [v for v, _ in found]
+            unit.update(v for v, payload in found if not payload)
+            open_types.clear(); open_types.update(names)
+            enum_templates[f"{module}.{name}"] = (names, [(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
+        open_types.clear()
         local = {*own, *structs, *parser.templates, *variants}, unit
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
+        def moved(e):
+            """A field's default, with this file's names written as the importing file knows them."""
+            if e[0] == 'var' and e[2] in public: return ('var', e[1], f"{module}.{e[2]}")
+            if e[0] == 'call': return (*qualify(e, module + '.', local, kind)[:3], [moved(x) for x in e[3]])
+            return qualify(e, module + '.', local, kind)
+        for name, fields in [*((n, f) for n, (f, _) in structs.items()), *((n, f) for n, (_, f, _) in parser.templates.items())]:
+            made = types[f"{module}.{name}"][0] if name in structs else templates[f"{module}.{name}"][1]
+            made.defaults = {f: moved(e) for f, e in fields.defaults.items()}
         for name, (_, _, line) in public.items():
             if name in PRIM or name in RESERVED or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():
@@ -4180,18 +4248,25 @@ def called(node, pure=lambda node: False):
     if isinstance(node, (tuple, list)):
         for x in node: yield from called(x, pure)
 
-def holds_function(node, prefix, fns):
-    """True if the code keeps one of the program's functions in a variable:  let op = double"""
-    if isinstance(node, tuple) and len(node) == 6 and node[0] == 'let' and isinstance(node[5], tuple) and node[5][:1] == ('var',):
-        if prefix + node[5][2] in fns: return True
-    return isinstance(node, (tuple, list)) and any(holds_function(x, prefix, fns) for x in node)
+def nodes(tree):
+    """Every tuple and list in tree, parents first. A loop, so a very long expression cannot overflow Python's C stack."""
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (tuple, list)):
+            yield node
+            todo.extend(reversed(node))
 
-def reads(node, fields):
+def holds_function(body, prefix, fns):
+    """True if the code keeps one of the program's functions in a variable:  let op = double"""
+    return any(isinstance(n, tuple) and len(n) == 6 and n[0] == 'let' and isinstance(n[5], tuple) and n[5][:1] == ('var',)
+               and prefix + n[5][2] in fns for n in nodes(body))
+
+def reads(body, fields):
     """True if the code reads a field with one of these names."""
     if not fields: return False
-    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'field' and node[3] in fields: return True
-    if isinstance(node, tuple) and len(node) == 4 and node[0] == 'call' and isinstance(node[2], Method) and node[2].rsplit('.', 1)[-1] in fields: return True
-    return isinstance(node, (tuple, list)) and any(reads(x, fields) for x in node)
+    return any(isinstance(n, tuple) and len(n) == 4 and (n[0] == 'field' and n[3] in fields
+               or n[0] == 'call' and isinstance(n[2], Method) and n[2].rsplit('.', 1)[-1] in fields) for n in nodes(body))
 
 def serial_functions(fns, fn_fields, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
@@ -4919,6 +4994,26 @@ def find_cc():
     if shutil.which('zig'): return ['zig', 'cc']
     sys.exit("oxy: no C compiler found. Install clang, gcc or zig (or set OXY_CC).")
 
+def deep(work):
+    """Runs work() with room to recurse: long 'else if' chains and long expressions nest one level per part."""
+    done = []
+    def run():
+        try: done.append((True, work()))
+        except BaseException as x: done.append((False, x))
+    limit = sys.getrecursionlimit()
+    try:
+        old = threading.stack_size(512 << 20)   # reserved, and only used as far as needed
+        sys.setrecursionlimit(100000)
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        threading.stack_size(old)
+    except (ValueError, RuntimeError, MemoryError): run()   # no big stack on this system
+    else: thread.join()
+    finally: sys.setrecursionlimit(max(limit, sys.getrecursionlimit()) if not done else limit)
+    ok, value = done[0]
+    if ok: return value
+    raise value
+
 CACHE_SIZE = 50   # programs kept by  oxy run
 
 def cache_folder():
@@ -4968,11 +5063,13 @@ def main():
         sys.exit(fmt(paths, '--check' in a))
     if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug]\n       oxy run file.og [--native] [--quick] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
     cmd, path = a[0], a[1]
+    quick = False
     rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
     while rest:
         if rest[0] == '--native': native = True; rest = rest[1:]
+        elif rest[0] == '--quick' and cmd in ('run', 'build', 'test'): quick = True; rest = rest[1:]
         elif rest[0] == '--debug' and cmd in ('build', 'c'): debug = True; rest = rest[1:]
         elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
         else: break
@@ -4980,13 +5077,14 @@ def main():
     if rest and cmd != 'run': sys.exit(f"oxy: unexpected argument '{rest[0]}'")
     if not path.endswith('.og'): sys.exit("oxy: source files end in .og")
     files = []
-    try:
-        program = load(path, files)
-        gen = Gen(*program)
+    def translate():
+        gen = Gen(*load(path, files))
         gen.folder = os.path.dirname(path) or '.'
         gen.debug = files if debug else None
         gen.checking = cmd == 'check'   # a module has no main() and can still be checked
-        code = gen.program(cmd == 'test')
+        return gen, gen.program(cmd == 'test')
+    try:
+        gen, code = deep(translate)
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
     except (OSError, oxypkg.Fail) as x: sys.exit(f"oxy: {x}")
@@ -5018,7 +5116,11 @@ def main():
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
         opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
-        if debug: opt = ['-g', '-O0', *(['-fno-sanitize=undefined'] if 'zig' in find_cc() else [])]   # zig checks C undefined behaviour at -O0
+        if quick: opt = ['-O0']   # builds several times sooner; the program runs slower
+        if debug: opt = ['-g', '-O0']
+        if (debug or quick) and 'zig' in find_cc(): opt.append('-fno-sanitize=undefined')   # zig checks C undefined behaviour at -O0
+        cc = os.path.basename(find_cc()[0])
+        if 'clang' in cc or 'zig' in find_cc(): opt.append('-fbracket-depth=100000')   # clang stops at 256 nested blocks
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']

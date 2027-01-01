@@ -1,0 +1,19 @@
+import "core/shapes"
+import "ui/view"
+
+fn main() {
+    view.show(3)
+    view.show(-1)
+    let a: shapes.Found[str] = shapes.Here("s")
+    let b: shapes.Found[int] = shapes.Missing
+    match a {
+        shapes.Here(v) { print(v) }
+        shapes.Missing { }
+    }
+    match shapes.box() {
+        shapes.Here(bx) { print(bx.n) }
+        else { }
+    }
+    print(a, b, shapes.total(shapes.Node(1, [shapes.Node(2, []), shapes.Leaf])))
+    print(b.unwrap_or(7))
+}

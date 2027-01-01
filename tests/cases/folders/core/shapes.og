@@ -1,0 +1,32 @@
+import "util"
+
+enum Tree[T] { Leaf, Node(T, [Tree[T]]) }
+struct Box { n: int }
+enum Found[T] { Here(T), Missing }
+
+fn find(x: int) -> Found[int] {
+    if x > 0 { return Here(x) }
+    return Missing
+}
+
+fn twice(x: int) -> Found[int] { return Here(try find(x) * 2) }
+
+fn describe(f: Found[int]) -> str {
+    match f {
+        Here(v) { return util.mark(str(v)) }
+        Missing { return util.mark("none") }
+    }
+}
+
+fn box() -> Found[Box] { return Here(Box(4)) }
+
+fn total(t: Tree[int]) -> int {
+    match t {
+        Leaf { return 0 }
+        Node(v, kids) {
+            var s = v
+            for k in kids { s += total(k) }
+            return s
+        }
+    }
+}
