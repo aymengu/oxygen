@@ -1,0 +1,23 @@
+struct Db { rows: [str] }
+fn get(d: Db, i: int) -> str { return d.rows[i] }
+fn set(var d: Db, i: int, v: str) { d.rows[i] = v }
+fn add(var d: Db, v: str) { d.rows.push(v) }
+fn has(d: Db, v: str) -> bool { return v in d.rows }
+fn count(d: Db) -> int { return len(d.rows) }
+fn find(d: Db, v: str) -> int { return -7 }
+fn join(a: int, b: int) -> int { return a + b }
+fn sum(d: Db) -> int { return 99 }
+fn main() {
+    var d = Db([])
+    d.add("a"); add(d, "b"); d.set(0, "z")
+    var m = {}
+    m.set("k", 1)
+    var seen = {}
+    seen.add("q")
+    var ages = {"x": 1}
+    ages.set("y", ages.get("x", 0) + 1)
+    let xs = [3, 1, 2]
+    print(d.get(0), get(d, 1), d.has("z"), d.count(), count(d), xs.count(1), "banana".count("a"))
+    print(m, seen, ages, ages.has("y"), seen.has("q"), xs.sum(), d.sum(), xs.find(2), find(d, "a"))
+    print(["a", "b"].join("-"), join(1, 2), 3.join(4))
+}
