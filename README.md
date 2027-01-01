@@ -5,9 +5,9 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
+**Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.6 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last, from testing as a new user: `check` on large programs is much faster (45,000 generated lines: 9.7 s to 2.9 s on a one-core VM, same C output), and writing a tuple type now says to use a struct. Optimised builds of large programs are as slow as before, so the score stays at 6.5.
+What changed last, from testing as a new user: a program with its own `get`, `add`, `count` or similar function can again use the built-in of that name on maps, sets and lists, and `check` is 2 to 3.5 times faster on large programs with many enum variants ([Large programs](#large-programs)). Optimised builds are as slow as before. The score goes from 6.5 to 6.6: both are real annoyances gone, but the larger blockers below remain.
 
 In this round, small programs (structs, maps, closures, generics, enums, two files) behaved as documented, and an ownership-heavy one ran clean under AddressSanitizer. What a new user still runs into: no tuple types, and functions cannot be put in a list or map.
 
@@ -80,6 +80,15 @@ Checked 2027-01-01 on a two-core cloud VM with gcc 13.3, on generated programs m
 | 45,000 | 7.1 s | 19 s | 65 s (127 s before) |
 
 `check` became faster after that table was measured (2027-01-01, one core, Python 3.12, best of 3, a different generated program): 4,500 lines 0.86 s to 0.77 s, 13,500 lines 2.85 s to 2.22 s, 45,000 lines 9.67 s to 2.93 s.
+
+Checking large programs with many enum variants became faster still (2027-01-01, one core, Python 3.12, median of 3, a generated project with one file per 20 structs, enums and functions, same C output):
+
+| Lines | `check` before | `check` now |
+|---|---|---|
+| 26,700 | 5.1 s | 2.2 s |
+| 53,500 | 15.2 s | 4.3 s |
+
+On the 26,700-line project, `run --quick` took about 11 s and `build` 46 s before this change.
 
 Older measurements:
 A project of 21 files and 8,144 lines, on two cores with gcc: `check` 0.7 s, `run --quick` 3.0 s, `run` 8.1 s (2027-01-01).
