@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.9 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), and common habits such as `7 // 2` or a missing `->` now get a clear error. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.9 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), lists can count a value (`xs.count(3)`), and common habits such as `n // 2` or a missing `->` now get a clear error. Fixed: counting text was wrongly refused inside `parallel for`. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -453,7 +453,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `starts_with(s, part)` and `ends_with(s, part)` test either end of a str. `lower(s)` and `upper(s)` return a new str with the letters A to Z changed; other characters, including accented ones, stay as they are.
 
-`lines(text)` returns the lines of a str as a `[str]`, without the `\n` or `\r\n` endings; a final line ending does not add an empty line. `count(text, part)` (or `text.count(part)`) counts how often `part` appears without overlapping, and panics if `part` is empty. Ints divide with `/`: `//` always starts a comment.
+`lines(text)` returns the lines of a str as a `[str]`, without the `\n` or `\r\n` endings; a final line ending does not add an empty line. `count(text, part)` (or `text.count(part)`) counts how often `part` appears without overlapping, and panics if `part` is empty. `count(xs, x)` counts the items of a list or array equal to `x`; with a function, as in `xs.count(is_even)`, it counts the items that pass. Counting a value or text is allowed in a `parallel for`. Ints divide with `/`: `//` starts a comment, and `n // 2` with only a number after it is an error, so the mistake cannot go unnoticed.
 
     for line in read_file("data.txt").lines() { print(line.count(",")) }
 
