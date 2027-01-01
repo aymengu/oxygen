@@ -1,0 +1,40 @@
+// match used as a value, and two written lists joined
+enum Shape { Circle(float), Rect(float, float), Named(str), Empty }
+struct Label { text: str, n: int }
+
+fn area(s: Shape) -> float {
+    return match s {
+        Circle(r) { 3 * r * r }
+        Rect(w, h) { w * h }
+        else { 0 }
+    }
+}
+
+fn name(s: Shape) -> str {
+    let n = match s {
+        Named(t) { t + "!" }
+        Circle(r) { f"circle {r}" }
+        Rect(w, h) {
+            if w == h { "square" } else { "rect" }
+        }
+        Empty { "empty" }
+    }
+    return n
+}
+
+fn word(n: int) -> str { return match n { 0 { "zero" } 1, 2 { "few" } else { "many" } } }
+
+fn main() {
+    for s in [Circle(1), Rect(2, 2), Rect(1, 3), Named("bo" + "x"), Empty] { print(name(s), area(s)) }
+    for i in 0..4 { write(word(i), "") }
+    print()
+    var total = 0
+    for w in ["a", "bb", "cc"] {
+        total += match w { "a" { 1 } else { len(w) * match w { "bb" { 10 } else { 100 } } } }
+    }
+    print(total, total > 0 and match total { 221 { true } else { false } })
+    let l = match word(0) { "zero" { Label("z" + "ero", 0) } else { Label("?", 1) } }
+    print(l, Some(match l.n { 0 { 2.5 } else { 1 } }))
+    print(f"is {match total { 221 { "right" } else { "wrong" } }}")
+    print([1, 2] + [3], [1] + [2.5], [0; 2] + [1], [] + ["a"], [[1]] + [[2, 3]])
+}

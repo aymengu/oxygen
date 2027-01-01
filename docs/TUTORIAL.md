@@ -135,6 +135,28 @@ Point(11, 2)
 6.00
 ```
 
+`match` can also give a value. Each arm then holds one expression:
+
+```og
+enum Light { Red, Yellow, Green }
+
+fn action(l: Light) -> str {
+    return match l {
+        Red { "stop" }
+        Yellow { "wait" }
+        Green { "go" }
+    }
+}
+
+fn main() {
+    for l in [Red, Green] { print(action(l)) }
+}
+```
+```out
+stop
+go
+```
+
 ## 7. Errors as values
 
 There are no exceptions. `Option` is a value or nothing. `Result` is a value or an error. `try` hands a failure back to the caller.
