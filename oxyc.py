@@ -56,6 +56,8 @@ def lex(src, start=1, at=None):
             continue
         where, pos = here(), m.end()
         if k == 'ws':
+            if (re.fullmatch(r'[ \t\r]*//[ \t]*\d+[ \t\r]*', v) and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']'))):
+                raise Err(where, "'//' starts a comment; to divide ints write  a / b, or add words if this is a comment")
             if '//' in v and depth and depth[-1] in ('(', '[') and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']')):
                 rest = v.split('//', 1)[1]
                 after = re.sub(r'(?:\s|//[^\n]*|/\*.*?\*/)+', ' ', src[pos:pos + 500], flags=re.S).lstrip()
@@ -1864,7 +1866,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
         if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
-            if name == 'count' and len(args) == 2 and s.counts_text(args[0], args[1], line): name = 'count_str'
+            if name == 'count' and len(args) == 2 and not s.is_test(args[1], line):
+                text = args[0][0] not in ('array', 'repeat', 'map') and s.peek_type(args[0]) == 'str'
+                name = 'count_str' if text else 'count_value'
             name = '$.' + name
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
@@ -2022,7 +2026,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
-            for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, f"'{pn}' of '{name}'")
+            for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, "count()" if name.startswith('$.count_') else f"'{pn}' of '{name}'")
             cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
             if name in s.structs and s.owns(name):
                 s.n += 1; r = f"t{s.n}"
@@ -2400,12 +2404,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             key, kt = s.value(k, [v]); s.want(kt, mt.key, line, 'key in the map')
             s.map_set(mt, m, key, v, line, 'value in the map')
 
-    def counts_text(s, text, e, line):
-        """Whether count()'s second value is a str to look for, not a function that tests items."""
-        if e[0] == 'var':
-            local = s.local(e[2], line)
-            if e[2] in s.fns or local and isinstance(local[0], Func): return False
-        return s.peek_type(e) == 'str' and text[0] not in ('array', 'repeat', 'map') and s.peek_type(text) == 'str'
+    def is_test(s, e, line):
+        """Whether count()'s second value is a function that tests items, not something to look for."""
+        if e[0] != 'var': return False
+        local = s.local(e[2], line)
+        return e[2] in s.fns or bool(local) and isinstance(local[0], Func)
 
     def peek_type(s, e):
         """The type a map literal's first key or value has, without keeping any code for it."""
@@ -3312,6 +3315,11 @@ HELPERS = {
 
 # Helpers a program cannot call by name: a built-in picks one by the type of its value.
 INNER_HELPERS = {
+    'count_value': '''fn count_value[OxT](ox_xs: [OxT], ox_v: OxT) -> int {
+    var ox_n = 0
+    for ox_x in ox_xs { if ox_x == ox_v { ox_n += 1 } }
+    return ox_n
+}''',
     'count_str': '''fn count_str(ox_s: str, ox_part: str) -> int {
     assert(len(ox_part) > 0, "count() needs text to look for")
     var ox_n = 0
@@ -3761,7 +3769,7 @@ def load(path, files):
     structs, parser = parse(path, None, {main_name})
     used = {c for _, _, body, _ in fns.values() for c in called(body)}
     for name, source in {**HELPERS, **INNER_HELPERS}.items():
-        if name not in used and not (name == 'count_str' and 'count' in used): continue
+        if name not in used and not (name in INNER_HELPERS and 'count' in used): continue
         files.append(('<built-in>', source))
         helper = Parser(lex(source, (len(files) - 1) * SPAN + 1))
         _, found = helper.program()
@@ -3787,13 +3795,13 @@ def key_name(e):
     if e[0] == 'var': return e[2]
     if e[0] == 'field' and e[2][0] == 'var': return f"{e[2][2]}.{e[3]}"
 
-def called(node):
-    """Names of everything called anywhere inside an AST node."""
+def called(node, pure=lambda node: False):
+    """Names of everything called anywhere inside an AST node, leaving out the calls that pure() accepts."""
     if isinstance(node, tuple) and node and node[0] == 'call':
-        yield node[2]
+        if not pure(node): yield node[2]
         if node[2] == 'sort_by' and len(node[3]) == 2 and key_name(node[3][1]): yield key_name(node[3][1])
     if isinstance(node, (tuple, list)):
-        for x in node: yield from called(x)
+        for x in node: yield from called(x, pure)
 
 def holds_function(node, prefix, fns):
     """True if the code keeps one of the program's functions in a variable:  let op = double"""
@@ -3803,7 +3811,14 @@ def holds_function(node, prefix, fns):
 
 def serial_functions(fns, types):
     """Maps each function that reaches a SERIAL built-in, directly or through calls, to that built-in."""
-    calls = {n: list(called(body)) for n, (_, _, body, _) in fns.items()}
+    def counts_value(n):
+        prefix = n[:n.index('.') + 1] if '.' in n else ''
+        def pure(c):
+            if c[2] != 'count' or 'count' in fns or len(c[3]) != 2: return False
+            what = c[3][1]
+            return not (what[0] == 'var' and (what[2] in fns or prefix + what[2] in fns))
+        return pure
+    calls = {n: list(called(body, counts_value(n))) for n, (_, _, body, _) in fns.items()}
     found, more = {n: 'a function value' for n, (params, _, _, _) in fns.items() if any(isinstance(t, Func) for _, t in params)}, True
     found.update({n: 'a C function' for n, (_, _, body, _) in fns.items() if body and body[0][0] == 'extern'})
     found.update({n: 'a function value' for n, (_, _, body, _) in fns.items() if holds_function(body, n[:n.index('.') + 1] if '.' in n else '', fns)})

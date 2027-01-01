@@ -1,0 +1,4 @@
+tests/cases/slash_number.og:3:15: error: '//' starts a comment; to divide ints write  a / b, or add words if this is a comment
+    let x = n // 2
+              ^
+exit 1

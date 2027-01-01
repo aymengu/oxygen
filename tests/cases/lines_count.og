@@ -2,6 +2,8 @@ struct Doc { body: str }
 
 fn even(n: int) -> bool { return n % 2 == 0 }
 
+fn tally(s: str, xs: [int]) -> int { return s.count("a") + xs.count(2) }
+
 fn main() {
     let text = "a,b\r\n\n1,2\nlast"
     for line in text.lines() { print(f"[{line}]") }
@@ -15,4 +17,8 @@ fn main() {
     let half = len(xs // a comment after a value, inside brackets
     )
     print(half)
+    print(xs.count(3), [1, 2, 1].count(1), ["a", "b", "a"].count("a"), [Doc("a"), Doc("b")].count(Doc("b")))
+    var total = 0
+    parallel for i in 0..4 sum total { total += tally("banana", xs) }
+    print(total)
 }
