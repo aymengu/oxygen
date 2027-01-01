@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: testing as a new user, with 2 million records and a generated project of 60 files and 22,000 lines. `for var x in xs` now changes items where they are, one `match` arm can name several variants, and `match x { 1 | 2 }`, which silently meant bit-or (3), is now an error. `sort_by` with int or float keys went from about 300 ms to 120 ms on 2 million items (Python: 180 ms). `oxy run --quick file.og` works with the option first. Earlier the same day: a variable that is not used again moves in without `copy()`. The large project took 1.7 s to `check` and 7.6 s to build optimised on two cores. The score is unchanged at 6.5: the blockers below are what hold it back.
+What changed last: `--trace` makes a panic list the calls that led to it, across files, which was the weakest point when [finding a bug](#which-calls-led-to-a-panic) in a large program. Misspelled fields, variables and variants now get a "did you mean" hint. Earlier the same day, after testing with 2 million records and a 22,000-line project: `for var x in xs`, several variants in one `match` arm, the silent `1 | 2` bug became an error, and `sort_by` got 2.5 times faster on numbers. The score is unchanged at 6.5: the blockers below are what hold it back.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -15,7 +15,6 @@ The biggest blockers:
 - Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
 - No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
 - Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits ([plan](../../issues/209)).
-- A panic names the failing line, not the calls that led there ([plan](../../issues/210)). `--debug` and gdb show them on Linux.
 - A map cannot hold maps, and a variant cannot hold a map: put the inner map in a struct.
 - The [language server](#editors) is basic: no rename. It was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor.
 
@@ -53,6 +52,7 @@ From a clone, without installing:
     python oxy test file.og                # run its test_ functions
     python oxy fmt file.og                 # fix its indentation
     python oxy build file.og --debug       # for gdb: see Debugging
+    python oxy run file.og --trace         # a panic also lists the calls that led to it
     oxy add <git url>                      # use a library: see Packages
 
 On Windows, without a C compiler:
@@ -364,6 +364,15 @@ When functions have type errors, one run reports the first one in each function,
     (gdb) bt                      # how the program got here
 
 `--debug` turns optimization off and records which `.og` line each piece of the program came from. Names are those of the generated C: a variable `x` is `o_x`, a function `f` is `fn_f`, and a str shows as its pointer `p` and length `len`. The built-in helpers such as `map` appear as lines of `oxygen.c`. Tried with gdb on Linux only.
+
+### Which calls led to a panic
+    $ oxy run shop.og --trace
+    panic: index out of bounds: index 5, length 1 (line 1)
+      in get (line 1)
+      called from total (line 3)
+      called from main (line 5)
+
+`--trace` works with `run`, `build` and `test`, and needs no debugger. Each function keeps its name and the line it is on, so a program with very many small calls runs slower (`bench/calls`: 66 ms to 95 ms). Without `--trace` there is no cost. At most 20 calls are printed, also for a stack overflow. Anonymous functions are not listed, and inside a `parallel for` the line of the function holding the loop is not updated.
 
 ## Writing tests
     fn add(a: int, b: int) -> int { return a + b }

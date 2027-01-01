@@ -1034,6 +1034,7 @@ class Gen:
         s.serial = serial_functions(fns, {f for fields, _ in structs.values() for f, t in fields if isinstance(t, Func)}, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
         s.names = {}   # syntax node id -> (node, names used in it), see names_in
+        s.trace, s.traced = False, False   # --trace; traced: this function keeps a record of its calls
         s.debug, s.at = None, 0   # debug: the source files, for --debug; at: the line being compiled
         s.outer, s.caps = None, {}   # while an anonymous function is compiled: the frame around it, and what it used from there
         s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
@@ -1280,7 +1281,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if (line, n) in DOTTED: raise Err(line, f"unknown variable '{n}' (if it is a file, add import \"{n}\" at the top)")
         if 'lambda$' in n: raise Err(line, "an anonymous function can only be passed to a parameter of type fn(...), or be the key of sort_by")
         if n in s.fns: raise Err(line, f"'{n}' is a function: call it with ( ), or pass it to a parameter of type fn(...)")
-        raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for sc in s.scopes for v in sc)]))
+        raise Err(line, f"unknown variable '{n}'" + did_you_mean(n, [*s.consts, *(v for v in s.variants if '.' not in v), *(v for sc in s.scopes for v in sc)]))
     def folded(s, e):
         """The value of a constant int expression; raises Err if it is not one."""
         p = Parser([]); p.consts = s.consts
@@ -1679,6 +1680,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             for n, t in s.structs[ta][0]:
                 if n == f: return t
         hint = ": write len(x)" if f in ('length', 'size', 'len', 'count') and (ta == 'str' or isinstance(ta, tuple) or is_map(ta)) else ""
+        if not hint and isinstance(ta, str) and ta in s.structs: hint = did_you_mean(f, [n for n, _ in s.structs[ta][0]])
         raise Err(line, f"{tname(ta)} has no field '{f}'{hint}")
 
     def move_in(s, e, movable, line):
@@ -1993,6 +1995,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.frame = len(s.closures) + 1
             s.borrows, s.parts = {}, {}
             line_was, s.at = s.at, at
+            traced, s.traced = s.traced, False
             s.closures[key] = None
             try:
                 for p, t in params: s.declare(p, t, False, at, s.byref(t, at))
@@ -2008,7 +2011,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 code, caps = s.out, s.caps
             finally:
                 s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame, s.borrows, s.parts = saved
-                s.at = line_was
+                s.at, s.traced = line_was, traced
             proto = s.prototype(new)
             proto = proto.replace('(void)', '(const void *o_vp)') if not params else proto.replace('(', '(const void *o_vp, ', 1)
             env = 'E_' + new.replace('.', '$')
@@ -3144,9 +3147,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """With --debug, notes that the C which follows comes from this line; 0 means from no line. See debug_lines()."""
         if s.debug: s.emit(f'\x01{int(line)}')
 
+    def at_line(s, line):
+        """With --trace, records which line the function is on. Not in a parallel loop, whose threads share the record."""
+        if s.traced and not s.par: s.emit(f'ox_here.line = {int(line)};')
+
     def stmt(s, st):
         outer, s.at = s.at, st[1]
         s.mark(s.at)
+        s.at_line(s.at)
         s.statement(st)
         s.at = outer
         s.mark(outer)
@@ -3799,14 +3807,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.extern(proto, params, ret, body[0])
                     continue
                 s.at = line; s.mark(line)
-                s.emit(proto + " {"); s.block(body)
+                s.emit(proto + " {")
+                s.traced = s.trace and not n.startswith('$.')
+                if s.traced: s.emit(f'OX_CALL("{n.split("$")[0]}", {int(line)});')
+                s.block(body)
                 if ret is not None:
                     if not returns(body, {n for n in ('exit', 'panic') if s.builtin(n)}):
                         hint = ": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''
                         raise Err(line, f"'{n}' does not return a value on every path" + hint)
                     s.emit("ox_die(\"unreachable\", 0);")
                 s.emit("}")
-                s.at = 0; s.mark(0)
+                s.at = 0; s.mark(0); s.traced = False
             except Err as x:
                 errors.setdefault((x.line, x.msg), Err(x.line, f"{x.msg} ({context})") if context else x)
                 s.done = {t: c for t, c in s.done.items() if c is not None}   # types cut off halfway
@@ -4562,7 +4573,22 @@ static inline int64_t ox_char_len(ox_str s, int64_t i) {
     while (n < want && i + n < s.len && ((unsigned char)s.p[i + n] & 0xC0) == 0x80) n++;
     return n;
 }
-static _Noreturn void ox_die(const char *m, int l) { static int dying; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) {} fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
+/* with --trace, each function keeps its name and the line it is on, and a panic prints the chain */
+typedef struct ox_frame { const char *name; int line; struct ox_frame *up; } ox_frame;
+static _Thread_local ox_frame *ox_top;
+static inline void ox_leave(ox_frame *f) { ox_top = f->up; }
+#define OX_CALL(name, line) __attribute__((cleanup(ox_leave))) ox_frame ox_here = {name, line, ox_top}; ox_top = &ox_here
+static void ox_print_calls(void) {
+    int n = 0;
+    for (ox_frame *f = ox_top; f; f = f->up, n++) {
+        if (n >= 20) continue;
+        const char *how = n ? "called from" : "in";
+        if (f->line < 1000000) fprintf(stderr, "  %s %s (line %d)\n", how, f->name, f->line);
+        else fprintf(stderr, "  %s %s (%s line %d)\n", how, f->name, ox_files[f->line / 1000000], f->line % 1000000);
+    }
+    if (n > 20) fprintf(stderr, "  ... and %d more calls\n", n - 20);
+}
+static _Noreturn void ox_die(const char *m, int l) { static int dying; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) {} fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); ox_print_calls(); fflush(stderr); _Exit(101); }
 static _Noreturn void ox_panic(ox_str why, int l) {
     char m[512]; int n = why.len > 400 ? 400 : (int)why.len;
     snprintf(m, sizeof m, "%.*s", n, why.p);
@@ -4993,7 +5019,7 @@ static void ox_restore(void) { tcsetattr(0, TCSANOW, &ox_old); }
 static void ox_sig(int s) { ox_restore(); _Exit(128 + s); }
 static void ox_term(void) { static int on; if (on) return; on = 1; if (tcgetattr(0, &ox_old)) return; ox_raw = 1; struct termios t = ox_old; t.c_lflag &= ~(ICANON | ECHO); tcsetattr(0, TCSANOW, &t); atexit(ox_restore); signal(SIGINT, ox_sig); signal(SIGTERM, ox_sig); }
 static _Thread_local char ox_alt[1 << 16];
-static void ox_crash(int s) { static int dying; (void)s; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) pause(); if (ox_raw) ox_restore(); fflush(stdout); fputs("panic: stack overflow\n", stderr); fflush(stderr); _Exit(101); }
+static void ox_crash(int s) { static int dying; (void)s; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) pause(); if (ox_raw) ox_restore(); fflush(stdout); fputs("panic: stack overflow\n", stderr); ox_print_calls(); fflush(stderr); _Exit(101); }
 static void ox_guard(void) { stack_t st = { .ss_sp = ox_alt, .ss_size = sizeof ox_alt }; sigaltstack(&st, 0); struct sigaction a; memset(&a, 0, sizeof a); a.sa_handler = ox_crash; a.sa_flags = SA_ONSTACK; sigaction(SIGSEGV, &a, 0); sigaction(SIGBUS, &a, 0); }
 static int ox_byte(void) { fd_set f; FD_ZERO(&f); FD_SET(0, &f); struct timeval tv = {0, 0}; unsigned char c; if (select(1, &f, 0, 0, &tv) <= 0 || read(0, &c, 1) != 1) return 0; return c; }
 static inline int64_t ox_key(void) { ox_term(); int c = ox_byte(); if (c != 27) return c; if (ox_byte() != '[') return 27; c = ox_byte(); return c == 'A' ? 1 : c == 'B' ? 2 : c == 'D' ? 3 : c == 'C' ? 4 : 0; }
@@ -5327,15 +5353,16 @@ def main():
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
         sys.exit(fmt(paths, '--check' in a))
     if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
-    usage = ("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug]\n       oxy run file.og [--native] [--quick] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
+    usage = ("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug] [--trace]\n       oxy run file.og [--native] [--quick] [--trace] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'): sys.exit(usage)
     cmd, path = a[0], None
-    quick = False
+    quick = trace = False
     rest, out, native, debug = a[1:], None, False, False   # our options may stand before or after the file; what follows belongs to the program
     while rest:
         if rest[0] == '--native': native = True; rest = rest[1:]
         elif rest[0] == '--quick' and cmd in ('run', 'build', 'test'): quick = True; rest = rest[1:]
         elif rest[0] == '--debug' and cmd in ('build', 'c'): debug = True; rest = rest[1:]
+        elif rest[0] == '--trace' and cmd in ('run', 'build', 'test', 'c'): trace = True; rest = rest[1:]
         elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
         elif path is None and not rest[0].startswith('-'): path = rest[0]; rest = rest[1:]
         else: break
@@ -5348,6 +5375,7 @@ def main():
         gen = Gen(*load(path, files))
         gen.folder = os.path.dirname(path) or '.'
         gen.debug = files if debug else None
+        gen.trace = trace
         gen.checking = cmd == 'check'   # a module has no main() and can still be checked
         return gen, gen.program(cmd == 'test')
     try:
