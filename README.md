@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: the score is unchanged after a round of work on the tests only (a timing-sensitive snake test was made more tolerant, and failed tests are now named). Also on 2027-01-01: there is now a [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), so a new coder can learn the language without reading this whole page (no outside user has tried them yet). Also new: text is easier to work with (`lines()` and counting inside a str), lists can count a value (`xs.count(3)`), and common habits such as `n // 2` or a missing `->` now get a clear error. Fixed: counting text was wrongly refused inside `parallel for`. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is a tested [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), and automatic tests run on Linux for every change. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions cannot be kept in structs or lists ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -643,7 +643,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Anonymous functions that use nothing around them
 - [x] Closures that copy numbers, bools, strs and plain structs
 - [x] Closures that read lists and maps around them
-- [ ] Storing functions in variables, structs and lists
+- [ ] Storing functions in variables, structs and lists (variables done; plan for the rest in [#165](../../issues/165))
 - [ ] A way for different types to share behaviour (traits or interfaces)
 - [ ] Public and private names in modules
 - [x] Text by character: length and indexing, with `chars(s)`
