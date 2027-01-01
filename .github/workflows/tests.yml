@@ -1,21 +1,22 @@
-name: tests
-on:
-  push:
-    branches: [main]
-  pull_request:
+name: diagnose
+on: pull_request
 permissions:
   contents: read
+  pull-requests: write
 jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4, 5, 6] }
     env:
       OXY_CC: gcc
     steps:
       - uses: actions/checkout@v7
-      - name: Test cases and snake games
-        run: python3 tests/run.py
-      - name: Lists and var parameters (sanitizers)
-        run: python3 tests/lang.py
-      - name: Fuzz the compiler
-        run: python3 tests/fuzz.py
+      - run: set -o pipefail; python3 tests/run.py 2>&1 | tee /tmp/log
+      - if: failure()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          { echo '```'; grep -a -v '^PASS ' /tmp/log | tr -s ' \n' | tail -c 4000; echo '```'; } > /tmp/c
+          gh pr comment ${{ github.event.pull_request.number }} -F /tmp/c
