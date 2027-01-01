@@ -13,4 +13,4 @@ license = {file = "LICENSE"}
 oxy = "oxyc:main"
 
 [tool.setuptools]
-py-modules = ["oxyc"]
+py-modules = ["oxyc", "oxypkg"]

@@ -5,14 +5,14 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. A second round let built-ins be passed as functions (`words.map(int)`), typed more empty maps and added hints for more habits from other languages. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)), and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders, the same as before: packages are new and only tried against local repositories, and the larger blockers remain. Updated 2027-01-01, after using it as a new user again, this time installed with `pip` and split into a library and an app. There is now a first [package manager](#packages), and two confusing errors met along the way say what to write. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no language server (so no completion, and no errors while typing); no central place to find packages, and none published; no networking of its own; functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)); and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
 
 | Good for today | Missing or weak |
 |---|---|
 | Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions can be stored in struct fields only, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
-| Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
+| Checked indexing, overflow and divide-by-zero | Packages are new: git only, no registry; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, shown in VS Code on save | No language server; debugging is basic (gdb, C-style names) |
 | Test cases, sanitizer tests and a compiler fuzzer | Automatic tests cover Linux only |
@@ -36,6 +36,7 @@ From a clone, without installing:
     python oxy test file.og                # run its test_ functions
     python oxy fmt file.og                 # fix its indentation
     python oxy build file.og --debug       # for gdb: see Debugging
+    oxy add <git url>                      # use a library: see Packages
 
 On Windows, without a C compiler:
 
@@ -382,6 +383,22 @@ Its enums work the same way: `name.Shape` is the type, and `name.Circle` builds 
 
 An imported file's functions see the built-ins, that file's own declarations and what it imports, not the main file.
 
+## Packages
+A package is a git repository with `<name>.og` at its top. It is used like any other file:
+
+    oxy add https://github.com/someone/vec --ref v1     # a tag, branch or commit; without --ref, the latest
+    # then, in your program:   import "vec"    and    vec.add(a, b)
+
+    oxy install           # after cloning a project: fetch what its oxy.json lists
+    oxy update [name]     # move to the newest commit that each ref names
+    oxy remove vec
+
+`add` writes `oxy.json`, which lists what you asked for and pins every package, including the ones your packages need, to a commit. Commit `oxy.json`, and leave `oxy_modules/`, where the files are put, out of git. `git` must be installed, and private repositories work when your git can read them. A folder that is a git repository can be added too (`oxy add ../vec`), which takes what is committed there. If a command fails, nothing is changed.
+
+To publish one, put `name.og` at the top of a repository (`-` in the repository's name becomes `_`, or set `"name"` in its `oxy.json`) and tag a version. Its own packages are listed in its `oxy.json`.
+
+For now all packages share one set of names: two files called `util.og`, in your project or in any package, are an error when both are imported. A package cannot bring its own `.c` files or declare generic enums, and there is no registry or choosing between version ranges. **A package is code that runs as you, and it can call C: add only ones you trust.**
+
 ## Enums and match
     enum Shape { Circle(float), Rect(float, float), Empty }
 
@@ -648,14 +665,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 66% (47/71)**
+**Overall: 66% (48/72)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
 | Safety and correctness | 62% (5/8) |
 | Standard library | 73% (11/15) |
-| Tools | 75% (9/12) |
+| Tools | 76% (10/13) |
 | Speed | 33% (2/6) |
 | Platforms and release | 40% (4/10) |
 <!-- /progress -->
@@ -713,7 +730,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 75% (9/12)
+### Tools · 76% (10/13)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
@@ -725,7 +742,8 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] `oxy test` for users' own tests
 - [x] Debugging that steps through `.og` lines
 - [ ] Language server: completion and errors while typing
-- [ ] Package manager
+- [x] Package manager: git repositories, pinned to commits
+- [ ] A package index, version ranges, and packages that do not share one set of file names
 
 ### Speed · 33% (2/6)
 - [x] Native executables through a C compiler
