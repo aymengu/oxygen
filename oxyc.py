@@ -227,6 +227,12 @@ class Func(str):
         t = super().__new__(cls, f"fn({', '.join(map(tname, args))})" + (f" -> {tname(ret)}" if ret is not None else ''))
         t.args, t.ret = args, ret
         return t
+class Stored(Func):
+    """A function value that uses no local variables: one of your own functions, so it can be kept. It has the
+    same type as any other function value; only the places that keep one ask for it. Struct fields, and a let
+    that holds your function or reads such a field, have it. A parameter never does, since it may hold an
+    anonymous function, and nor does a var, since a parameter can be assigned to it."""
+
 class Method(str):
     """The name in x.f(a). It is f(x, a), unless x is a struct with a function field f."""
 class Several(str):
@@ -354,7 +360,8 @@ class Parser:
                     if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
                 s.need('{'); s.skip(); fields = []
                 while not s.eat('}'):
-                    f = s.name(); s.need(':'); fields.append((f, s.param_type())); s.eat(','); s.skip()
+                    f = s.name(); s.need(':'); t = s.param_type()
+                    fields.append((f, Stored(t.args, t.ret) if isinstance(t, Func) else t)); s.eat(','); s.skip()
                 if n in structs or n in s.templates: raise Err(line, f"struct '{n}' is defined twice")
                 if not fields: raise Err(line, f"struct '{n}' is empty: it needs at least one field")
                 have = [f for f, _ in fields]
@@ -935,7 +942,7 @@ def substitute(t, bound):
     if isinstance(t, Several): return Several([substitute(x, bound) for x in t.items])
     if is_set(t): return Set(substitute(t.key, bound))
     if is_map(t): return Map(substitute(t.key, bound), substitute(t.val, bound))
-    if isinstance(t, Func): return Func([substitute(x, bound) for x in t.args], substitute(t.ret, bound))
+    if isinstance(t, Func): return type(t)([substitute(x, bound) for x in t.args], substitute(t.ret, bound))
     if isinstance(t, App): return App(t.base, [substitute(x, bound) for x in t.args])
     if isinstance(t, tuple): return (t[0], substitute(t[1], bound), *t[2:])
     return bound.get(t, t)
@@ -973,7 +980,7 @@ def unify(t, got, names, bound):
             if t.ret is not None and got.ret is not None: unify(t.ret, got.ret, names, bound)
     elif isinstance(t, tuple):
         if isinstance(got, tuple) and (got[0] == t[0] or t[0] == 'list' and got[0] == 'arr'): unify(t[1], got[1], names, bound)
-    elif t in names and got is not None: bound.setdefault(t, got)
+    elif t in names and got is not None: bound.setdefault(t, Func(got.args, got.ret) if isinstance(got, Stored) else got)   # never a parameter's type
 
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates, handles, enum_templates):
@@ -1255,6 +1262,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
         if any(c.startswith(n + '.') for c in (*s.consts, *s.variants)): raise Err(line, f"'{n}' is the name of an imported file")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
+        if mut and isinstance(t, Stored): t = Func(t.args, t.ret)
         s.parts.pop(n, None)
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
@@ -1406,6 +1414,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if s.counted(vt): s.retain(vt, v, line)
                 s.emit(f"{r} = {v};")
             s.emit("}")
+            if isinstance(got, Stored): got = Func(got.args, got.ret)   # only the last branch's type: the others may be parameters
             # the result is declared before the if, now that its type is known
             end = len(s.out)
             if s.counted(got): s.own(got, r, "{0}", line)
@@ -1418,6 +1427,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.giving = [r, hint]
             s.statement(('match', line, e[2], e[3]))
             got = s.giving[1]; s.giving, s.rest = was, rest
+            if isinstance(got, Stored): got = Func(got.args, got.ret)   # as for 'if'
             end = len(s.out)
             if s.counted(got): s.own(got, r, "{0}", line)
             else: s.emit(f"{s.ctype(got, line)} {r};")
@@ -1808,9 +1818,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """The value of a function field. A parameter or variable may hold an anonymous function, which must not
         outlive the variables it uses, so only your own function's name or another function field is accepted."""
         n = key_name(a)
-        if s.reads_field(a): c, t = s.expr(a)
-        elif n is None or s.local(n, line) or 'lambda$' in n:
-            raise Err(line, "a function field takes the name of one of your functions, or another function field")
+        found = n is not None and s.local(n, line)
+        if s.reads_field(a) or found and isinstance(found[0], Stored): c, t = s.expr(a)
+        elif n is None or found or 'lambda$' in n:
+            raise Err(line, "a function field takes the name of one of your functions, another function field, or a let that holds one")
         else: c, t = s.func_value(a, want, line)
         s.want(t, want, line, "function field")
         return c, t
@@ -2945,7 +2956,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def named_function(s, e):
         """For  let op = double : the value of your own function's name, or e unchanged when it is something else."""
         if e[0] != 'var' or e[2].startswith('lambda$') or s.local(e[2], e[1]) or s.prefix + e[2] not in s.fns or e[2] in s.consts or e[2] in s.variants: return e
-        return ('done', e[1], *s.func_value(e, 'fn(...)', e[1]))
+        c, t = s.func_value(e, 'fn(...)', e[1])
+        return ('done', e[1], c, Stored(t.args, t.ret))
 
     def statement(s, st):
         k, line = st[0], st[1]
@@ -4094,7 +4106,7 @@ def load(path, files, unsaved={}):
             if isinstance(t, Several): return Several([kind(x, line) for x in t.items])
             if is_set(t): return Set(kind(t.key, line))
             if is_map(t): return Map(kind(t.key, line), kind(t.val, line))
-            if isinstance(t, Func): return Func([kind(x, line) for x in t.args], kind(t.ret, line))
+            if isinstance(t, Func): return type(t)([kind(x, line) for x in t.args], kind(t.ret, line))
             if isinstance(t, tuple): return (t[0], kind(t[1], line), *t[2:])
             if t in open_types: return t
             if t in parser.handles: return f"{module}.{t}"

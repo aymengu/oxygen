@@ -784,6 +784,13 @@ BAD = [  # source, expected message, exit code
     ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn use_(h: H) -> int { return h.op(1) }\nfn main() { let h = H(id_)\nvar t = 0\nparallel for i in 0..9 sum t { t += use_(h) } }', 'not allowed inside a parallel loop', 1),
     ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn op(h: H, x: int) -> int { return 0 }\nfn main() { let h = H(id_)\nprint(h.op(1)) }', 'both a function and a function field', 1),
     ('struct W { sort: fn(int) }\nfn main() { }', 'is a built-in function', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { let a = g\nreturn H(a) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { var v = id_\nv = g\nreturn H(v) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { let s = id_\nvar v = s\nv = g\nreturn H(v) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { let s = id_\nlet a = if true { g } else { s }\nreturn H(a) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { let s = id_\nlet a = match 0 { 0 { g } else { s } }\nreturn H(a) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) -> H { let a, n = g, 1\nreturn H(a) }\nfn main() { }', 'takes the name of one of your functions', 1),
+    ('struct H { op: fn(int) -> int }\nfn id_(x: int) -> int { return x }\nfn k(g: fn(int) -> int) { var h = H(id_)\nvar n = 0\nh.op, n = g, 1 }\nfn main() { }', 'takes the name of one of your functions', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

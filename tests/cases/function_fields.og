@@ -4,6 +4,7 @@ struct Command { name: str, run_: fn(int) -> int, check: fn(str) -> bool }
 fn double(x: int) -> int { return x * 2 }
 fn square(x: int) -> int { return x * x }
 fn short(s: str) -> bool { return len(s) < 3 }
+fn triple(x: int) -> int { return x * 3 }
 fn apply(f: fn(int) -> int, x: int) -> int { return f(x) }
 
 fn dispatch(cmds: [Command], name: str, x: int) -> int {
@@ -30,5 +31,16 @@ fn main() {
     print(f(7), ok("ab"), ok("abc"))
     f = square
     print(f(7), apply(cmds[1].run_, 4))
+    // a let that holds one of your functions, or reads a field, can be stored too
+    let g = double
+    let h = g
+    let k = cmds[1].run_
+    c.run_ = k
+    let e = Command("let", h, short)
+    var m = e.run_
+    m = triple
+    let n = e.run_
+    let again = Command("again", n, e.check)
+    print(e.run_(21), c.run_(5), m(2), again.run_(4))
     print([1, 2].map(d.run_), ["a", "abcd"].count(d.check))
 }
