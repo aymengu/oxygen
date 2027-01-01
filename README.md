@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.1 out of 10 for general use by other coders. Updated 2027-01-01: a new test writes random valid programs, runs them under memory sanitizers and compares their output with Python. It found one bug, now fixed: an f-string with deeply nested `{ }` was rejected. It covers only part of the language, so passing it does not mean there are no bugs. Also new: `match` can give a value and two written lists can be joined. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.2 out of 10 for general use by other coders. Updated 2027-01-01: files too big for memory can now be read in pieces with `read_part`, and `base_name`, `dir_name`, `extension` and `join_path` handle paths. Also new: a test that compares random programs with Python under memory sanitizers, `match` can give a value, and two written lists can be joined. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.75 on a 1-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 2 ms on `loop` and 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C 6 ms, C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than Rust and C++, but slower than C. This says little about large programs.
 
@@ -517,6 +517,20 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `make_dir` is true when the folder is there afterwards, also if it already was; the folder above it must exist. `remove_file` does not remove folders. `rename_file` also moves, and replaces a file already at `to`; moving to another drive gives false. None of the four can be used in a parallel loop, and your own function with one of these names is used instead.
 
+## Paths and large files
+`base_name("a/b.txt")` is `"b.txt"`, `dir_name` of it is `"a"` and `extension` is `".txt"`. `join_path("a", "b")` is `"a/b"`, and a second part that starts with `/` is returned as it is. A path that ends in `/` has an empty base name. `\` also separates parts in the first three. Your own function with one of these names is used instead.
+
+`read_part(path, start, count)` returns up to `count` bytes of a file, starting at byte `start`, and `""` past the end, so a file too big for memory can be handled in pieces:
+
+    var at = 0
+    while true {
+        let part = read_part("big.log", at, 65536)
+        if part == "" { break }
+        at += len(part)
+    }
+
+A piece can end in the middle of a line. Each call opens the file again, so use large pieces. It panics when the file cannot be opened. Tried on Linux only.
+
 ## Running other programs
     let code, out = run(["git", "rev-parse", "--short", "HEAD"])
     if code != 0 { eprint("not a git folder"); exit(1) }
@@ -624,13 +638,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 64% (45/70)**
+**Overall: 65% (46/70)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
 | Safety and correctness | 62% (5/8) |
-| Standard library | 66% (10/15) |
+| Standard library | 73% (11/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
 | Platforms and release | 40% (4/10) |
@@ -672,14 +686,14 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] A written language specification
 - [ ] A review of the ownership rules against that specification
 
-### Standard library · 66% (10/15)
+### Standard library · 73% (11/15)
 - [x] Math, sorting and common string functions
 - [x] Reading and writing whole files, command-line arguments, input
 - [x] Calls into C with numbers, bools and strings
 - [x] C handles, such as `FILE *`
 - [x] Your own `.c` files compiled into the program
 - [ ] Calls into C with byte buffers and out parameters, without a C helper ([#117](../../issues/117))
-- [ ] Folders, paths and reading large files in pieces
+- [x] Folders, paths and reading large files in pieces
 - [ ] Binary data
 - [x] Sets
 - [x] Dates and clock time
