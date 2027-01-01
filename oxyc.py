@@ -972,7 +972,7 @@ def unify(t, got, names, bound):
             for a, b in zip(t.args, got.args): unify(a, b, names, bound)
             if t.ret is not None and got.ret is not None: unify(t.ret, got.ret, names, bound)
     elif isinstance(t, tuple):
-        if isinstance(got, tuple) and got[0] == t[0]: unify(t[1], got[1], names, bound)
+        if isinstance(got, tuple) and (got[0] == t[0] or t[0] == 'list' and got[0] == 'arr'): unify(t[1], got[1], names, bound)
     elif t in names and got is not None: bound.setdefault(t, got)
 
 class Gen:
@@ -1930,6 +1930,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, t.ret
         return s.temp(t.ret, out, line, True), t.ret
 
+    def view(s, c, t, line):
+        """The fixed array c seen as a list, for a parameter that cannot change or keep it. It is never freed."""
+        lt = ('list', t[1]); cl = s.ctype(lt, line)
+        s.n += 1; r = f"t{s.n}"
+        s.emit(f"{cl} {r} = {{ ({c}).v, {t[2]}, {t[2]} }};")
+        return r, lt
+
     def instance(s, name, args, line):
         """A call to a generic function: works out its types from the arguments and returns the name of the
         copy made for them, with the arguments that were evaluated on the way."""
@@ -2241,6 +2248,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {nvalues(len(params))}, got {len(vals)}")
+            if name in s.fns:   # a fixed array where a list is only read: a view of the same items, nothing is copied
+                vals = [s.view(c, t, line) if i not in changes and is_list(pt) and isinstance(t, tuple) and t[0] == 'arr' and t[1] == pt[1]
+                        else (c, t) for i, ((c, t), (_, pt)) in enumerate(zip(vals, params))]
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, "count()" if name.startswith('$.count_') else f"'{pn}' of '{name}'")
             cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
             if name in s.structs and s.owns(name):
@@ -2388,6 +2398,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'join' and s.builtin(name):
             if len(vals) != 2: raise Err(line, "'join' takes 2 values")
             (c, ct), (d, dt) = vals
+            if ct == 'str' and isinstance(dt, tuple) and not is_map(dt): (c, ct), (d, dt) = (d, dt), (c, ct)   # ", ".join(words)
             if not isinstance(ct, tuple) or ct[1] != 'str': raise Err(line, f"join() needs a list or array of str, not {tname(ct)}")
             s.want(dt, 'str', line, "join()")
             data, count = (f"{c}.data", f"{c}.len") if is_list(ct) else (f"{c}.v", ct[2])
