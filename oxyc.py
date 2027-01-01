@@ -584,10 +584,17 @@ class Parser:
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
             if s.peek() == '(': raise Err(line, "'for' takes no brackets: write  for i in 0..n")
-            if s.peek() in ('var', 'let'): raise Err(line, f"write  for x in xs, without '{s.peek()}': x is read-only, so to change items loop with  for i in 0..len(xs)  and change xs[i]")
-            n = s.name(); second = s.name() if s.eat(',') else None
+            if s.peek() == 'let': raise Err(line, "write  for x in xs, without 'let'; to change the items, write  for var x in xs")
+            changes = s.eat('var')
+            n = s.name(); second = None
+            if s.eat(','):   # for i, x in xs: 'var' may stand before i or before x
+                changes = s.eat('var') or changes
+                second = s.name()
+            if changes: second, n = (second and n), Changing(second or n)
             s.need('in'); a = s.expr()
+            if changes and s.peek() == '..': raise Err(line, "'var' is for changing the items of a list or array: write  for i in 0..n")
             if not s.eat('..'):   # for x in xs; for i, x in xs; for k, v in m
+                if changes: return ('each', line, n, a, s.block(), second)
                 return ('each', line, second or n, a, s.block(), n if second else None)
             if second: raise Err(line, "a range gives one value: write  for i in 0..n")
             if s.peek() == '=': raise Err(line, "there is no '..=': the end is never included, so write  0..n+1")
@@ -641,12 +648,17 @@ class Parser:
             l = s.line()
             if s.eat('else'): arms.append((l, None, [], arm())); s.skip(); continue   # every variant not listed
             def pattern():
-                if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'): return s.expr()   # an int or str value
+                if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'):   # an int or str value
+                    e = s.expr()
+                    if e[0] == 'bin' and e[2] == '|' and int_literal(e[3]) and int_literal(e[4]):
+                        raise Err(e[1], "'|' here is bit-or, not 'either': list the values with commas, as in  1, 2 { ... }")
+                    return e
                 l, v = s.line(), s.variant_name()
                 if v == '_': raise Err(l, "there is no '_' arm: write  else { ... }")
                 if s.peek() == '.':
                     if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
                     s.next(); v += '.' + s.name()
+                if s.peek() in ('|', 'or'): raise Err(l, "one arm names several values with commas, as in  Red, Blue { ... }")
                 return ('var', l, v)
             found, binds = [pattern()], []
             while s.eat(','): found.append(pattern())
@@ -655,6 +667,7 @@ class Parser:
                 while not s.eat(')'):
                     binds.append(s.name())
                     if s.peek() != ')': s.need(',')
+            if binds and s.peek() == ',': raise Err(l, "an arm with several variants lists only their names, without ( ): give a variant whose values you need its own arm")
             if s.peek() == '=' and s.t[s.i+1][1] == '>': raise Err(s.line(), "there is no '=>': write the block right after the pattern, as in  Red { ... }")
             arms.append((l, v, binds, arm())); s.skip()
         return ('pick' if as_value else 'match', line, value, arms)
@@ -941,6 +954,9 @@ def as_float(e):
     if e[0] == 'int': return ('float', e[1], f"{e[2]}.0")
     if e[0] == 'neg' and e[2][0] == 'int': return ('neg', e[1], as_float(e[2]))
     return e
+
+class Changing(str):
+    """The name in  for var x in xs, whose items the loop may change."""
 
 def root_name(e):
     while e[0] in ('field', 'index'): e = e[2]
@@ -2835,7 +2851,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not mut and e[2] in s.parts: raise Err(line, f"'{e[2]}' only reads a part of '{s.parts[e[2]]}': change '{s.parts[e[2]]}' itself, or work on a copy()")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
             if not mut and e[2] in s.caps: raise Err(line, f"'{e[2]}' is read-only inside an anonymous function: return a value instead")
-            if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
+            if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; write  for var {e[2]} in {s.items[e[2]]}  to change the items")
             if not mut: raise Err(line, f"'{e[2]}' cannot change (declare it with 'var')")
             return c, t
         if k == 'field':
@@ -3400,16 +3416,22 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     left = []
                     s.emit("} else {" if n else "{"); s.block(body)
                     continue
-                if not isinstance(v, str): raise Err(l, f"an arm of a match on {t} names one variant")
-                if v not in left:
-                    short = next((x for x in left if x.endswith('.' + v)), None)
-                    if short: raise Err(l, f"write '{short}', not '{v}'")
-                    raise Err(l, f"'{v}' is matched twice" if any(v == w for w, _ in s.enums[t][0]) else f"{t} has no variant '{v}'")
-                left.remove(v)
-                _, tag, types = s.variant(v, t)
-                if len(binds) != len(types): raise Err(l, f"'{v}' holds {len(types)} values, got {len(binds)} names")
+                several = isinstance(v, tuple)
+                if several and (binds or any(x[0] != 'var' for x in v[1])):
+                    raise Err(l, "an arm with several variants lists only their names, without ( ): give a variant whose values you need its own arm")
+                tags = []
+                for v in ([x[2] for x in v[1]] if several else [v]):
+                    if v not in left:
+                        short = next((x for x in left if x.endswith('.' + v)), None)
+                        if short: raise Err(l, f"write '{short}', not '{v}'")
+                        raise Err(l, f"'{v}' is matched twice" if any(v == w for w, _ in s.enums[t][0]) else f"{t} has no variant '{v}'")
+                    left.remove(v)
+                    _, tag, types = s.variant(v, t)
+                    tags.append(f"{r}.tag == {tag}")
+                    if not several and len(binds) != len(types): raise Err(l, f"'{v}' holds {len(types)} values, got {len(binds)} names")
+                if several: types = []
                 # not a C switch, so that break and continue still act on the loop
-                test = f"if ({r}.tag == {tag}) " if n < len(st[3]) - 1 else ""
+                test = f"if ({' || '.join(tags)}) " if n < len(st[3]) - 1 else ""
                 s.emit(("} else " if n else "") + test + "{")
                 s.scopes.append({})
                 for i, (b, bt) in enumerate(zip(binds, types)):
@@ -3454,7 +3476,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.loops += 1; s.block(body); s.loops -= 1; s.emit("}"); s.scopes.pop()
         elif k == 'each':
             _, _, n, seq, body, first = st   # first: the index or map key in  for first, n in seq
-            c, t = s.expr(seq)
+            changing = isinstance(n, Changing)   # for var x in xs: x is the item itself
+            if changing:
+                root = root_name(seq)
+                if root is None: raise Err(line, "'for var' changes the items of a variable: store the list in a 'var' first")
+                c, t = s.lvalue(seq)
+                if not isinstance(t, tuple): raise Err(line, f"'for var' needs a list or array, not {tname(t)}")
+                # the place is worked out once: in  for var x in grid[k]  the body may change k
+                s.n += 1; place = f"t{s.n}"
+                s.emit(f"__typeof__({c}) *{place} = &({c});")
+                c = f"(*{place})"
+                if any(root in s.names_in(x) for x in body):
+                    raise Err(line, f"'{root}' cannot be named inside  for var {n} in ... , which is changing its items: use '{n}', or loop over positions with  for i in 0..len(...)")
+            else: c, t = s.expr(seq)
             if t == 'str':
                 # c is a counted copy if seq can change, so the loop keeps reading the text it started with
                 s.n += 1; i = f"t{s.n}"
@@ -3476,14 +3510,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if is_map(t): data, count, et = f"{c}.keys", f"{c}.used", t.key   # one name gets the keys
             else: data, count, et = *((f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])), t[1]
             if pairs: et = t.val
-            ref = s.byref(et, line)   # large values and lists stay where they are
+            ref = changing or s.byref(et, line)   # large values and lists stay where they are
             # a value that stays where it is must not be replaced under the loop, so then the whole map is locked
             if held: s.reading = {**was, held: was.get(held, 'keys') if is_map(t) and not (pairs and ref) else 'for'}
             s.n += 1; i = f"t{s.n}"
             s.scopes.append({})
-            s.declare(n, et, False, line, ref)
+            s.declare(n, et, changing, line, ref)
             outer = s.items
-            if seq[0] == 'var' and isinstance(t, tuple): s.items = {**outer, n: seq[2]}
+            if seq[0] == 'var' and isinstance(t, tuple) and not changing: s.items = {**outer, n: seq[2]}
             if first: s.declare(first, t.key if pairs else 'int', False, line)
             star, amp = ('*', '&') if ref else ('', '')
             s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{")
@@ -3801,7 +3835,11 @@ def qualify(node, prefix, local, kind):
         node = (*node[:3], [node[3][0], ('var', node[3][1][1], prefix + node[3][1][2])])
     if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
     if len(node) == 4 and node[0] in ('match', 'pick'):
-        arms = [(l, (prefix + v if v in local[0] else v) if isinstance(v, str) else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
+        def named(v):
+            if isinstance(v, str): return prefix + v if v in local[0] else v
+            if v is None: return v
+            return ('values', [('var', x[1], prefix + x[2]) if x[0] == 'var' and x[2] in local[0] else qualify(x, prefix, local, kind) for x in v[1]])
+        arms = [(l, named(v), binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
         return (node[0], node[1], qualify(node[2], prefix, local, kind), arms)
     if len(node) == 6 and node[0] == 'let':
         return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))
@@ -4863,10 +4901,43 @@ static void ox_sort_int64_t(int64_t *a, int64_t n) {   /* long lists of ints: ra
     if (from != a) memcpy(a, from, (size_t)n * sizeof *a);
     free(tmp);
 }
-#define OX_BY(T, LT) typedef struct { T key; int64_t at; } ox_key_##T; OX_SORT(by_##T, ox_key_##T, LT)
-OX_BY(int64_t, x.key < y.key || (x.key == y.key && x.at < y.at))   /* ties keep their order */
-OX_BY(double, ox_lt_double(x.key, y.key) || (!ox_lt_double(y.key, x.key) && x.at < y.at))
-OX_BY(ox_str, ox_str_cmp(x.key, y.key) < 0 || (ox_str_cmp(x.key, y.key) == 0 && x.at < y.at))
+#define OX_BY(T, N, LT) typedef struct { T key; int64_t at; } ox_key_##T; OX_SORT(N, ox_key_##T, LT)
+OX_BY(int64_t, cmp_int, x.key < y.key || (x.key == y.key && x.at < y.at))   /* ties keep their order */
+OX_BY(double, cmp_double, ox_lt_double(x.key, y.key) || (!ox_lt_double(y.key, x.key) && x.at < y.at))
+OX_BY(ox_str, by_ox_str, ox_str_cmp(x.key, y.key) < 0 || (ox_str_cmp(x.key, y.key) == 0 && x.at < y.at))
+/* Long lists with int or float keys: a radix sort of the keys as unsigned bits. Only 'at' is read afterwards. */
+typedef struct __attribute__((may_alias)) { uint64_t u; int64_t at; } ox_bits;
+static void ox_radix_pairs(ox_bits *a, ox_bits *tmp, int64_t n) {
+    int64_t count[8][256] = {{0}}; ox_bits *from = a, *to = tmp;
+    for (int64_t i = 0; i < n; i++) for (int b = 0; b < 8; b++) count[b][(a[i].u >> (8 * b)) & 255]++;
+    for (int b = 0; b < 8; b++) {
+        int64_t *c = count[b], at = 0;
+        if (c[(a[0].u >> (8 * b)) & 255] == n) continue;
+        for (int v = 0; v < 256; v++) { int64_t here = c[v]; c[v] = at; at += here; }
+        for (int64_t i = 0; i < n; i++) to[c[(from[i].u >> (8 * b)) & 255]++] = from[i];
+        ox_bits *t = from; from = to; to = t;
+    }
+    if (from != a) memcpy(a, from, (size_t)n * sizeof *a);
+}
+static void ox_sort_by_int64_t(ox_key_int64_t *a, int64_t n) {
+    ox_bits *tmp = n < 512 ? 0 : malloc((size_t)n * sizeof *tmp);
+    if (!tmp) { ox_sort_cmp_int(a, n); return; }
+    for (int64_t i = 0; i < n; i++) { uint64_t u = (uint64_t)a[i].key ^ ((uint64_t)1 << 63); memcpy(&a[i].key, &u, sizeof u); }
+    ox_radix_pairs((ox_bits *)(void *)a, tmp, n);
+    free(tmp);
+}
+static void ox_sort_by_double(ox_key_double *a, int64_t n) {
+    ox_bits *tmp = n < 512 ? 0 : malloc((size_t)n * sizeof *tmp);
+    if (!tmp) { ox_sort_cmp_double(a, n); return; }
+    for (int64_t i = 0; i < n; i++) {   /* NaN last; -0.0 ties with 0.0 */
+        double k = a[i].key == 0 ? 0.0 : a[i].key; uint64_t u;
+        memcpy(&u, &k, sizeof u);
+        u = isnan(k) ? UINT64_MAX : u >> 63 ? ~u : u | ((uint64_t)1 << 63);
+        memcpy(&a[i].key, &u, sizeof u);
+    }
+    ox_radix_pairs((ox_bits *)(void *)a, tmp, n);
+    free(tmp);
+}
 static uint64_t ox_seed[2];
 static void ox_seed_init(void) {   /* a new seed each run, so outside input cannot be chosen to collide */
     FILE *f = fopen("/dev/urandom", "rb");
@@ -5256,17 +5327,19 @@ def main():
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
         sys.exit(fmt(paths, '--check' in a))
     if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
-    if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug]\n       oxy run file.og [--native] [--quick] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
-    cmd, path = a[0], a[1]
+    usage = ("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--quick] [--debug]\n       oxy run file.og [--native] [--quick] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
+    if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'): sys.exit(usage)
+    cmd, path = a[0], None
     quick = False
-    rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
+    rest, out, native, debug = a[1:], None, False, False   # our options may stand before or after the file; what follows belongs to the program
     while rest:
         if rest[0] == '--native': native = True; rest = rest[1:]
         elif rest[0] == '--quick' and cmd in ('run', 'build', 'test'): quick = True; rest = rest[1:]
         elif rest[0] == '--debug' and cmd in ('build', 'c'): debug = True; rest = rest[1:]
         elif rest[0] == '-o' and len(rest) > 1: out = rest[1]; rest = rest[2:]
+        elif path is None and not rest[0].startswith('-'): path = rest[0]; rest = rest[1:]
         else: break
+    if path is None: sys.exit(usage)
     if rest[:1] == ['--']: rest = rest[1:]
     if rest and cmd != 'run': sys.exit(f"oxy: unexpected argument '{rest[0]}'")
     if not path.endswith('.og'): sys.exit("oxy: source files end in .og")

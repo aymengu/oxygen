@@ -1,0 +1,30 @@
+// long lists with int or float keys are radix sorted: order, ties, negatives, -0.0 and NaN
+struct R { id: int, k: int, f: float }
+fn by_k(r: R) -> int { return r.k }
+fn by_f(r: R) -> float { return r.f }
+fn main() {
+    let nan = sqrt(-1.0)
+    var rs: [R] = []
+    for i in 0..3000 {
+        let k = (i * 7919) % 101 - 50
+        var f = float(k) * 1.5
+        if k == 0 and i % 2 == 0 { f = -0.0 }
+        if i % 500 == 3 { f = nan }
+        rs.push(R(i, k, f))
+    }
+    rs.sort_by(by_k)
+    for i in 1..len(rs) {
+        let a = rs[i - 1]
+        let b = rs[i]
+        assert(a.k < b.k or (a.k == b.k and a.id < b.id), f"int order at {i}")
+    }
+    rs.sort_by(fn(r: R) -> int { return r.id })
+    rs.sort_by(by_f)
+    for i in 1..2994 {
+        let a = rs[i - 1]
+        let b = rs[i]
+        assert(a.f < b.f or (a.f == b.f and a.id < b.id), f"float order at {i}")
+    }
+    for i in 2994..3000 { assert(rs[i].f != rs[i].f and rs[i].id % 500 == 3, "NaN goes last, in order") }
+    print(rs[0].k, rs[2993].k, rs[2994].id, rs[2999].id)
+}

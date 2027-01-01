@@ -7,20 +7,21 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: writing a two-file task tracker that saves JSON, `grid.push(row)` and `json.JList(items)` were rejected even though the variable was never used again. Such a variable now moves in without `copy()`. The tracker also showed that `filter` cannot be used on items that hold a list, so a loop is needed there. Earlier the same day: `panic` and an `input` prompt were added, imported types take method calls, and variants can hold enums. The score is unchanged at 6.5.
+What changed last: testing as a new user, with 2 million records and a generated project of 60 files and 22,000 lines. `for var x in xs` now changes items where they are, one `match` arm can name several variants, and `match x { 1 | 2 }`, which silently meant bit-or (3), is now an error. `sort_by` with int or float keys went from about 300 ms to 120 ms on 2 million items (Python: 180 ms). `oxy run --quick file.og` works with the option first. Earlier the same day: a variable that is not used again moves in without `copy()`. The large project took 1.7 s to `check` and 7.6 s to build optimised on two cores. The score is unchanged at 6.5: the blockers below are what hold it back.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
 - No one outside the project has tried the language yet.
 - Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
 - No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
-- Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits.
+- Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits ([plan](../../issues/209)).
+- A panic names the failing line, not the calls that led there ([plan](../../issues/210)). `--debug` and gdb show them on Linux.
 - A map cannot hold maps, and a variant cannot hold a map: put the inner map in a struct.
 - The [language server](#editors) is basic: no rename. It was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor.
 
 See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
-Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
+Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Loops that change items and `match` arms with several variants have been added since; window programs are still Windows only.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc on a two-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level, or within 3 ms, on `primes`, `loop`, `calls`, `arrays` and `lists`, and clearly behind on `structs` (14 ms against 8 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C. [Large programs](#large-programs) build slowly.
 
@@ -95,7 +96,7 @@ Almost all of the build time is the C compiler, because the whole program become
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
 - `let` is fixed, `var` can change; no shadowing
 - A whole number written where a float is expected is a float: `let x: float = 1`, `p.x += 1`, `x > 0`, `sqrt(16)`. This is only for numbers written in the code; an int variable needs `float(x)`, and `1 / 2` on its own is still int division
-- `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
+- `fn name(a: int) -> int { }`, `if / else if / else`, `while`, `for i in 0..n`, `for i in 10..0 step -1` (the end is never included; without `step -1` a range that goes down is empty), `for x in xs` (list or array; `x` is read-only and `xs` cannot change inside), `for var x in xs` to change the items ([below](#changing-items-in-a-loop)), `for c in text` (each character as a str, keeping accented letters and other multi-byte UTF-8 characters whole; it reads the text as it was when the loop began), `break`, `continue`
 - `for i, x in xs` also gives the position (from 0; for a str, the byte position), and `for name, age in ages` gives each key of a map with its value
 - A function that ends in `while true` with no `break` needs no `return` after it
 - Floats may use exponents: `1e9`, `2.5e-3`
@@ -286,6 +287,13 @@ A handle can be copied, compared, and stored in structs and lists. It cannot be 
 
 A `let` may name an item or a field that holds a list, map or set. The name is read-only and reads the value where it is. Until the last line that uses the name, the variable it is part of cannot change, and the compiler says so. A `var` cannot name a part, and the name cannot be returned or stored: use `copy()` for a value of your own. A borrow declared outside a loop and used inside it lasts for the whole loop.
 
+## Changing items in a loop
+    for var p in players { p.score += 1 }
+    for i, var x in xs { x = x * 10 + i }
+    for var row in grid { for var v in row { v *= 2 } }
+
+With `var`, `x` is the item itself, in the list or array, so nothing is copied. The list must be in a `var` (or a `var` parameter), and its name, or the name of the struct that holds it, cannot appear anywhere inside the loop: `x` is changing it. So `push` cannot move the items under the loop. To read other items, or to add and remove, loop over positions with `for i in 0..len(xs)`. A str, map or set cannot be looped over with `var`.
+
 ## Swapping and slicing
     a, b = b, a                    // swap
     xs[i], xs[j] = xs[j], xs[i]
@@ -470,7 +478,7 @@ For now all packages share one set of names: two files called `util.og`, in your
 
 A variant is written by its name alone (`Empty`), or with its enum in front (`Shape.Empty`, `Shape.Circle(1.0)`), both to build it and in a `match` arm. The second form is for enums declared in the same file; for an imported file write `file.Empty`.
 
-`match` must list every variant exactly once, or end with an `else` arm for the ones not listed:
+`match` must list every variant exactly once, or end with an `else` arm for the ones not listed. Several variants can share an arm, by name only (`Block, Barrier { hit() }`):
 
     match s {
         Empty { return true }

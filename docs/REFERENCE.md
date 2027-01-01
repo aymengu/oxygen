@@ -64,6 +64,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `count(xs, x)`, `count(xs, test)` | Items equal to `x`, or passing `test` |
 | `sum(xs)`, `min(xs)`, `max(xs)` | Of all items |
 | `map(xs, f)`, `filter(xs, test)` | A new list |
+| `for var x in xs { }` | Changes the items; `xs` cannot be named inside |
 | `any(xs, test)`, `all(xs, test)` | True or false |
 
 ## Maps and sets

@@ -1,0 +1,3 @@
+tests/cases/for_var_own.og:3:5: error: 'xs' cannot be named inside  for var x in ... , which is changing its items: use 'x', or loop over positions with  for i in 0..len(...)
+    for var x in xs { x += len(xs) }
+exit 1
