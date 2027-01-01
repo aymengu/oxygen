@@ -1,0 +1,4 @@
+tests/cases/move_used_later.og:6:10: error: lists cannot be copied by assignment; copy(xs) makes a second one
+    grid.push(row)
+         ^
+exit 1

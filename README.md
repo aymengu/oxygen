@@ -7,7 +7,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: four things found by writing programs as a new user. `panic("...")` and `input("name? ")` now exist. A value of an imported type takes method calls (`a.add(b)`), which matters in programs split into many files. A variant can hold an enum, so `Option[Color]`, `Result[int, ParseError]` and enums of enums compile. `let (a, b)`, `&T`, `loop`, `while let` and `dict[str, int]` get errors that say what to write. The same session wrote a bank ledger and a small expression interpreter, both free of leaks and memory errors under AddressSanitizer. The score is unchanged: these remove friction, but the larger blockers below remain.
+What changed last: writing a two-file task tracker that saves JSON, `grid.push(row)` and `json.JList(items)` were rejected even though the variable was never used again. Such a variable now moves in without `copy()`. The tracker also showed that `filter` cannot be used on items that hold a list, so a loop is needed there. Earlier the same day: `panic` and an `input` prompt were added, imported types take method calls, and variants can hold enums. The score is unchanged at 6.5.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -690,6 +690,8 @@ A list is freed when its variable goes out of scope. A function can return a lis
         for i in 0..n { push(out, i * i) }
         return out
     }
+
+A local variable that is never named again also moves into a `push`, struct or variant, so `grid.push(row)` or `JList(items)` needs no `copy()`. This applies to a variable declared in the same block, in a statement that is not a loop or `if`, and with no anonymous function at or after it.
 
 You can return a local list, a literal or another function's result, but not a parameter. A literal can be passed straight to a function: `total([1, 2, 3])`. `copy(x)` makes a separate copy, all the way down, of a list, a map, or a struct or enum that holds one. Lists cannot yet be stored in arrays.
 

@@ -677,7 +677,7 @@ BAD = [  # source, expected message, exit code
     ('enum E { A, B }\nfn main() { match A { A {} } }', 'missing B', 1),
     ('enum E { A([int; 2]) }\nfn main() { }', 'can only hold', 1),
     ('enum E { A([int]), B }\nfn main() { let a = B\n let b = a }', 'cannot be copied', 1),
-    ('enum E { A([int]) }\nfn main() { var x: [int] = [1]\n let a = A(x) }', 'cannot be copied', 1),
+    ('enum E { A([int]) }\nfn main() { var x: [int] = [1]\n let a = A(x)\n print(x) }', 'cannot be copied', 1),
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { a = Nothing } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { print(grow(a)) } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var h = H(Nums([1]), 0)\n match h.e { Nums(v) { h.n = 1 } Packed(b) {} Words(s, w) {} Nothing {} } }', "while 'match'", 1),
@@ -689,7 +689,7 @@ BAD = [  # source, expected message, exit code
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn main() { var a = Nums([1])\n match a { Nums(v) { var x: [[int]; 2] = [] } Packed(b) {} Words(s, w) {} Nothing {} } }', 'cannot hold lists', 1),
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn f(e: E) -> [int] { match e { Nums(v) { return v } Packed(b) {} Words(s, w) {} Nothing {} }\n return [] }\nfn main() {  }', 'matched value', 1),
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn f() -> [int] { var e = Nums([1])\n match e { Nums(v) { return v } Packed(b) {} Words(s, w) {} Nothing {} }\n return [] }\nfn main() {  }', 'matched value', 1),
-    ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var a = Nums([1])\n var x: [E] = []\n push(x, a) }', 'cannot be copied', 1),
+    ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var a = Nums([1])\n var x: [E] = []\n push(x, a)\n print(a) }', 'cannot be copied', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var a = Nums([1])\n var x: [E] = [a] }', 'cannot be copied', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n var a = x[0] }', "'var' cannot name a part", 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n push(x, x[0]) }', 'cannot be copied', 1),
@@ -713,12 +713,12 @@ BAD = [  # source, expected message, exit code
     ('fn f() -> [int] { return [1.5] }\nfn main() { }', 'list item', 1),
     ('struct S { a: [int] }\nfn main() { let a = S([1])\n let b = a }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var a = S([1])\n var b = S([])\n a = b }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { var x: [int] = []\n let a = S(x) }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [int] = []\n let a = S(x)\n print(x) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { let a = S([1])\n var x = a.a }', "'var' cannot name a part", 1),
     ('struct S { a: [int] }\nfn f(s: S) -> [int] { return s.a }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn f(s: S) -> S { return s }\nfn main() { }', 'cannot return parameter', 1),
     ('struct S { a: [int] }\nstruct T { s: S }\nfn f() -> S { let t = T(S([]))\n return t.s }\nfn main() { }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = []\n push(x, s) }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = []\n push(x, s)\n print(s) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = [s] }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n var y = x[0] }', "'var' cannot name a part", 1),
     ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n push(x, x[0]) }', 'cannot be copied', 1),
@@ -832,6 +832,9 @@ with tempfile.TemporaryDirectory() as d:
     for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
         r = run(PARTS[0], d, extra)
         if (r.returncode, r.stdout) != (0, PARTS[1]): failed += 1; print("FAIL parts", r.returncode, r.stdout, r.stderr[:1500])
+    moved = open(os.path.join(root, "tests", "cases", "move_last_use.og")).read()
+    r = run(moved, d)   # under the sanitizers: a moved list is freed once
+    if (r.returncode, r.stdout) != (0, '[[0], [1], [2]] [Bag([1, 2, 3, 4])] 15 [{"a": 1}] 9\n'): failed += 1; print("FAIL move on last use", r.returncode, r.stdout, r.stderr[:1500])
     data = os.path.join(d, "data.txt")
     open(data, "w").write("x" * 5000)
     src = '''fn main() {
