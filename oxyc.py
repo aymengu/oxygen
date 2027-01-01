@@ -2069,7 +2069,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         bound, new = {}, list(args)
         for i, (a, (_, ft)) in enumerate(zip(args, fields)):
             want = None if type_names(ft) & (set(names) - set(bound)) else substitute(ft, bound)
-            if is_list(ft) and a[0] in ('array', 'repeat'):
+            # a written list given as a T, as in Box([1]), makes a list that can grow, not a fixed array
+            open_list = ft in names and (ft not in bound or is_list(bound[ft])) and (a[0] == 'repeat' or a[0] == 'array' and a[2])
+            if (is_list(ft) or open_list) and a[0] in ('array', 'repeat'):
                 if not want and a[0] == 'array' and not a[2]: raise Err(line, f"cannot tell what is in this empty list: declare the type, as in  var x: {base}[int] = {name}(...)")
                 t = want or s.list_of(a)
                 c = s.new_list(t, a, line)
@@ -5221,8 +5223,12 @@ def main():
         if quick: opt = ['-O0']   # builds several times sooner; the program runs slower
         if debug: opt = ['-g', '-O0']
         if (debug or quick) and 'zig' in find_cc(): opt.append('-fno-sanitize=undefined')   # zig checks C undefined behaviour at -O0
-        cc = os.path.basename(find_cc()[0])
-        if 'clang' in cc or 'zig' in find_cc(): opt.append('-fbracket-depth=100000')   # clang stops at 256 nested blocks
+        compiler = find_cc()
+        # Only gcc can share one big C file between cores, so it is preferred for large programs when no compiler was asked for
+        if (len(code) > LTO_FROM and (os.cpu_count() or 1) > 1 and not (quick or debug or os.environ.get('OXY_CC'))
+                and sys.platform.startswith('linux') and shutil.which('gcc')): compiler = ['gcc']
+        cc = os.path.basename(compiler[0])
+        if 'clang' in cc or 'zig' in compiler: opt.append('-fbracket-depth=100000')   # clang stops at 256 nested blocks
         if native: opt.append('-march=native')
         if sys.platform.startswith('linux'): opt.append('-fstack-clash-protection')   # big frames must not jump the guard page
         libs = (['-lgdi32', '-luser32'] if '#define OX_UI' in code else []) if os.name == 'nt' or '#define OX_UI' in code else ['-lm']
@@ -5230,11 +5236,11 @@ def main():
         # a name ending in .c is the program's own file; headers next to the program are found with -iquote
         sources = [os.path.join(gen.folder, l) for l in linked if l.endswith('.c')]
         libs = [*(f'-l{l}' for l in linked if not l.endswith('.c')), *libs]
-        base = [*find_cc(), '-std=c11', *opt, '-Wno-tautological-compare', '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
+        base = [*compiler, '-std=c11', *opt, '-Wno-tautological-compare', '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
         # A program that calls C depends on headers, .c files and libraries that may change unseen, so it is always rebuilt.
         folder = cache_folder() if cmd == 'run' and not native and '\n/* ox extern */\n' not in code else None
-        name = folder and cache_name(code, [*find_cc(), *opt, *libs, str(threads)])   # no paths: the same program anywhere
+        name = folder and cache_name(code, [*compiler, *opt, *libs, str(threads)])   # no paths: the same program anywhere
         kept = name and os.path.join(folder, name)
         if kept and os.path.isfile(kept):
             try:
