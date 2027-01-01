@@ -1,0 +1,8 @@
+// a list that is named again later is not moved: this needs copy()
+fn main() {
+    var row = [1]
+    row.push(2)
+    var grid: [[int]] = []
+    grid.push(row)
+    print(row)
+}

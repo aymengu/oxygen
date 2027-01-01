@@ -1,0 +1,32 @@
+struct Bag { items: [int] }
+enum W { Wrap([int]), Two([int], [int]) }
+fn total(w: W) -> int {
+    match w { Wrap(a) { return sum(a) } Two(a, b) { return sum(a) + sum(b) } }
+}
+fn main() {
+    var grid: [[int]] = []
+    for i in 0..3 {
+        var row: [int] = []
+        row.push(i)
+        grid.push(row)
+    }
+    var bags: [Bag] = []
+    var xs = [1, 2, 3]
+    xs.push(4)
+    let bag = Bag(xs)
+    bags.push(bag)
+    var ys: [int] = [5]
+    var t = 0
+    var k = 0
+    while k < 3 {
+        t += total(Wrap(copy(ys)))
+        k += 1
+    }
+    var m: {str: int} = {}
+    m["a"] = 1
+    var maps: [{str: int}] = []
+    maps.push(m)
+    var z: [int] = [9]
+    let w = if t > 0 { total(Wrap(z)) } else { 0 }
+    print(grid, bags, t, maps, w)
+}

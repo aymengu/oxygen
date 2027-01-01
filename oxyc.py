@@ -1681,6 +1681,27 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return x
         return build(e)
 
+    def move_last_use(s, item):
+        """item, on its way into a list or a new value: a variable of this block that owns memory and is never
+        named again moves in, so it needs no copy()."""
+        later = getattr(s, 'later', None)
+        if item[0] != 'var' or not later: return item
+        body, i, _ = later
+        here, n = body[i], item[2]
+        # only statements that run once: a loop's condition would find the variable empty the second time
+        if here[0] not in ('expr', 'let', 'assign', 'return') or not any(x is item for x in nodes(here)): return item
+        found = s.scopes[-1].get(n)
+        if not (found and s.owns(found[0]) and found[2].startswith('o_') and uses(here, n) == 1
+                and any(st[0] == 'let' and st[2] == n for st in body[:i])
+                and n not in s.reading and n not in s.parts and n not in s.borrows.values()
+                and not s.statements_using(n)
+                # an anonymous function's body is not part of the statement, so it could use the variable unseen
+                and not any(x.startswith('lambda$') for st in body[i:] for x in s.names_in(st))): return item
+        t, _, c = found
+        s.n += 1; held = f"t{s.n}"
+        s.own(t, held, s.take(t, c, item[1]), item[1])
+        return ('moved', item[1], held, t)
+
     def fresh(s, e):
         """True if e builds a new value, which can be moved into place."""
         return e[0] in ('moved', 'call', 'try', 'slice', 'bin') or (e[0] == 'var' and e[2] in s.variants)
@@ -2213,6 +2234,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             params = [(f"value {i + 1}", t) for i, t in enumerate(types)]
             if not params: raise Err(line, f"write '{name}' without ()")
         else: params = None
+        if name in s.structs or name in s.variants: args = [s.move_last_use(a) for a in args]
         hints = [p[1] for p in params] if params else []
         if params is None and name in (*MATH, 'sqrt', 'floor', 'ceil', 'round') and s.builtin(name): hints = ['float'] * len(args)
         if name == 'unwrap_or' and s.builtin(name):   # the value of Some or Ok, else the fallback
@@ -2269,6 +2291,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if name in ('insert', 'remove'):
                 at, it = s.value(args[1], args[2:]); s.want(it, 'int', line, f"{name}() position")
             if adds:
+                args = [*args[:-1], s.move_last_use(args[-1])]
                 new = s.literal_for(args[0], args[-1], element=True)
                 hint = None
                 if int_literal(args[-1]):
