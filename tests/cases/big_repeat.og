@@ -1,0 +1,14 @@
+// [x; n] too big for the stack is a list, with no type to write
+struct P { a: int, b: float, c: str }
+
+fn main() {
+    var xs = [0; 5_000_000]
+    xs[4_999_999] = 2
+    let grid = [[0; 2000]; 2000]
+    let two = [[0; 200_000]; 2]
+    let ps = [P(1, 2.0, "x"); 100_000]
+    var small = [false; 100]
+    var second = small          // still an array: copied
+    second[0] = true
+    print(sum(xs), len(grid), len(grid[0]), len(two[1]), ps[99_999], small[0], second[0])
+}

@@ -39,4 +39,36 @@ with tempfile.TemporaryDirectory() as d:
         ok = r.returncode == 0 and r.stdout == wanted
         print("PASS" if ok else "FAIL", "big program", *extra)
         if not ok: print(r.stdout[-500:], r.stderr[-500:]); failed += 1
+# many untyped [] and [1, 2] in one function: finding their types must not read the whole function once for each
+many = "".join(f"    var e{i} = []\n    var a{i} = [1, 2]\n" for i in range(2000))
+many += "".join(f"    e{i}.push({i})\n    print(a{i}[0])\n" for i in range(2000))
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "many.og")
+    with open(path, "w") as f: f.write("fn main() {\n" + many + "}\n")
+    try:   # about 6 s on one core of a cloud VM; over 60 s before
+        ok = subprocess.run([sys.executable, os.path.join(root, "oxy"), "check", path], capture_output=True, timeout=45).returncode == 0
+    except subprocess.TimeoutExpired: ok = False
+    print("PASS" if ok else "FAIL", "many declarations in one function")
+    failed += not ok
+# enough C that gcc is asked to build it on several cores (-flto): the result and the panics must not change
+parts = "".join(f"""struct R{i} {{ tags: [str] }}
+fn w{i}(x: int) -> int {{
+    var r = R{i}(["a", "b"])
+    r.tags.push(f"n{{x}}")
+    var t = 0
+    for s in r.tags {{ t += len(s) }}
+    return t
+}}
+""" for i in range(300))
+calls = "".join(f"    s += w{i}({i})\n" for i in range(300))
+crash = "fn deep(n: int) -> int {\n    return deep(n + 1) + 1\n}\n"
+wide = parts + crash + "fn main() {\n    var s = 0\n" + calls + "    parallel for i in 0..100 sum s { s += i }\n    print(s)\n    print(deep(0))\n}\n"
+total = sum(3 + len(str(i)) for i in range(300)) + 4950
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "wide.og")
+    with open(path, "w") as f: f.write(wide)
+    r = subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path], capture_output=True, text=True, timeout=240)
+    ok = r.returncode == 101 and r.stdout == f"{total}\n" and "panic: stack overflow" in r.stderr
+    print("PASS" if ok else "FAIL", "program built on several cores")
+    if not ok: print(r.returncode, r.stdout[-500:], r.stderr[-500:]); failed += 1
 sys.exit(1 if failed else 0)

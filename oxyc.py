@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
-import math, threading
+import bisect, math, threading
 import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
 import oxypkg
 
@@ -1006,6 +1006,7 @@ class Gen:
         s.ui = s.fs = s.proc = False
         s.serial = serial_functions(fns, {f for fields, _ in structs.values() for f, t in fields if isinstance(t, Func)}, {*structs, *templates, *(v for vs, _ in enums.values() for v, _ in vs), *(v for _, vs, _ in enum_templates.values() for v, _ in vs)})
         s.n, s.out, s.scopes, s.loops, s.ret, s.par = 0, [], [], 0, None, None
+        s.names = {}   # syntax node id -> (node, names used in it), see names_in
         s.debug, s.at = None, 0   # debug: the source files, for --debug; at: the line being compiled
         s.outer, s.caps = None, {}   # while an anonymous function is compiled: the frame around it, and what it used from there
         s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
@@ -1434,10 +1435,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, got
         if k == 'pick':   # match used as a value: a match statement whose arms each store one result
             s.n += 1; r = f"t{s.n}"
-            mark, was, rest = len(s.out), s.giving, s.rest
+            mark, was, rest, later = len(s.out), s.giving, s.rest, s.later
             s.giving = [r, hint]
             s.statement(('match', line, e[2], e[3]))
-            got = s.giving[1]; s.giving, s.rest = was, rest
+            got = s.giving[1]; s.giving, s.rest, s.later = was, rest, later
             if isinstance(got, Stored): got = Func(got.args, got.ret)   # as for 'if'
             end = len(s.out)
             if s.counted(got): s.own(got, r, "{0}", line)
@@ -2863,18 +2864,43 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def block(s, body):
         s.scopes.append({})
         outer = dict(s.borrows)
+        index = {}   # name -> positions of the statements that mention it, filled on first use
         for i, st in enumerate(body):
             s.rest = body[i+1:]   # where a variable declared here is used
+            s.later = (body, i, index)
             s.stmt(st)
             # a name for part of a value is done with after the last statement that uses it
             for n in [n for n in s.borrows if n not in outer and not mentions(body[i+1:], n)]: del s.borrows[n]
         s.scopes.pop()
         s.borrows = outer
 
+    def names_in(s, node):
+        """The variable names written anywhere in this part of the syntax tree, worked out once per node."""
+        found = s.names.get(id(node))
+        if found: return found[1]
+        if len(node) == 3 and node[0] == 'var' and isinstance(node[2], str): got = frozenset((node[2],))
+        else:
+            got = frozenset()
+            for x in node:
+                if isinstance(x, (tuple, list)):
+                    more = s.names_in(x)
+                    if not more <= got: got = got | more if got else more
+        if isinstance(node, tuple): s.names[id(node)] = (node, got)   # the node is kept so its id stays its own
+        return got
+
+    def statements_using(s, n):
+        """The statements after this one that mention n, without reading through all the others each time."""
+        body, i, index = s.later
+        if not index:
+            for j, st in enumerate(body):
+                for name in s.names_in(st): index.setdefault(name, []).append(j)
+        found = index.get(n, [])
+        return [body[j] for j in found[bisect.bisect_right(found, i):]]
+
     def needs_list(s, n, node):
         """Whether the code in node uses n in a way only a list allows, so that  var n = [1, 2]  should make a list."""
         if isinstance(node, list): return any(s.needs_list(n, x) for x in node)
-        if not isinstance(node, tuple): return False
+        if not isinstance(node, tuple) or n not in s.names_in(node): return False
         def is_n(x): return isinstance(x, tuple) and len(x) == 3 and x[0] == 'var' and x[2] == n
         kind = node[0]
         if kind == 'call' and len(node) == 4:
@@ -2907,6 +2933,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return s.empty_type(n, node, 'wanted', maps=maps) or s.empty_type(n, node, 'pushed', maps=maps)
         fits = is_map if maps else is_list
         if isinstance(node, tuple):
+            if n not in s.names_in(node): return None
             # names the code below introduces, so that a value pushed later can be typed
             if node[0] == 'for' and len(node) == 6: env = {**env, node[2]: 'int'}
             elif node[0] == 'each' and len(node) == 6:
@@ -2942,11 +2969,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     for x, t in zip(node[2][2], s.ret.items):
                         if is_n(x) and fits(t): return t
         if isinstance(node, (tuple, list)):
-            for x in node:
-                found = s.empty_type(n, x, pushes, env, maps)
-                if found: return found
+            # nothing after the last part that mentions n can tell its type
+            end, own = len(node), False   # env is copied once here, not once for every 'let'
+            while end and not (isinstance(node[end-1], (tuple, list)) and n in s.names_in(node[end-1])): end -= 1
+            for x in node[:end]:
+                if isinstance(x, list) or isinstance(x, tuple) and n in s.names_in(x):   # nothing else can tell
+                    found = s.empty_type(n, x, pushes, env, maps)
+                    if found: return found
                 if isinstance(x, tuple) and len(x) == 6 and x[0] == 'let':
-                    env = {**env, x[2]: x[4] or s.evident(x[5], env)}
+                    if not own: env, own = dict(env), True
+                    env[x[2]] = x[4] or s.evident(x[5], env)
 
     def evident(s, e, env={}):
         """The type of a pushed value when it can be told from how it is written; None otherwise."""
@@ -2996,6 +3028,19 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return t[1] if isinstance(t, tuple) else None
             if e[2] in ('float', 'sqrt'): return 'float'
             if e[2] == 'split' or e[2] == 'list_dir' and s.builtin('list_dir'): return ('list', 'str')
+
+    def oversized(s, e, line):
+        """[x; n] that would not fit on the stack as an array, so  var seen = [false; 10_000_000]  makes a list."""
+        return e[0] == 'repeat' and isinstance(e[3], int) and s.array_bytes(e, line) > MAX_BYTES
+
+    def array_bytes(s, e, line):
+        """About how much room the written array needs; 0 when it cannot be an array at all."""
+        if e[0] == 'repeat': return s.array_bytes(e[2], line) * e[3] if isinstance(e[3], int) else 0
+        if e[0] == 'array': return s.array_bytes(e[2][0], line) * len(e[2]) if e[2] else 0
+        t = s.peek_type(e)
+        if t is None or s.owns(t): return 0
+        s.ctype(t, line)
+        return s.sizes[t]
 
     def list_of(s, e):
         """The list type for an untyped [a, b, c] or [x; n]."""
@@ -3088,7 +3133,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return
             # [a, b, c] is a fixed-size array, unless the code below uses it as a list or its size is only known at run time
             if (ty is None and (e[0] == 'array' and e[2] and e[2][0][0] != 'map' or e[0] == 'repeat' and e[2][0] != 'map')
-                    and (runtime_sized(e) or jagged(e) or s.needs_list(n, s.rest))):
+                    and (runtime_sized(e) or jagged(e) or s.oversized(e, line) or s.needs_list(n, s.statements_using(n)))):
                 ty = s.list_of(e)
                 s.ctype(ty, line)
                 s.own(ty, f"o_{n}", "{0}", line)
@@ -3121,6 +3166,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if e == ('array', line, []): raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             c, t = s.expr(e, ty)
             if s.owns(t) and not s.fresh(e): s.no_copy(t, line)
+            if t is None and e[0] == 'call' and e[2] in ('sort', 'sort_by', 'reverse') and e[2] not in s.fns:
+                how = {'sort': 'write sorted(xs) for a new list', 'reverse': 'write reversed(xs) for a new list', 'sort_by': 'copy the list first, then sort the copy'}[e[2]]
+                raise Err(line, f"'{e[2]}' changes the list itself and returns nothing: {how}")
             if t is None: raise Err(line, "nothing to store: that function returns no value")
             if ty is not None: s.want(t, ty, e[1], f"'{n}'")
             s.declare(n, t, mut, line)
@@ -5039,6 +5087,8 @@ static int64_t ox_run(const ox_str *args, int64_t n, ox_str *out, int l) {
 '''
 
 # ---------- driver ----------
+LTO_FROM = 400_000   # characters of C, about 2,000 lines of Oxygen
+
 def find_cc():
     if os.environ.get('OXY_CC'): return os.environ['OXY_CC'].split()
     for c in ('clang', 'gcc'):
@@ -5191,9 +5241,14 @@ def main():
                 os.utime(kept)
                 sys.exit(subprocess.run([kept, *rest]).returncode)
             except OSError: pass   # removed or unusable: build it again
-        r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
+        r = None
+        # gcc works through one big C file on a single core; with -flto it shares the work between all of them
+        if len(code) > LTO_FROM and (os.cpu_count() or 1) > 1 and 'gcc' in cc and not (quick or debug or sources):
+            r = subprocess.run(base + ['-flto=auto'] + (['-fopenmp'] if threads else []), capture_output=True)
+        if r is None or r.returncode:   # not tried, or this gcc cannot do it
+            r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
         if r.returncode and threads and not os.environ.get('OXY_CC') and base[0] == 'clang' and shutil.which('gcc'):
-            r = subprocess.run(['gcc', *base[1:], '-fopenmp'], capture_output=True)   # clang often comes without OpenMP
+            r = subprocess.run(['gcc', *[a for a in base[1:] if not a.startswith('-fbracket-depth')], '-fopenmp'], capture_output=True)   # clang often comes without OpenMP
         if r.returncode and threads:
             kept = None   # not kept, so the warning is repeated and a fixed compiler is picked up
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
