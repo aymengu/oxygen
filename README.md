@@ -5,9 +5,9 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.3 out of 10 for general use by other coders. Updated 2027-01-01: the VS Code extension now marks compile errors when a file is opened or saved, `oxy check` works on files without `main`, and more habits from other languages get a hint. The extension was tested against a stand-in for the editor, not yet in VS Code itself. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01, after writing small programs as a new user: anonymous functions no longer need their types written, `var m = {}` takes its type from the code below, and with clang `parallel for` no longer runs on one core, nor do C compiler warnings reach the screen. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)), and an item that holds a list must be copied or used in place, not named with `let`. See the [roadmap to 1.0](#roadmap-to-10) for what is left. The VS Code extension was tested against a stand-in for the editor, not yet in VS Code itself.
 
-Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.75 on a 1-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 2 ms on `loop` and 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C 6 ms, C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than Rust and C++, but slower than C. This says little about large programs.
+Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.100 on a cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 3 ms on `loop`, 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C and C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C and Rust. This says little about large programs.
 
 | Good for today | Missing or weak |
 |---|---|
@@ -79,7 +79,7 @@ For VS Code, [editors/vscode](editors/vscode/README.md) adds syntax highlighting
 - `and`, `or`, `not`; `[1, 2, 3]`, `[0; 100]`, `Point(1.0, 2.0)`
 - Built-ins: print, write, len, str, env, int, is_int, split, float, is_float, sort, set, get, has, del, abs, min, max, find, join, trim, floor, ceil, round, pow, sqrt, input, eof, read_file, write_file, try_write_file, append_file, make_dir, remove_file, rename_file, list_dir, is_file, is_dir, exit, eprint, starts_with, ends_with, lower, upper, chr, try_read_file, args, unix_time, format_time, chars, sorted, reversed, unwrap_or, key, sleep, random, clear, home, push, pop
 - Structs without lists, and arrays, are copied on assignment and when passed to functions
-- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
+- `var xs = [1, 2]` is a fixed-size array, unless the code uses it as a list (`push`, `pop`, `insert`, `remove`, `+`, `+=`, or passing or returning it where a `[int]` is wanted) or its size is only known at run time, as in `[0; n]`, or its rows differ in length, as in `[[1, 2], [3]]`. Then it is a list, with no type to write. An empty `{}` is a map or set when the code below shows which: it is passed or returned as one, or something is stored with `m[key] = value`, `set` or `add`. An empty `[]` needs no type either when the code below shows it: it is passed or returned as a list, or a literal, f-string, struct, variant or function result is pushed to it. A pushed expression counts too, such as `squares.push(i * i)` or `names.push(p.name)` inside a loop
 - Your own function, struct or constant may use a built-in's name (`key`, `show`, `text`, `split`), and then yours is used. Only `push`, `pop`, `print`, `len`, `str`, `int` and `float` are reserved
 
 ## Passing functions
@@ -110,7 +110,12 @@ A function can also be written where it is passed, without a name:
     map_all([1, 2, 3], fn(x: int) -> int { return x * 10 })
     sort_by(people, fn(p: Person) -> int { return p.age })
 
-It takes the same form as any other function. It can use the file's constants and functions, and **the variables around it**:
+It takes the same form as any other function, and its types may be left out, since the place it is passed to says what they are:
+
+    filter(xs, fn(x) { return x > 10 })
+    sort_by(people, fn(p) { return p.age })
+
+A value is still returned with `return`. Write the result type when it is a list, map or a struct holding one. It can use the file's constants and functions, and **the variables around it**:
 
     let limit = 10
     filter(xs, fn(x: int) -> bool { return x > limit })

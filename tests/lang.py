@@ -641,7 +641,7 @@ BAD = [  # source, expected message, exit code
     ('fn main() { var g = [[1]]; print(filter(g, fn(r: [int]) -> bool { return true })) }', 'filter() copies the items it keeps', 1),
     ('fn main() { print(map([1], fn(x: str) -> int { return 1 })) }', "'f' of 'map'", 1),
     ('fn main() { var x: List[int] = [] }', "use '[int]'", 1),
-    ('fn main() { let xs = [1, 2, 3]\nprint(xs[-1]) }', 'index -1, length 3 (line 2)', 101),
+    ('fn main() { let xs = [1, 2, 3]\nlet i = 0 - 1\nprint(xs[i]) }', 'index -1, length 3 (line 3)', 101),
     ('fn main() { let s = "abc"\nprint(s[2..9]) }', '[2..9], length 3', 101),
     ('fn main() { var m: {str: int} = {}\nprint(m["zed"]) }', 'missing key "zed"', 101),
     ('fn main() { var m: {int: int} = {}\nm[7] += 1 }', 'missing key 7 ', 101),
