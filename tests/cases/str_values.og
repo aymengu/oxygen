@@ -1,0 +1,26 @@
+struct P { name: str, tags: [str] }
+struct Node { n: int, kids: [Node] }
+enum E { A, B(int, float) }
+
+fn main() {
+    var xs = [1, -2]
+    print(f"xs={xs}!")
+    xs.push(3)
+    print(str(xs))
+    let p = P("a\"b\n", ["x", "y\t\\"])
+    let m = {"k": 1.5, "z": 2.0}
+    var s: {int} = {}
+    s.add(7)
+    print(f"{p} {m} {s}")
+    print(str(Node(1, [Node(2, [])])))
+    print(f"{[B(1, 0.5), A]} {[true, false]}")
+    let none: [str] = []
+    let empty: {str: int} = {}
+    print(str(none) + str(empty))
+    print(f"[{[1]:>6}]")
+    var all: [str] = []
+    for i in 0..3 { all.push(str([i; 2])) }
+    print(all)
+    let long = str([7; 1000])
+    print(len(long))
+}

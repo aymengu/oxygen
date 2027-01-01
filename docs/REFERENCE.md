@@ -32,7 +32,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | Call | Does |
 |---|---|
 | `len(s)` | Length in bytes |
-| `str(x)` | An int, float or bool as text |
+| `str(x)` | Any printable value as text, written as `print` shows it |
 | `chr(n)` | The one-byte str with number `n` |
 | `chars(s)` | The characters as `[str]` |
 | `lines(s)` | The lines as `[str]` |
