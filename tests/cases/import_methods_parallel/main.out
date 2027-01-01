@@ -1,0 +1,4 @@
+tests/cases/import_methods_parallel/main.og:6:30: error: 'f' calls show(), which is not allowed inside a parallel loop
+    parallel for i in 0..3 { f(v) }
+                             ^
+exit 1

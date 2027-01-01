@@ -1,0 +1,2 @@
+struct V { x: int }
+fn show(v: V) { print(v.x) }

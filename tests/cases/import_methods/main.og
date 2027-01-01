@@ -1,0 +1,22 @@
+import "vec"
+
+// a function of this file wins over one in the imported file
+fn twice(a: vec.V) -> int { return 7 }
+
+fn main() {
+    var a = vec.V(1, 2)
+    let b = vec.V(10, 20)
+    print(a.add(b), a.add(b).add(b))
+    a.grow(5)
+    var extra = [1, 2]
+    extra.push(3)
+    print(a, a.total(extra), a.total([1]), a.count(), a.twice())
+    var bag = vec.Bag([1])
+    bag.take(2)
+    print(bag.size(), bag)
+    var pts: [vec.V] = []
+    pts.push(a.add(b))
+    var out = 0
+    parallel for i in 0..100 sum out { out += pts[0].add(b).x }
+    print(out)
+}

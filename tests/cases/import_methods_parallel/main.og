@@ -1,0 +1,7 @@
+// a method call that prints is refused in a parallel loop, also through another function
+import "vec"
+fn f(v: vec.V) { v.show() }
+fn main() {
+    let v = vec.V(1)
+    parallel for i in 0..3 { f(v) }
+}

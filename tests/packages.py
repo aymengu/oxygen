@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as d:
     write(os.path.join(app, "hint.og"), 'import "words"\nfn main() { let w = words.Word("a"); print(w.add(w)) }\n')
     write(os.path.join(app, "hint2.og"), 'import "words"\nfn main() { let w: Word = words.Word("a") }\n')
     check("update one package", ["update", "words"], 0, "updated words")
-    check("hint for a method from a file", ["check", "hint.og"], 1, "write words.add(x, ...)")
+    check("a method from a package", ["run", "hint.og"], 0, "Word(\"aa\")")
     check("hint for a type from a file", ["check", "hint2.og"], 1, "use 'words.Word'")
 
     before = manifest()

@@ -320,7 +320,7 @@ A local list or map is moved out, not copied, so returning the same one twice is
     xs.push(4)
     print(line.trim().upper().split(" "))
 
-There is nothing to declare and no cost at run time. The value before the dot is the first argument, so a function that changes it takes `var` there. A function from an imported file is still called with the file's name, `geometry.area(r)`.
+There is nothing to declare and no cost at run time. The value before the dot is the first argument, so a function that changes it takes `var` there. For a value of an imported type, `r.area()` also works: it calls `area` from the file that the type is from, here the same as `geometry.area(r)`. A function of the same name in your own file wins. The one limit: after a generic function, as in `x.pick().area()`, store the result first.
 
 ## Checks
 A crash says which value was wrong: `panic: index out of bounds: index -1, length 3 (line 4)`, `panic: missing key "bob" (line 9)`, `panic: not a number: "12a" (line 2)`.
