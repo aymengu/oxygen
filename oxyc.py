@@ -873,11 +873,12 @@ def mentions(e, name):
 CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(['length', 'size'], 'len'), **dict.fromkeys(['to_string', 'toString'], 'str'),
               **dict.fromkeys(['to_upper', 'toUpperCase'], 'upper'), **dict.fromkeys(['to_lower', 'toLowerCase'], 'lower'), 'strip': 'trim',
               **dict.fromkeys(['index', 'index_of', 'indexOf'], 'find'), 'splitlines': 'lines',
-              **dict.fromkeys(['includes', 'has_key', 'contains_key'], 'contains or has'), 'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print',
+              'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print',
               **dict.fromkeys(['to_int', 'parseInt', 'parse_int', 'atoi'], 'int'), **dict.fromkeys(['to_float', 'parseFloat', 'parse_float', 'atof'], 'float')}
 
 # habits from other languages that need more than another name
-CALL_ADVICE = {**dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
+CALL_ADVICE = {**dict.fromkeys(['includes', 'has_key', 'contains_key'], 'use contains() or has()'),
+               'enumerate': 'write  for i, x in xs', **dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
                **dict.fromkeys(['format', 'printf', 'sprintf'], 'put values in an f-string, such as  f"{x} of {n}"')}
 
 def did_you_mean(name, known):
