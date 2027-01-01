@@ -91,6 +91,13 @@ fn main() {
     expect("no definition in a str", ask("definition", '"no|rm")', 41) is None)
     expect("no hover on a built-in", ask("hover", "pri|nt(norm", 42) is None)
 
+    # a file in a folder:  import "folder/name"
+    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases", "folders", "main.og")
+    with open(project, encoding="utf-8") as f: source = f.read()
+    found = oxylsp.module_file(project, "shapes", {})[0]
+    expect("a file in a folder", found and found.replace("\\", "/").endswith("folders/core/shapes.og"), found)
+    names = {i["label"] for i in oxylsp.completions(source + "fn f() { shapes.", source.count("\n"), 16, project, {})}
+    expect("names from a file in a folder", {"describe", "total", "Here"} <= names, names)
     send("shutdown", {}, 9); send("exit", {})
     expect("exit", server.wait(timeout=30) == 0)
     print("PASS lsp")

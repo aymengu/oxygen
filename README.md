@@ -213,7 +213,7 @@ An enum can have type parameters, which is how to say "maybe a value" or "a valu
         Err(why) { eprint(why) }
     }
 
-`Option` and `Result` are there in every file, imported ones too. A program that uses `Option`, `Some`, `None`, `Result`, `Ok` or `Err` for something of its own gets its own instead, and then the built-in one of that pair is not there. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. For now a generic enum must be declared in the main file, a variant cannot hold another enum or a map (no `Option[Option[int]]`), and `try` passes a failure on (below).
+`Option` and `Result` are there in every file, imported ones too. A program that uses `Option`, `Some`, `None`, `Result`, `Ok` or `Err` for something of its own gets its own instead, and then the built-in one of that pair is not there. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. A generic enum in an imported file is used as `file.Name[int]`, with variants such as `file.Here(1)`. For now a variant cannot hold another enum or a map (no `Option[Option[int]]`), and `try` passes a failure on (below).
 
 ## A value or a fallback
 `unwrap_or(x, fallback)` gives the value inside `Some` or `Ok`, and the fallback for `None` or `Err`: `find_name(7).unwrap_or("?")`. The fallback is worked out either way. When the value holds a list or map, use `match`.
@@ -403,7 +403,18 @@ A float that is infinite or not a number is written as `null`. Values nested mor
     import "geometry"
     fn main() { print(geometry.area(3, 4)) }
 
-`import "name"` loads `name.og` from the same folder, and its functions are called as `name.thing(...)`, so two files cannot clash. Imports go at the top of a file. A file is loaded once however often it is imported, and files cannot import each other in a circle. Everything compiles into one program, so calls between files cost nothing extra. A compile error or panic in an imported file names that file.
+`import "name"` loads `name.og` from the same folder, and its functions are called as `name.thing(...)`, so two files cannot clash.
+
+A larger program can use folders. `import "core/shapes"` loads `core/shapes.og`, and it is still used as `shapes.thing(...)`. The path is looked up beside the importing file first, then from the folder of the main file, so a file in `ui/` can import `core/shapes` too. There is no `..`, and two imported files cannot have the same name, even in different folders.
+
+    game/
+      main.og              import "core/board"   and   import "ui/screen"
+      core/board.og
+      ui/screen.og         import "core/board"
+
+`oxy check` or `oxy test` on a file inside a folder treats that file's folder as the top, so an import that starts from the program's folder is not found there. Check from the main file.
+
+ Imports go at the top of a file. A file is loaded once however often it is imported, and files cannot import each other in a circle. Everything compiles into one program, so calls between files cost nothing extra. A compile error or panic in an imported file names that file.
 
 An imported file's constants are used as `name.THING`, also in array sizes and in other constants: `let CELLS = board.WIDTH * 2`. A variable cannot have the name of an imported file that has constants.
 
@@ -695,11 +706,11 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 67% (50/74)**
+**Overall: 68% (52/76)**
 
 | Area | Done |
 |---|---|
-| Core language | 80% (16/20) |
+| Core language | 81% (18/22) |
 | Safety and correctness | 62% (5/8) |
 | Standard library | 73% (11/15) |
 | Tools | 80% (12/15) |
@@ -711,7 +722,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 
 **Rule for ticking.** Change `[ ]` to `[x]` only when the work is merged into `main`, has a test or a recorded measurement, is described in this README, and `tests/run.py`, `tests/lang.py` and `tests/fuzz.py` pass. Do it in the same pull request as the work, then run `python tests/readme.py --fix`. If a finished task breaks, untick it. New work that 1.0 needs gets a new line.
 
-### Core language · 80% (16/20)
+### Core language · 81% (18/22)
 - [x] Basic types, `let` and `var`, `if`, `while`, `for`, functions
 - [x] Structs, fixed arrays, lists and maps
 - [x] Enums with values, and `match` that must cover every case
@@ -722,7 +733,9 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [x] Generic functions
 - [x] Generic structs
 - [x] Generic enums, such as `Option[T]` and `Result[T]`
-- [ ] Generic enums declared in imported files, and enums or maps inside variants
+- [x] Generic enums declared in imported files
+- [ ] Enums or maps inside variants
+- [x] Source files in folders
 - [x] Built-in `Option` and `Result`
 - [x] A standard way to return and pass on errors (`try`), instead of only a panic
 - [x] Anonymous functions that use nothing around them
