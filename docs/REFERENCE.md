@@ -72,7 +72,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 |---|---|
 | `get(m, key, fallback)`, `set(m, key, value)` | Read with a fallback; write |
 | `has(m, key)`, `del(m, key)` | Test and remove, for maps and sets |
-| `keys(m)`, `values(m)` | New lists in the order added |
+| `keys(m)`, `values(m)` | New lists in the order added; changing them leaves the map as it was |
 | `add(s, x)` | Puts `x` in a set |
 | `len(m)` | Number of entries |
 

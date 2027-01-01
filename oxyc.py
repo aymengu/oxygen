@@ -1710,11 +1710,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if here[0] not in ('expr', 'let', 'assign', 'return') or not any(x is item for x in nodes(here)): return item
         found = s.scopes[-1].get(n)
         if not (found and s.owns(found[0]) and found[2].startswith('o_') and uses(here, n) == 1
-                and any(st[0] == 'let' and st[2] == n for st in body[:i])
                 and n not in s.reading and n not in s.parts and n not in s.borrows.values()
                 and not s.statements_using(n)
-                # an anonymous function's body is not part of the statement, so it could use the variable unseen
-                and not any(x.startswith('lambda$') for st in body[i:] for x in s.names_in(st))): return item
+                # declared earlier in this block (statements_using has filled the index), and no anonymous function
+                # from here on: its body is not part of the statement, so it could use the variable unseen
+                and later[2].get(('let', n), i) < i and later[2].get('lambda', -1) < i): return item
         t, _, c = found
         s.n += 1; held = f"t{s.n}"
         s.own(t, held, s.take(t, c, item[1]), item[1])
@@ -2285,11 +2285,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if not is_map(mt): raise Err(line, f"{name}() needs a map, not {tname(mt)}")
             if name == 'values' and is_set(mt): raise Err(line, "a set has no values: use keys()")
             item = mt.key if name == 'keys' else mt.val
-            if s.owns(item): raise Err(line, "values() cannot copy values that hold lists: use for k, v in m")
-            lt = ('list', item); cl = s.ctype(lt, line); s.n += 1; r, i = f"t{s.n}", f"i{s.n}"
+            lt = ('list', item); cl, ci = s.ctype(lt, line), s.ctype(item, line); s.n += 1; r, i, v = f"t{s.n}", f"i{s.n}", f"v{s.n}"
             s.own(lt, r, "{0}", line)
-            keep = f"ox_retain_{s.ctype(item, line)}(&{m}.{'keys' if name == 'keys' else 'vals'}[{i}]); " if s.has_str(item) else ""
-            s.emit(f"for (int64_t {i} = 0; {i} < {m}.used; {i}++) if (!{m}.dead[{i}]) {{ {keep}ox_push_{cl}(&{r}, {m}.{'keys' if name == 'keys' else 'vals'}[{i}]); }}")
+            s.emit(f"for (int64_t {i} = 0; {i} < {m}.used; {i}++) {{ if ({m}.dead[{i}]) continue; {ci} {v};")
+            s.clone(item, f"{m}.{'keys' if name == 'keys' else 'vals'}[{i}]", v, line)   # a value holding lists gets its own copy
+            s.emit(f"ox_push_{cl}(&{r}, {v}); }}")
             return r, lt
         if name == 'clear' and len(args) == 1 and s.builtin(name):   # x.clear() is  x = []  or  x = {}
             t = s.place_type(args[0])
@@ -2978,7 +2978,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         body, i, index = s.later
         if not index:
             for j, st in enumerate(body):
-                for name in s.names_in(st): index.setdefault(name, []).append(j)
+                for name in s.names_in(st):
+                    index.setdefault(name, []).append(j)
+                    if name.startswith('lambda$'): index['lambda'] = j
+                if st[0] == 'let' and isinstance(st[2], str): index.setdefault(('let', st[2]), j)
         found = index.get(n, [])
         return [body[j] for j in found[bisect.bisect_right(found, i):]]
 

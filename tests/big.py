@@ -95,4 +95,14 @@ with tempfile.TemporaryDirectory() as d:
     except subprocess.TimeoutExpired: ok = False
     print("PASS" if ok else "FAIL", "project of many files")
     failed += not ok
+# a long function that moves many lists must not read the whole block again for each one
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "long.og")
+    with open(path, "w") as f:
+        f.write("fn main() {\n    var all: [[int]] = []\n" + "".join(f"    var p{i} = [{i}]\n    p{i}.push(1)\n    all.push(p{i})\n" for i in range(10000)) + "    print(len(all))\n}\n")
+    try:   # about 2 s on a cloud VM; over 30 s before
+        ok = subprocess.run([sys.executable, os.path.join(root, "oxy"), "check", path], capture_output=True, timeout=15).returncode == 0
+    except subprocess.TimeoutExpired: ok = False
+    print("PASS" if ok else "FAIL", "long function")
+    failed += not ok
 sys.exit(1 if failed else 0)

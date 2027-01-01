@@ -835,6 +835,23 @@ with tempfile.TemporaryDirectory() as d:
     moved = open(os.path.join(root, "tests", "cases", "move_last_use.og")).read()
     r = run(moved, d)   # under the sanitizers: a moved list is freed once
     if (r.returncode, r.stdout) != (0, '[[0], [1], [2]] [Bag([1, 2, 3, 4])] 15 [{"a": 1}] 9\n'): failed += 1; print("FAIL move on last use", r.returncode, r.stdout, r.stderr[:1500])
+    owned = '''struct P { name: str, tags: [str] }
+fn main() {
+    var m: {int: P} = {}
+    for i in 0..3 { m[i] = P(f"p{i}", ["a"]) }
+    del(m, 1)
+    var vs = values(m)
+    for var v in vs { v.tags.push(v.name) }
+    print(vs)
+    print(values(m))
+    var l: {str: [int]} = {"x": [1]}
+    var ls = values(l)
+    ls[0].push(2)
+    print(ls, l)
+}
+'''
+    r = run(owned, d)   # under the sanitizers: values() gives its own copies
+    if (r.returncode, r.stdout) != (0, '[P("p0", ["a", "p0"]), P("p2", ["a", "p2"])]\n[P("p0", ["a"]), P("p2", ["a"])]\n[[1, 2]] {"x": [1]}\n'): failed += 1; print("FAIL values of lists", r.returncode, r.stdout, r.stderr[:1500])
     data = os.path.join(d, "data.txt")
     open(data, "w").write("x" * 5000)
     src = '''fn main() {
@@ -877,5 +894,5 @@ with tempfile.TemporaryDirectory() as d:
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in re.sub(r'(\.og:\d+):\d+:', r'\1:', r.stderr): failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 25 - failed} of {len(BAD) + 25} language tests passed")
+print(f"{len(BAD) + 26 - failed} of {len(BAD) + 26} language tests passed")
 sys.exit(bool(failed))
