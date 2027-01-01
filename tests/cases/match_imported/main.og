@@ -1,0 +1,17 @@
+import "shape"
+
+fn main() {
+    for i in 0..3 {
+        let s = shape.pick(i)
+        let area = match s { Dot { 0 } Square(a) { a * a } Rect(w, h) { w * h } }
+        match s {
+            Dot { print("dot", area) }
+            shape.Square(a) { print("square", a, area) }
+            else { print("rect", area) }
+        }
+        match s {
+            Square, Rect { print("has size") }
+            Dot { print("no size") }
+        }
+    }
+}

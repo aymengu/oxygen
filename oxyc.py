@@ -935,7 +935,7 @@ CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(
 
 # habits from other languages that need more than another name
 CALL_ADVICE = {**dict.fromkeys(['includes', 'has_key', 'contains_key'], 'use contains() or has()'),
-               'enumerate': 'write  for i, x in xs', **dict.fromkeys(['substring', 'substr'], 'take a slice, such as  s[0..3]'),
+               'enumerate': 'write  for i, x in xs', 'parse': 'write int(s) or float(s), after checking with is_int(s) or is_float(s)', **dict.fromkeys(['substring', 'substr'], 'take a slice, such as  s[0..3]'),
                **dict.fromkeys(['iter', 'into_iter'], 'not needed: write  for x in xs'), 'dict': 'write  var m: {str: int} = {}', **dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
                **dict.fromkeys(['format', 'printf', 'sprintf'], 'put values in an f-string, such as  f"{x} of {n}"')}
 
@@ -3449,14 +3449,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     raise Err(l, "an arm with several variants lists only their names, without ( ): give a variant whose values you need its own arm")
                 tags = []
                 for v in ([x[2] for x in v[1]] if several else [v]):
+                    # the value says which enum is meant, so an imported one's variants need no file name
+                    if not any(v == w for w, _ in s.enums[t][0]): v = next((w for w, _ in s.enums[t][0] if w.endswith('.' + v)), v)
                     if v not in left:
-                        short = next((x for x in left if x.endswith('.' + v)), None)
-                        if short: raise Err(l, f"write '{short}', not '{v}'")
                         raise Err(l, f"'{v}' is matched twice" if any(v == w for w, _ in s.enums[t][0]) else f"{t} has no variant '{v}'")
                     left.remove(v)
                     _, tag, types = s.variant(v, t)
                     tags.append(f"{r}.tag == {tag}")
-                    if not several and len(binds) != len(types): raise Err(l, f"'{v}' holds {len(types)} values, got {len(binds)} names")
+                    if not several and len(binds) != len(types): raise Err(l, f"'{v}' holds {nvalues(len(types))}, got {len(binds)} names")
                 if several: types = []
                 # not a C switch, so that break and continue still act on the loop
                 test = f"if ({' || '.join(tags)}) " if n < len(st[3]) - 1 else ""
@@ -5323,6 +5323,7 @@ static int64_t ox_run(const ox_str *args, int64_t n, ox_str *out, int l) {
 
 # ---------- driver ----------
 LTO_FROM = 400_000   # characters of C, about 2,000 lines of Oxygen
+HUGE_FROM = 2_500_000   # characters of C: above this 'run' optimises less, so that it starts much sooner
 
 def find_cc():
     if os.environ.get('OXY_CC'): return os.environ['OXY_CC'].split()
@@ -5456,7 +5457,7 @@ def main():
         if cmd in ('run', 'test'): exe = os.path.join(d, 'out.exe')
         cfile = os.path.join(d, 'out.c')
         with open(cfile, 'w', encoding='utf-8') as f: f.write(code)
-        opt = ['-O2'] if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
+        opt = (['-O1'] if len(code) > HUGE_FROM else ['-O2']) if cmd == 'run' else ['-O3', '-funroll-loops']   # gcc does not unroll checked loops at -O3 alone
         if quick: opt = ['-O0']   # builds several times sooner; the program runs slower
         if debug: opt = ['-g', '-O0']
         if (debug or quick) and 'zig' in find_cc(): opt.append('-fno-sanitize=undefined')   # zig checks C undefined behaviour at -O0
