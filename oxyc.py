@@ -1536,6 +1536,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             eh = hint[1] if isinstance(hint, tuple) else None
             exprs = e[2] if k == 'array' else [e[2]]
             if eh is None and any(x[0] == 'float' for x in exprs): eh = 'float'   # [1, 2.5]
+            if k == 'array' and len(exprs) >= 16:
+                first = exprs[0]
+                et = eh or (first[0] if first[0] in ('int', 'float', 'str', 'bool') else first[2] if first[0] == 'call' and first[2] in s.structs else None)
+                table = et and s.table(exprs, et, line)
+                if table:
+                    t = ('arr', et, len(exprs))
+                    r = s.temp(t, "{0}", line)
+                    s.emit(f"memcpy({r}.v, {table}, sizeof {table});")
+                    return r, t
             items = [s.value(x, exprs[i+1:], eh) for i, x in enumerate(exprs)]
             if not items: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
             et = items[0][1]
@@ -1689,15 +1698,40 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.fill(t, r, e, line)
         return r
 
+    def initializer(s, e, t):
+        """e as a C initializer, if it is a literal of type t or a struct built only from literals. Otherwise None."""
+        if t in ('int', 'float', 'bool'): return s.expr(e)[0] if e[0] == t else None
+        if t == 'str':   # a literal str is not counted, so it can sit in a table
+            if e[0] != 'str' or os.environ.get('OXY_HEAP_STRINGS'): return None
+            return s.expr(e)[0][len('(ox_str)'):]
+        if not (isinstance(t, str) and t in s.structs and e[0] == 'call' and e[2] == t): return None
+        fields, args = s.structs[t][0], e[3]
+        if len(args) != len(fields): return None
+        # named values must be in the declared order; otherwise the usual path reports it
+        if any(written != fields[i][0] for i, (written, _) in getattr(args, 'names', {}).items()): return None
+        s.ctype(t, e[1])
+        parts = [s.initializer(x, ft) for x, (_, ft) in zip(args, fields)]
+        return None if None in parts else '{' + ', '.join(parts) + '}'
+
+    def table(s, items, t, line):
+        """The name of a static C table holding a long written list of constants, or None.
+        One statement per item is very slow to compile."""
+        if len(items) < 16: return None
+        values = []
+        for x in items:
+            value = s.initializer(x, t)
+            if value is None: return None
+            values.append(value)
+        s.n += 1; k = f"k{s.n}"
+        s.emit(f"static const {s.ctype(t, line)} {k}[] = {{{', '.join(values)}}};")
+        return k
+
     def fill(s, t, l, e, line):
         """Puts the items of [a, b, c] or [x; n] into the empty list l."""
         if e[0] == 'array':
             items = e[2]
-            # Numbers written in a long list are copied from a table: one push each is very slow to compile.
-            if len(items) >= 16 and t[1] in ('int', 'float') and all(x[0] == t[1] for x in items):
-                s.n += 1; k = f"k{s.n}"
-                values = ", ".join(s.expr(x)[0] for x in items)
-                s.emit(f"static const {s.ctype(t[1], line)} {k}[] = {{{values}}};")
+            k = s.table(items, t[1], line)
+            if k:
                 s.emit(f"{l}.data = ox_list_alloc({len(items)}, sizeof *{l}.data, {line}); {l}.len = {l}.cap = {len(items)};")
                 s.emit(f"memcpy({l}.data, {k}, sizeof {k});")
                 return
@@ -2702,7 +2736,21 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 seen.add(const)
             if (v is None) != is_set(mt):
                 raise Err(line, f"a set is written {{a, b}}, without ':'" if is_set(mt) else "a map needs a value for each key, as in  {\"a\": 1}")
-            if v is None: v = ('bool', line, 'true')
+        pairs = [(k, v if v is not None else ('bool', k[1], 'true')) for k, v in e[2]]
+        if len(pairs) >= 16:   # constant pairs are added by one loop over two tables, which compiles much sooner
+            keys = [s.initializer(k, mt.key) for k, _ in pairs]
+            vals = [s.initializer(v, mt.val) for _, v in pairs]
+            if None not in keys and None not in vals:
+                line = e[1]
+                s.n += 1; ks, vs, i = f"k{s.n}", f"v{s.n}", f"i{s.n}"
+                s.emit(f"static const {s.ctype(mt.key, line)} {ks}[] = {{{', '.join(keys)}}};")
+                s.emit(f"static const {s.ctype(mt.val, line)} {vs}[] = {{{', '.join(vals)}}};")
+                s.emit(f"for (int64_t {i} = 0; {i} < {len(pairs)}; {i}++) {{")
+                s.map_set(mt, m, f"{ks}[{i}]", ('done', line, f"{vs}[{i}]", mt.val), line, 'value in the map')
+                s.emit("}")
+                return
+        for k, v in pairs:
+            line = k[1]
             key, kt = s.value(k, [v]); s.want(kt, mt.key, line, 'key in the map')
             s.map_set(mt, m, key, v, line, 'value in the map')
 

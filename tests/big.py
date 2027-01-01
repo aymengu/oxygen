@@ -18,7 +18,18 @@ fn main() {{
     print(len(whole), sum(whole), sum(parts))
 }}
 """
-wanted = "1999 -1\n3000\n40001 399980007 50\n"
+# long tables of constants: strs, structs and map pairs
+names = ", ".join(f'"n{i}"' for i in range(3000))
+records = ", ".join(f'P({i}, "r{i}", 0.5)' for i in range(3000))
+pairs = ", ".join(f'"k{i}": {i}' for i in range(3000))
+program = "struct P { id: int, name: str, w: float }\n" + program.rstrip()[:-1] + f"""    var names = [{names}]
+    names[0] += "!"
+    let records = [{records}]
+    let ids = {{{pairs}}}
+    print(len(names), names[0], names[2999], records[2999], len(ids), ids["k2999"])
+}}
+"""
+wanted = "1999 -1\n3000\n40001 399980007 50\n3000 n0! n2999 P(2999, \"r2999\", 0.5) 3000 2999\n"
 failed = 0
 with tempfile.TemporaryDirectory() as d:
     path = os.path.join(d, "big.og")
