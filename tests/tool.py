@@ -57,6 +57,7 @@ check("column and caret", "check", "fn main() {\n    print(1 + nope)\n}\n", 1, "
 check("type error points at the value", "check", "fn main() {\n    let x: int = \"s\"\n}\n", 1, "t.og:2:18: error:", "\n                 ^")
 check("column inside an f-string", "check", "fn main() {\n    print(f\"v={zz}\")\n}\n", 1, "t.og:2:11: error:")
 import runpy
+sys.path.insert(0, root)
 oxy = runpy.run_path(os.path.join(root, "oxyc.py"), run_name="oxyc")
 MESSY = 'fn main() {   \n  let xs = [1,\n2]\n      let y = 1 +\n2\n\tif y > 0 {\n// note\n  /* a {\n     b */\nfoo([\n1\n])\n } else {\n print("}{")\n }\n}\n\n\n'
 NEAT = 'fn main() {\n    let xs = [1,\n        2]\n    let y = 1 +\n        2\n    if y > 0 {\n        // note\n        /* a {\n     b */\n        foo([\n            1\n        ])\n    } else {\n        print("}{")\n    }\n}\n'
