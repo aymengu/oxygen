@@ -1,8 +1,8 @@
 # Oxygen for VS Code
 
-Syntax highlighting, bracket matching, comment toggling, indentation and compile errors for `.og` files.
+Syntax highlighting, bracket matching, comment toggling, indentation, errors while you type and completion for `.og` files.
 
-Errors appear when a file is opened or saved, not while typing. They come from `oxy check`, so the `oxy` command must be installed (see the main README). To use a clone instead, add this to your user settings:
+Errors and completion come from `oxy lsp`, so the `oxy` command must be installed (see the main README). To use a clone instead, add this to your user settings:
 
     "oxygen.command": ["python3", "/path/to/oxygen/oxy"]
 
@@ -13,3 +13,18 @@ To install, copy this folder into your VS Code extensions folder and restart VS 
 
     # Windows (PowerShell)
     Copy-Item -Recurse editors\vscode $env:USERPROFILE\.vscode\extensions\oxygen-language
+
+## Other editors
+`oxy lsp` speaks the Language Server Protocol on standard input and output, so any editor with an LSP client can use it. For Neovim:
+
+    vim.filetype.add({ extension = { og = 'oxygen' } })
+    vim.api.nvim_create_autocmd('FileType', { pattern = 'oxygen', callback = function()
+      vim.lsp.start({ name = 'oxy', cmd = { 'oxy', 'lsp' }, root_dir = vim.fn.getcwd() })
+    end })
+
+Tried with Neovim 0.9.5 on Linux.
+
+## Limits
+- Completion goes by the text, not by full type checking: after a dot it knows a value's fields only when its type is written or it is built by name, as in `let p = Point(1, 2)`.
+- As with `oxy check`, a syntax error is reported alone, and type errors one per function.
+- No hover, go to definition or rename yet.

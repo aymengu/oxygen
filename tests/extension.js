@@ -1,49 +1,54 @@
-// Runs the VS Code extension against a stand-in for the editor, with the real compiler.
+// Runs the VS Code extension against a stand-in for the editor, with the real language server.
 const Module = require('module');
 const fs = require('fs'), os = require('os'), path = require('path');
+const { pathToFileURL } = require('url');
 const root = path.join(__dirname, '..');
 const python = process.argv[2] || 'python3';
 
-const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'oxy ext '));
-const write = (name, text) => { const p = path.join(folder, name); fs.writeFileSync(p, text); return p; };
-const main = write('main.og', 'import "lib"\nfn main() { print(lib.f()) }\n');
-const lib = write('lib.og', 'fn f() -> int { return "é" }\n');
+const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'oxy ext ')));
+const main = path.join(folder, 'main.og');
+let text = 'fn main() { print(nope) }\n';
+fs.writeFileSync(main, text);
 
-const doc = file => ({ languageId: 'oxygen', uri: { scheme: 'file', fsPath: file },
-    get lineCount() { return fs.readFileSync(file, 'utf8').split('\n').length; },
-    lineAt: i => ({ text: fs.readFileSync(file, 'utf8').split('\n')[i] }) });
-const documents = [doc(main)], events = {};
-let published = new Map(), done = () => {};
+const uri = pathToFileURL(main).toString();
+const document = { languageId: 'oxygen', version: 1, uri: { scheme: 'file', fsPath: main, toString: () => uri }, getText: () => text };
+const events = {}, published = new Map(), subscriptions = [];
+let provider = null, done = () => {};
 const on = name => f => { events[name] = f; return { dispose() {} }; };
 const vscode = {
-    workspace: { textDocuments: documents, getConfiguration: () => ({ get: () => [python, path.join(root, 'oxy')] }),
-        onDidOpenTextDocument: on('open'), onDidSaveTextDocument: on('save'), onDidCloseTextDocument: on('close') },
-    languages: { createDiagnosticCollection: () => ({ clear: () => { published.clear(); setImmediate(done); },
-        set: (uri, list) => published.set(uri.fsPath, list), dispose: () => published.clear() }) },
-    window: { showWarningMessage: m => fail(m) }, Uri: { file: p => ({ fsPath: p }) }, DiagnosticSeverity: { Error: 0 },
+    workspace: { textDocuments: [document], getConfiguration: () => ({ get: () => [python, path.join(root, 'oxy')] }),
+        onDidOpenTextDocument: on('open'), onDidChangeTextDocument: on('change'), onDidSaveTextDocument: on('save'), onDidCloseTextDocument: on('close') },
+    languages: { createDiagnosticCollection: () => ({ set: (u, list) => { published.set(u, list); done(); }, clear: () => published.clear(), dispose() {} }),
+        registerCompletionItemProvider: (_, p) => { provider = p; return { dispose() {} }; } },
+    window: { showWarningMessage: m => fail(m) }, Uri: { parse: s => s }, DiagnosticSeverity: { Error: 0 },
     Range: class { constructor(a, b, c, d) { this.at = [a, b, c, d]; } },
     Diagnostic: class { constructor(range, message) { this.range = range; this.message = message; } },
+    CompletionItem: class { constructor(label, kind) { this.label = label; this.kind = kind; } },
 };
 const load = Module._load;
 Module._load = (name, ...rest) => name === 'vscode' ? vscode : load(name, ...rest);
 
 function fail(why) { console.log('FAIL editor errors: ' + why); process.exit(1); }
-const next = () => new Promise(r => { done = r; setTimeout(() => fail('no answer'), 30000).unref(); });
+const next = () => new Promise(r => { const t = setTimeout(() => fail('no answer'), 30000); done = () => { clearTimeout(t); r(); }; });
 
 (async () => {
     const extension = require(path.join(root, 'editors', 'vscode', 'extension.js'));
     let answer = next();
-    extension.activate({ subscriptions: [] });
-    documents.push(doc(lib));   // open too, so the whole line can be marked
+    extension.activate({ subscriptions });
     await answer;
-    const found = published.get(lib);
-    if (!found || found.length !== 1 || found[0].message !== 'return: expected int, got str' || found[0].range.at.join() !== '0,23,0,28')
+    const found = published.get(uri);
+    if (!found || found.length !== 1 || found[0].message !== "unknown variable 'nope'" || found[0].range.at[1] !== 18)
         fail('wrong diagnostics ' + JSON.stringify([...published]));
-    write('lib.og', 'fn f() -> int { return 1 }\n');
+    text = 'fn main() { pri }\n';
+    events.change({ document });
+    const items = await provider.provideCompletionItems(document, { line: 0, character: 15 });
+    if (!items.some(i => i.label === 'print' && i.kind === 2)) fail('no completion for print');
+    text = 'fn main() { print(1) }\n';
     answer = next();
-    events.save(doc(lib));   // saving the imported file checks the open file that showed its error
+    events.change({ document });   // not saved: the error goes while typing
     await answer;
-    if (published.size) fail('the error stayed after it was fixed');
+    if (published.get(uri).length) fail('the error stayed after it was fixed');
+    extension.deactivate();
     fs.rmSync(folder, { recursive: true, force: true });
     console.log('PASS editor errors');
 })();
