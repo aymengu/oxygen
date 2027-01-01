@@ -238,6 +238,13 @@ class Stored(Func):
     that holds your function or reads such a field, have it. A parameter never does, since it may hold an
     anonymous function, and nor does a var, since a parameter can be assigned to it."""
 
+class Built(str):
+    """A call that means the built-in although the program has a function of that name."""
+
+# the first value each of these built-ins takes: m = map, s = set, l = list or array, t = str
+ACTS_ON = {**dict.fromkeys(['get', 'set', 'values'], 'm'), **dict.fromkeys(['has', 'del', 'keys'], 'ms'), 'add': 's', 'clear': 'lms', **dict.fromkeys(['insert', 'remove', 'extend', 'sort', 'sort_by', 'reverse', 'sum', 'min', 'max', 'join', 'map', 'filter', 'any', 'all'], 'l'),
+           **dict.fromkeys(['find', 'contains', 'count'], 'lt'), **dict.fromkeys(['replace', 'lines', 'starts_with', 'ends_with', 'trim', 'lower', 'upper'], 't')}
+
 class Method(str):
     """The name in x.f(a). It is f(x, a), unless x is a struct with a function field f."""
 class Several(str):
@@ -1322,13 +1329,35 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'add', 'insert', 'remove', 'extend') and s.builtin(e[2])) or (e[2] == 'clear' and len(e[3]) == 1 and s.builtin('clear')) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'add', 'insert', 'remove', 'extend') and (s.builtin(e[2]) or e[2] in ACTS_ON)) or (e[2] == 'clear' and len(e[3]) == 1 and s.builtin('clear')) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
     def builtin(s, name):
         """sort, reverse, replace, set, get, has, del and the math and text helpers in call() are built in unless the program defines that name itself."""
-        return not any(name in names for names in (s.fns, s.structs, s.variants))
+        return isinstance(name, Built) or not any(name in names for names in (s.fns, s.structs, s.variants))
+
+    def own_fn(s, name): return name in s.fns and not isinstance(name, Built)
+
+    def meant(s, name, args):
+        """Your get(bank, name) and the built-in get(map, key, x) can both be used: a first value that
+        your function cannot take, and the built-in can, means the built-in."""
+        base = name.rsplit('.', 1)[-1]
+        if not args or base not in ACTS_ON or name.startswith('$.') or name not in s.fns or name in s.generics: return name
+        written = args[0][0] in ('array', 'repeat')   # [..]: a list, its item type not looked at here
+        t = 'str' if args[0][0] in ('str', 'fstr') else ('list', None) if written else s.result_type(args[0])
+        kind = 's' if is_set(t) else 'm' if is_map(t) else 'l' if isinstance(t, tuple) else 't' if t == 'str' else ''
+        if not kind or kind not in ACTS_ON[base] or (base in ('min', 'max') and len(args) != 1): return name
+        params = s.fns[name][0]
+        p = params[0][1] if params else None
+        if p == t or (written and isinstance(p, tuple)) or (isinstance(p, tuple) and isinstance(t, tuple) and p[1] == t[1]): return name
+        return Built(base)
+
+    def takes_first(s, name, kind):
+        """Whether the program's own function of this name can be what  x.name()  means for a new map or list x."""
+        if name not in s.fns: return False
+        params = s.fns[name][0]
+        return bool(params) and (is_map(params[0][1]) if kind == 'm' else isinstance(params[0][1], tuple))
 
     def search(s, c, ct, d, dt, item, line, what, position=False):
         """Whether d (written as item) is in c, a str or a list or array of plain values. position: where it is first, or -1."""
@@ -2251,24 +2280,25 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if s.par and name in s.serial:
                     why = s.serial[name]; why = why if why.startswith('a ') else why + '()'
                     raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
+        name = s.meant(name, args)
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
-        if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
+        if name in HELPERS and not s.own_fn(name) and name not in s.structs and name not in s.variants:
             if name == 'count' and len(args) == 2 and not s.is_test(args[1], line):
                 text = args[0][0] not in ('array', 'repeat', 'map') and s.peek_type(args[0]) == 'str'
                 name = 'count_str' if text else 'count_value'
             name = '$.' + name
         if isinstance(args, Args) or name in s.structs or name in s.templates: args = s.fill_fields(name, args, line)
-        if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
+        if name in s.generics and s.own_fn(name): name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
-        if name == 'is_null' and name not in s.fns:
+        if name == 'is_null' and not s.own_fn(name):
             if len(args) != 1: raise Err(line, "'is_null' takes 1 value, a C handle")
             v, t = s.expr(args[0])
             if t not in s.handles: raise Err(line, "'is_null' takes a value of an 'extern' type")
             return f"(!({v}))", 'bool'
         if name in s.structs:
             params = s.structs[name][0]
-        elif name in s.fns: params = s.fns[name][0]
+        elif s.own_fn(name): params = s.fns[name][0]
         elif name in s.variants:
             made = None
             if s.generic_variant(name): made, args = s.construct(name, args, line, want)
@@ -2370,7 +2400,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 msg, mt = s.expr(args[1]); s.want(mt, 'str', line, "assert() message")
             s.emit(f"ox_assert_fail({msg}, {line});"); s.emit("}")
             return '', None
-        if s.par and name in s.fns and name in s.serial:
+        if s.par and s.own_fn(name) and name in s.serial:
             why = s.serial[name]; why = why if why.startswith('a ') else why + '()'
             raise Err(line, f"'{name}' calls {why}, which is not allowed inside a parallel loop")
         if name in ('set', 'get', 'has', 'del', 'add') and s.builtin(name): return s.map_call(name, line, args)
@@ -2392,7 +2422,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.n += 1; i, x = f"t{s.n}", f"r{s.n}"
             s.emit(f"for (int64_t {i} = 0; {i} < {count} / 2; {i}++) {{ {s.ctype(t[1], line)} {x} = {data}[{i}]; {data}[{i}] = {data}[{count} - 1 - {i}]; {data}[{count} - 1 - {i}] = {x}; }}")
             return '', None
-        changes = s.var_params.get(name, set()) if name in s.fns else set()
+        changes = s.var_params.get(name, set()) if s.own_fn(name) else set()
         vals = []
         for i, a in enumerate(args):
             if i in changes:
@@ -2402,7 +2432,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if any(j != i and mentions(b, root[2]) for j, b in enumerate(args)):
                     raise Err(line, f"'{root[2]}' is changed by '{name}', so it cannot also appear in another argument")
                 vals.append(s.lvalue(a))
-            elif name in s.fns and i < len(hints) and isinstance(hints[i], Func):
+            elif s.own_fn(name) and i < len(hints) and isinstance(hints[i], Func):
                 vals.append(s.func_value(a, hints[i], line))
             elif name in s.structs and i < len(hints) and isinstance(hints[i], Func):
                 vals.append(s.stored_function(a, hints[i], line))
@@ -2416,7 +2446,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     c, t = s.expr(a, hints[i] if s.builds(a) else None)
                     if not s.fresh(a) and s.owns(t): s.no_copy(t, line)
                     vals.append((c, t))
-            elif name in s.fns and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
+            elif s.own_fn(name) and i < len(hints) and is_list(hints[i]) and a[0] in ('array', 'repeat'):
                 vals.append((s.new_list(hints[i], a, line), hints[i]))
             elif i == 1 and name in ('find', 'contains') and s.builtin(name) and isinstance(vals[0][1], tuple) and not is_map(vals[0][1]):
                 elem = vals[0][1][1]   # the value looked for is written as an item: [3] in a list of lists, None, 1 among floats
@@ -2432,11 +2462,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
             if len(vals) != len(params): raise Err(line, f"'{name}' takes {nvalues(len(params))}, got {len(vals)}")
-            if name in s.fns:   # a fixed array where a list is only read: a view of the same items, nothing is copied
+            if s.own_fn(name):   # a fixed array where a list is only read: a view of the same items, nothing is copied
                 vals = [s.view(c, t, line) if i not in changes and is_list(pt) and isinstance(t, tuple) and t[0] == 'arr' and t[1] == pt[1]
                         else (c, t) for i, ((c, t), (_, pt)) in enumerate(zip(vals, params))]
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, "count()" if name.startswith('$.count_') else f"'{pn}' of '{name}'")
-            cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
+            cs = ', '.join('&' + c if s.own_fn(name) and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
             if name in s.structs and s.owns(name):
                 s.n += 1; r = f"t{s.n}"
                 s.own(name, r, "{0}", line)
@@ -3069,11 +3099,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if node[0] == 'call' and len(node) == 4:
                 name, args = node[2], node[3]
                 if pushes == 'pushed' and maps:
-                    if name in ('set', 'add') and name not in s.fns and len(args) == (3 if name == 'set' else 2) and is_n(args[0]):
+                    if name in ('set', 'add') and not s.takes_first(name, 'm') and len(args) == (3 if name == 'set' else 2) and is_n(args[0]):
                         items = [s.evident(a, env) for a in args[1:]]
                         if None not in items: return Map(*items) if name == 'set' else Set(items[0])
                 elif pushes == 'pushed':
-                    if name in ('push', 'insert') and name not in s.fns and len(args) > 1 and is_n(args[0]):
+                    if name in ('push', 'insert') and not s.takes_first(name, 'l') and len(args) > 1 and is_n(args[0]):
                         item = s.evident(args[-1], env)
                         if item is not None: return ('list', item)
                 else:
