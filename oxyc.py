@@ -12,7 +12,7 @@ MAX_ERRORS = 10   # in one run
 # ---------- lexer ----------
 TOKEN = re.compile(r'''(?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
  |(?P<float>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)|(?P<int>0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|\d[\d_]*)|(?P<str>"(?:\\[ntr"\\]|[^"\\\n])*")
- |(?P<fstr>f"(?:\\[ntr"\\]|\{\{|\{(?!\{)(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|[^{}"\n])*\}|[^{}"\n])*\}|[^"\\\n{])*"|f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
+ |(?P<fstr>f"(?:\\[ntr"\\]|\{\{|\{(?!\{)(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|\{(?:"(?:\\[ntr"\\]|[^"\\\n])*"|[^{}"\n])*\}|[^{}"\n])*\}|[^{}"\n])*\}|[^"\\\n{])*"|f"(?:\\[ntr"\\]|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)
  |(?P<op>->|\.\.|<<=|>>=|<<|>>|&&|\|\||&=|\|=|\^=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=(){}\[\],:;.&|^~])''', re.X | re.A)
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 KEYWORDS = {'fn','let','var','if','else','while','for','in','return','struct','break','continue','and','or','not','true','false','parallel','enum','match','try'}
@@ -218,6 +218,8 @@ def declared_enums(toks):
     return found
 
 def int_value(text): return int(text.replace('_', ''), {'0x': 16, '0b': 2}.get(text[:2].lower(), 10))
+
+def nvalues(n): return f"{n} value{'' if n == 1 else 's'}"
 
 class Parser:
     def __init__(s, toks, load=None): s.lambdas, s.load, s.t, s.i, s.var_params, s.enums, s.consts, s.imports, s.shared, s.generics, s.templates, s.handles, s.enum_templates = {}, load, toks, 0, {}, {}, {}, {}, set(), {}, {}, {}, {}; s.own_variants = declared_enums(toks) if toks else {}   # generics: function -> type parameters; templates: generic structs; handles: names for C types
@@ -523,29 +525,7 @@ class Parser:
             s.need('=')
             return ('let', line, n, mut, ty, s.expr())
         if s.eat('if'): return s.if_(line)
-        if s.eat('match'):
-            value = s.expr(); s.need('{'); s.skip(); arms = []
-            while not s.eat('}'):
-                l = s.line()
-                if s.eat('else'): arms.append((l, None, [], s.block())); s.skip(); continue   # every variant not listed
-                def pattern():
-                    if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'): return s.expr()   # an int or str value
-                    l, v = s.line(), s.variant_name()
-                    if v == '_': raise Err(l, "there is no '_' arm: write  else { ... }")
-                    if s.peek() == '.':
-                        if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
-                        s.next(); v += '.' + s.name()
-                    return ('var', l, v)
-                found, binds = [pattern()], []
-                while s.eat(','): found.append(pattern())
-                v = found[0][2] if len(found) == 1 and found[0][0] == 'var' else ('values', found)
-                if s.eat('('):
-                    while not s.eat(')'):
-                        binds.append(s.name())
-                        if s.peek() != ')': s.need(',')
-                if s.peek() == '=' and s.t[s.i+1][1] == '>': raise Err(s.line(), "there is no '=>': write the block right after the pattern, as in  Red { ... }")
-                arms.append((l, v, binds, s.block())); s.skip()
-            return ('match', line, value, arms)
+        if s.eat('match'): return s.match_(line)
         if s.eat('while'): c = s.expr(); return ('while', line, c, s.block())
         if s.eat('for'):
             if s.peek() == '(': raise Err(line, "'for' takes no brackets: write  for i in 0..n")
@@ -592,6 +572,36 @@ class Parser:
             if not hint and s.peek() == '}': hint = ": to return it, write 'return' before it"
             raise Err(line, "this expression does nothing" + hint)
         return ('expr', line, e)
+
+    def match_(s, line, as_value=False):
+        """match value { pattern { ... } }. As a value, each { } holds one expression, like an 'if' used as a value."""
+        def arm():
+            if not as_value: return s.block()
+            s.need('{'); s.skip(); l = s.line(); v = s.expr(); s.skip()
+            if not s.eat('}'): raise Err(s.line(), "a 'match' used as a value takes one expression in each { }")
+            return [('give', l, v)]
+        value = s.expr(); s.need('{'); s.skip(); arms = []
+        while not s.eat('}'):
+            l = s.line()
+            if s.eat('else'): arms.append((l, None, [], arm())); s.skip(); continue   # every variant not listed
+            def pattern():
+                if s.kind() in ('int', 'str', 'float', 'fstr') or s.peek() in ('-', 'true', 'false'): return s.expr()   # an int or str value
+                l, v = s.line(), s.variant_name()
+                if v == '_': raise Err(l, "there is no '_' arm: write  else { ... }")
+                if s.peek() == '.':
+                    if v not in s.imports: raise Err(l, f'add import "{v}" at the top to match its variants')
+                    s.next(); v += '.' + s.name()
+                return ('var', l, v)
+            found, binds = [pattern()], []
+            while s.eat(','): found.append(pattern())
+            v = found[0][2] if len(found) == 1 and found[0][0] == 'var' else ('values', found)
+            if s.eat('('):
+                while not s.eat(')'):
+                    binds.append(s.name())
+                    if s.peek() != ')': s.need(',')
+            if s.peek() == '=' and s.t[s.i+1][1] == '>': raise Err(s.line(), "there is no '=>': write the block right after the pattern, as in  Red { ... }")
+            arms.append((l, v, binds, arm())); s.skip()
+        return ('pick' if as_value else 'match', line, value, arms)
 
     def if_(s, line):
         c = s.expr(); a = s.block(); b = []
@@ -712,6 +722,7 @@ class Parser:
         elif v in ('true', 'false'): s.next(); e = ('bool', line, v)
         elif s.eat('('): e = s.expr(); s.need(')')
         elif s.eat('if'): e = s.choice(line)
+        elif s.eat('match'): e = s.match_(line, True)
         elif s.eat('{'): e = s.map_literal(line)
         elif s.eat('fn'): e = s.anonymous(line)
         elif s.eat('['):
@@ -922,6 +933,7 @@ class Gen:
         s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
         s.unpacking = None   # the one expression that may give several values
         s.items = {}   # 'for' item -> the list it comes from, for error messages
+        s.giving = None   # [C variable, type] of the 'match' value being built
         s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
 
     def ctype(s, t, line):
@@ -1302,7 +1314,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'var':
             if e[2] in s.variants:
                 base, _, types = s.variants[e[2]]
-                if types: raise Err(line, f"'{e[2]}' takes {len(types)} values")
+                if types: raise Err(line, f"'{e[2]}' takes {nvalues(len(types))}")
                 if base in s.enum_templates and not (isinstance(hint, App) and hint.base == base):
                     raise Err(line, f"cannot tell which {base} '{e[2]}' is: declare the type, as in  let x: {base}[{', '.join(['int'] * len(s.enum_templates[base][0]))}] = {e[2]}")
                 enum, tag, _ = s.variant(e[2], hint)
@@ -1326,6 +1338,17 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"{r} = {v};")
             s.emit("}")
             # the result is declared before the if, now that its type is known
+            end = len(s.out)
+            if s.counted(got): s.own(got, r, "{0}", line)
+            else: s.emit(f"{s.ctype(got, line)} {r};")
+            s.out.insert(mark, s.out.pop(end))
+            return r, got
+        if k == 'pick':   # match used as a value: a match statement whose arms each store one result
+            s.n += 1; r = f"t{s.n}"
+            mark, was, rest = len(s.out), s.giving, s.rest
+            s.giving = [r, hint]
+            s.statement(('match', line, e[2], e[3]))
+            got = s.giving[1]; s.giving, s.rest = was, rest
             end = len(s.out)
             if s.counted(got): s.own(got, r, "{0}", line)
             else: s.emit(f"{s.ctype(got, line)} {r};")
@@ -1360,6 +1383,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if op == '+':   # two lists (or a list and an array) joined into a new list
                 if e[3][0] in ('array', 'repeat') and e[4][0] not in ('array', 'repeat') and is_list(s.peek_type(e[4])):
                     lt = s.peek_type(e[4]); a, ta = s.new_list(lt, e[3], line), lt
+                elif e[3][0] in ('array', 'repeat') and e[4][0] in ('array', 'repeat'):   # [1, 2] + [3]
+                    sides = [x for x in (e[3], e[4]) if x[0] == 'repeat' or x[2]]
+                    if not sides: raise Err(line, "'[] + []' has no type: write it with a type, like  var xs: [int] = []")
+                    kinds = [s.list_of(x) for x in sides]
+                    lt = next((t for t in kinds if t[1] == 'float'), kinds[0])
+                    a, ta = s.new_list(lt, e[3], line), lt
                 else: a, ta = s.expr(e[3])
                 if is_list(ta):
                     s.ctype(ta, line); s.n += 1; r = f"t{s.n}"
@@ -1792,7 +1821,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def call_value(s, c, t, name, args, line):
         if s.par: raise Err(line, f"'{name}' is a function value, which cannot be called inside a parallel loop")
-        if len(args) != len(t.args): raise Err(line, f"'{name}' takes {len(t.args)} values, got {len(args)}")
+        if len(args) != len(t.args): raise Err(line, f"'{name}' takes {nvalues(len(t.args))}, got {len(args)}")
         vals = []
         for i, (a, want) in enumerate(zip(args, t.args)):
             if is_list(want) and a[0] in ('array', 'repeat'): v, vt = s.new_list(want, a, line), want
@@ -1811,7 +1840,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         """A call to a generic function: works out its types from the arguments and returns the name of the
         copy made for them, with the arguments that were evaluated on the way."""
         names, (params, ret, body, at), changes = s.generics[name], s.fns[name], s.var_params[name]
-        if len(args) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(args)}")
+        if len(args) != len(params): raise Err(line, f"'{name}' takes {nvalues(len(params))}, got {len(args)}")
         bound, new = {}, list(args)
         for i in changes:   # checked on the arguments as written, before they are evaluated
             root = args[i]
@@ -1868,7 +1897,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             names, fields = s.enum_templates[base][0], [(None, t) for t in types]
             if not fields: raise Err(line, f"write '{name}' without ()")
         if isinstance(want, App) and want.base == base: return want, args
-        if len(args) != len(fields): raise Err(line, f"'{name}' takes {len(fields)} values, got {len(args)}")
+        if len(args) != len(fields): raise Err(line, f"'{name}' takes {nvalues(len(fields))}, got {len(args)}")
         bound, new = {}, list(args)
         for i, (a, (_, ft)) in enumerate(zip(args, fields)):
             want = None if type_names(ft) & (set(names) - set(bound)) else substitute(ft, bound)
@@ -2100,7 +2129,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if params is None and name in ('min', 'max', 'pow') and s.builtin(name) and any(t == 'float' for _, t in vals):
             vals = [s.expr(a, 'float') if int_literal(a) else v for a, v in zip(args, vals)]
         if params is not None:
-            if len(vals) != len(params): raise Err(line, f"'{name}' takes {len(params)} values, got {len(vals)}")
+            if len(vals) != len(params): raise Err(line, f"'{name}' takes {nvalues(len(params))}, got {len(vals)}")
             for (c, t), (pn, pt) in zip(vals, params): s.want(t, pt, line, "count()" if name.startswith('$.count_') else f"'{pn}' of '{name}'")
             cs = ', '.join('&' + c if name in s.fns and (i in changes or s.byref(t, line)) else c for i, (c, t) in enumerate(vals))
             if name in s.structs and s.owns(name):
@@ -2175,7 +2204,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name in UI:
             if s.par: raise Err(line, f"{name}() is not allowed inside a parallel loop")
             sig = UI[name]
-            if len(vals) != len(sig): raise Err(line, f"'{name}' takes {len(sig)} values, got {len(vals)}")
+            if len(vals) != len(sig): raise Err(line, f"'{name}' takes {nvalues(len(sig))}, got {len(vals)}")
             for (c, t), want in zip(vals, sig):
                 if want: s.want(t, want, line, f"{name}()")
             s.ui = True
@@ -2936,6 +2965,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.emit(f"ox_free_{s.ctype(lt, line)}(&{l}); {l} = {v};")
             else: s.emit(f"{l} = {v};")
         elif k == 'expr': s.unpacking = st[2]; s.expr(st[2])
+        elif k == 'give':   # the value of one arm of a 'match' used as a value
+            r, got = s.giving
+            v, vt = s.expr(st[2], got)
+            if vt is None: raise Err(line, "an arm of this 'match' has no value")
+            if s.owns(vt): raise Err(line, "a 'match' cannot give a list or map as a value; use a match statement")
+            if got is not None: s.want(vt, got, line, "all arms of 'match' must have the same type")
+            s.giving[1] = vt
+            if s.counted(vt): s.retain(vt, v, line)
+            s.emit(f"{r} = {v};")
         elif k == 'if':
             c, t = s.expr(st[2]); s.want(t, 'bool', st[2][1], "'if' condition")
             s.emit(f"if ({c}) {{"); s.block(st[3]); s.emit("} else {"); s.block(st[4]); s.emit("}")
@@ -3337,9 +3375,9 @@ def qualify(node, prefix, local, kind):
     if len(node) == 4 and node[0] == 'call' and node[2] == 'sort_by' and len(node[3]) == 2 and node[3][1][0] == 'var' and node[3][1][2] in local[0]:
         node = (*node[:3], [node[3][0], ('var', node[3][1][1], prefix + node[3][1][2])])
     if len(node) == 3 and node[0] == 'var' and node[2] in local[1]: return ('var', node[1], prefix + node[2])
-    if len(node) == 4 and node[0] == 'match':
+    if len(node) == 4 and node[0] in ('match', 'pick'):
         arms = [(l, (prefix + v if v in local[0] else v) if isinstance(v, str) else v, binds, qualify(body, prefix, local, kind)) for l, v, binds, body in node[3]]
-        return ('match', node[1], qualify(node[2], prefix, local, kind), arms)
+        return (node[0], node[1], qualify(node[2], prefix, local, kind), arms)
     if len(node) == 6 and node[0] == 'let':
         return (*node[:4], kind(node[4], node[1]), qualify(node[5], prefix, local, kind))
     return tuple(qualify(x, prefix, local, kind) for x in node)
