@@ -1288,11 +1288,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if k == 'pad':
             _, _, value, places, width, align, zero = e
             c, t = s.expr(value)
-            if t not in ('int', 'float', 'bool', 'str'): raise Err(line, f"f\"...\" takes an int, float, bool or str, not {tname(t)}")
             if zero and t not in ('int', 'float'): raise Err(line, f"zero padding needs a number, not {tname(t)}")
             done = ('done', line, c, t)
             text, _ = s.expr(('call', line, 'str', [done]) if places is None else ('fixed', line, done, places))
-            left = int(align == '<' or (not align and t in ('str', 'bool') and not zero))   # numbers line up on the right
+            left = int(align == '<' or (not align and t not in ('int', 'float') and not zero))   # numbers line up on the right
             return s.temp('str', f"ox_pad({text}, {width}, {left}, {zero})", line, True), 'str'
         if k == 'fixed':
             c, t = s.expr(e[2])
@@ -1662,10 +1661,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif t in s.handles: s.emit(f"if ({a} != {b}) {same} = false;")
         else: raise Err(line, f"cannot compare {tname(t) if t else 'a call that returns no value'}")
 
-    def show(s, t, c, out, line, verb='print', inside=False):
-        """Emits C that writes the value c. Inside a list, struct and so on, strings are quoted."""
-        def text(x): s.emit(f'fputs("{x}", {out});')
-        def part(t, c): s.show(t, c, out, line, verb, True)
+    def show(s, t, c, out, line, verb='print', inside=False, buf=False):
+        """Emits C that writes the value c. Inside a list, struct and so on, strings are quoted.
+        out is a FILE *, or with buf an ox_sb * that collects the text for str()."""
+        def text(x): s.emit(f'ox_sb_lit({out}, "{x}");' if buf else f'fputs("{x}", {out});')
+        def sep(test): s.emit(f"if ({test}) {{"); text(', '); s.emit("}")
+        def part(t, c): s.show(t, c, out, line, verb, True, buf)
         if isinstance(t, Func): raise Err(line, "a function cannot be printed: call it")
         if t in s.handles: raise Err(line, f"a {t} handle cannot be printed")
         def parts(items):
@@ -1673,20 +1674,21 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if i: text(', ')
                 part(pt, pc)
         if isinstance(t, str) and c != '(*p)' and t in s.inside(t):
-            name = s.helper('show', t, line, f"const {s.ctype(t, line)} *p, FILE *f", lambda: s.show(t, '(*p)', 'f', line, verb, True))
+            name = s.helper('tostr' if buf else 'show', t, line, f"const {s.ctype(t, line)} *p, {'ox_sb' if buf else 'FILE'} *f", lambda: s.show(t, '(*p)', 'f', line, verb, True, buf))
             s.emit(f'{name}(&{c}, {out});')
-        elif t == 'int': s.emit(f'ox_put_int({c}, {out});')
-        elif t == 'float': s.emit(f'ox_put_float({c}, {out});')
-        elif t == 'bool': s.emit(f'fputs({c} ? "true" : "false", {out});')
+        elif t == 'int': s.emit(f'ox_sb_int({out}, {c});' if buf else f'ox_put_int({c}, {out});')
+        elif t == 'float': s.emit(f'ox_sb_float({out}, {c});' if buf else f'ox_put_float({c}, {out});')
+        elif t == 'bool': s.emit(f'if ({c}) {{'); text('true'); s.emit('} else {'); text('false'); s.emit('}')
+        elif t == 'str' and buf: s.emit(f'ox_sb_quoted({out}, {c});' if inside else f'ox_sb_add({out}, {c}.p, (size_t){c}.len);')
         elif t == 'str': s.emit(f'ox_quote({c}, {out});' if inside else f'fwrite({c}.p, 1, (size_t){c}.len, {out});')
         elif isinstance(t, tuple):
             s.n += 1; i = f"i{s.n}"
             data, count = (f"{c}.data", f"{c}.len") if is_list(t) else (f"{c}.v", t[2])
-            text('['); s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{ if ({i}) fputs(\", \", {out});")
+            text('['); s.emit(f"for (int64_t {i} = 0; {i} < {count}; {i}++) {{"); sep(i)
             part(t[1], f"{data}[{i}]"); s.emit("}"); text(']')
         elif is_map(t):
             s.n += 1; i = f"i{s.n}"
-            text('{'); s.emit(f"for (int64_t {i} = 0, f{i} = 1; {i} < {c}.used; {i}++) {{ if ({c}.dead[{i}]) continue; if (!f{i}) fputs(\", \", {out}); f{i} = 0;")
+            text('{'); s.emit(f"for (int64_t {i} = 0, f{i} = 1; {i} < {c}.used; {i}++) {{ if ({c}.dead[{i}]) continue;"); sep(f"!f{i}"); s.emit(f"f{i} = 0;")
             part(t.key, f"{c}.keys[{i}]")
             if not is_set(t): text(': '); part(t.val, f"{c}.vals[{i}]")
             s.emit("}"); text('}')
@@ -2380,7 +2382,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'str':
             if t == 'str': return s.temp('str', c, line), 'str'
             if t == 'bool': return s.temp('str', f'{c} ? (ox_str){{"true", 4, 0}} : (ox_str){{"false", 5, 0}}', line), 'str'
-            if t not in ('int', 'float'): raise Err(line, f"str() cannot convert {tname(t)}")
+            if t not in ('int', 'float'):   # the same text print() shows
+                s.n += 1; b = f"b{s.n}"
+                s.emit(f"ox_sb {b} = {{0, 0, 0}};")
+                s.show(t, c, f"(&{b})", line, 'convert', False, True)
+                return s.temp('str', f"ox_sb_str(&{b})", line, True), 'str'
             return s.temp('str', f"ox_str_{t}({c})", line, True), 'str'
         if name == 'is_int': s.want(t, 'str', line, "is_int()"); return s.temp('bool', f"ox_is_int({c})", line), 'bool'
         if name == 'is_float': s.want(t, 'str', line, "is_float()"); return s.temp('bool', f"ox_is_float({c})", line), 'bool'
@@ -4149,6 +4155,30 @@ static inline int ox_float_text(char b[32], double v) {
 }
 static inline ox_str ox_str_float(double v) { char b[32]; int n = ox_float_text(b, v); return ox_heap(b, n); }
 static inline void ox_put_float(double v, FILE *f) { char b[32]; int n = ox_float_text(b, v); fwrite(b, 1, (size_t)n, f); }
+/* the text str() builds for a list, map, struct or enum: the same as print() writes */
+typedef struct { char *p; size_t n, cap; } ox_sb;
+static inline void ox_sb_add(ox_sb *b, const char *p, size_t n) {
+    if (n > b->cap - b->n) {
+        size_t cap = b->cap ? b->cap : 64;
+        while (n > cap - b->n) { if (cap > SIZE_MAX / 2) ox_die("out of memory", 0); cap *= 2; }
+        char *q = realloc(b->p, cap); if (!q) ox_die("out of memory", 0);
+        b->p = q; b->cap = cap;
+    }
+    if (n) { memcpy(b->p + b->n, p, n); b->n += n; }
+}
+#define ox_sb_lit(b, s) ox_sb_add(b, s, sizeof s - 1)
+static inline void ox_sb_int(ox_sb *b, int64_t v) { char d[24], *p = ox_digits_of(v, d + 24); ox_sb_add(b, p, (size_t)(d + 24 - p)); }
+static inline void ox_sb_float(ox_sb *b, double v) { char d[32]; int n = ox_float_text(d, v); ox_sb_add(b, d, (size_t)n); }
+static inline void ox_sb_quoted(ox_sb *b, ox_str s) {
+    ox_sb_lit(b, "\"");
+    for (int64_t i = 0; i < s.len; i++) {
+        char c = s.p[i];
+        if (c == '\n') ox_sb_lit(b, "\\n"); else if (c == '\t') ox_sb_lit(b, "\\t"); else if (c == '\r') ox_sb_lit(b, "\\r");
+        else { if (c == '"' || c == '\\') ox_sb_lit(b, "\\"); ox_sb_add(b, &c, 1); }
+    }
+    ox_sb_lit(b, "\"");
+}
+static inline ox_str ox_sb_str(ox_sb *b) { ox_str s = ox_heap(b->p ? b->p : "", (int64_t)b->n); free(b->p); return s; }
 static inline ox_str ox_str_fixed(double v, int places) { char b[400]; return ox_heap(b, snprintf(b, sizeof b, "%.*f", places, ox_show_float(v))); }   /* the largest float has 309 digits */
 static int ox_argc; static char **ox_argv;
 static ox_str ox_read(FILE *f, int stop, int l, bool *bad) {   /* up to the byte 'stop', or to the end if stop is EOF; bad: report a failure there instead of stopping */
