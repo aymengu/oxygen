@@ -352,9 +352,11 @@ class Parser:
                     while s.eat(','): names.append(s.name())
                     s.need(']')
                     if len(set(names)) != len(names): raise Err(line, f"'{n}' names a type parameter twice")
-                s.need('{'); s.skip(); fields = []
+                s.need('{'); s.skip(); fields = Fields(); fields.defaults = {}
                 while not s.eat('}'):
-                    f = s.name(); s.need(':'); fields.append((f, s.param_type())); s.eat(','); s.skip()
+                    f = s.name(); s.need(':'); fields.append((f, s.param_type()))
+                    if s.eat('='): fields.defaults[f] = s.expr()
+                    s.eat(','); s.skip()
                 if n in structs or n in s.templates: raise Err(line, f"struct '{n}' is defined twice")
                 if not fields: raise Err(line, f"struct '{n}' is empty: it needs at least one field")
                 have = [f for f, _ in fields]
@@ -823,6 +825,10 @@ class Parser:
                     if s.peek() != ')': s.need(',')
                 e = ('call', l, Method(n), args)
             else: return e
+
+class Fields(list):
+    """The (name, type) fields of a struct. defaults maps a field name to the value used when none is given."""
+    defaults = {}
 
 class Args(list):
     """The values of a call where some are written as  name: value. names maps a position to (name, line)."""
@@ -2018,16 +2024,47 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n not in bound: raise Err(line, f"cannot tell what type {n} is: declare it, as in  var x: {base}[{', '.join(['int'] * len(names))}] = {name}(...)")
         return App(base, [bound[n] for n in names]), new
 
-    def check_names(s, name, args, line):
-        """Names in a constructor do not reorder anything: each must be the field at that position."""
+    def fill_fields(s, name, args, line):
+        """The values of a constructor, one per field: checks the names written and puts in the defaults.
+        Names never reorder anything, so they come in the declared order; a field with a default may be left out."""
+        names = args.names if isinstance(args, Args) else {}
         if name in s.templates: fields = s.templates[name][1]
         elif name in s.structs: fields = s.structs[name][0]
-        else: raise Err(line, f"only a struct can be built with names: give the values in order, as in {name}(a, b)")
-        order = [f for f, _ in fields]
-        for i, (field, at) in args.names.items():
+        elif names: raise Err(line, f"only a struct can be built with names: give the values in order, as in {name}(a, b)")
+        else: return args
+        defaults = getattr(fields, 'defaults', {})
+        if not names and not defaults: return args
+        order, out, used = [f for f, _ in fields], [], 0
+        for field, at in names.values():
             if field not in order: raise Err(at, f"{name} has no field '{field}' (its fields are {', '.join(order)})")
-            if i >= len(order) or order[i] != field:
+        for i, field in enumerate(order):
+            if used < len(args):
+                written, at = names.get(used, (field, line))
+                if written == field: out.append(args[used]); used += 1; continue
+                if order.index(written) < i: raise Err(at, f"'{written}' is out of order: fields are given as declared, {', '.join(order)}")
+            if field not in defaults:
+                later = next((at for written, at in names.values() if written == field), None)
+                if later is not None: raise Err(later, f"'{field}' is out of order: fields are given as declared, {', '.join(order)}")
+                raise Err(line, f"{name} needs a value for '{field}'")
+            s.fixed_value(defaults[field])
+            out.append(defaults[field])
+        if used < len(args):
+            if used in names:
+                field, at = names[used]
                 raise Err(at, f"'{field}' is out of order: fields are given as declared, {', '.join(order)}")
+            raise Err(line, f"'{name}' takes {nvalues(len(order))}, got {len(args)}")
+        return out
+
+    def fixed_value(s, e):
+        """A default is copied into each constructor, so it must mean the same everywhere: no variables or functions."""
+        kind = e[0]
+        if kind in ('int', 'float', 'str', 'bool') or kind == 'array' and not e[2] or kind == 'map' and not e[2]: return
+        if kind == 'neg' and e[2][0] in ('int', 'float'): return
+        if kind == 'var' and (e[2] in s.consts or e[2] in s.variants): return
+        if kind == 'call' and (e[2] in s.structs or e[2] in s.templates or e[2] in s.variants):
+            for x in e[3]: s.fixed_value(x)
+            return
+        raise Err(e[1], "a field's default must be a fixed value: a number, str, bool, constant, enum variant, struct, [] or {}")
 
     def extern(s, proto, params, ret, node):
         """A function that hands its values to a C function. The C compiler checks them against the header."""
@@ -2081,7 +2118,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 text = args[0][0] not in ('array', 'repeat', 'map') and s.peek_type(args[0]) == 'str'
                 name = 'count_str' if text else 'count_value'
             name = '$.' + name
-        if isinstance(args, Args): s.check_names(name, args, line)
+        if isinstance(args, Args) or name in s.structs or name in s.templates: args = s.fill_fields(name, args, line)
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -4106,11 +4143,11 @@ def load(path, files, unsaved={}):
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
             if name in PRIM or name in RESERVED or name in parser.consts: raise Err(line, f"'{name}' is already taken")
-            types[f"{module}.{name}"] = ([(f, kind(t, line)) for f, t in fields], line)
+            types[f"{module}.{name}"] = (Fields((f, kind(t, line)) for f, t in fields), line)
         for name, (names, fields, line) in parser.templates.items():
             if name in PRIM or name in RESERVED or name in parser.consts or name in own: raise Err(line, f"'{name}' is already taken")
             open_types.clear(); open_types.update(names)
-            templates[f"{module}.{name}"] = (names, [(f, kind(t, line)) for f, t in fields], line)
+            templates[f"{module}.{name}"] = (names, Fields((f, kind(t, line)) for f, t in fields), line)
         open_types.clear()
         variants, unit = [], set()
         for name, (found, line) in parser.enums.items():
@@ -4121,6 +4158,14 @@ def load(path, files, unsaved={}):
             enums[f"{module}.{name}"] = ([(f"{module}.{v}", [kind(t, line) for t in payload]) for v, payload in found], line)
         local = {*own, *structs, *parser.templates, *variants}, unit
         public = {n: c for n, c in parser.consts.items() if '.' not in n}
+        def moved(e):
+            """A field's default, with this file's names written as the importing file knows them."""
+            if e[0] == 'var' and e[2] in public: return ('var', e[1], f"{module}.{e[2]}")
+            if e[0] == 'call': return (*qualify(e, module + '.', local, kind)[:3], [moved(x) for x in e[3]])
+            return qualify(e, module + '.', local, kind)
+        for name, fields in [*((n, f) for n, (f, _) in structs.items()), *((n, f) for n, (_, f, _) in parser.templates.items())]:
+            made = types[f"{module}.{name}"][0] if name in structs else templates[f"{module}.{name}"][1]
+            made.defaults = {f: moved(e) for f, e in fields.defaults.items()}
         for name, (_, _, line) in public.items():
             if name in PRIM or name in RESERVED or name in own: raise Err(line, f"'{name}' is already taken")
         for name, (params, ret, body, line) in own.items():

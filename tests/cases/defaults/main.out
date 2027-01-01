@@ -1,0 +1,6 @@
+lib.Game(lib.Title, lib.Player(2, 2), 0, ["a"])
+lib.Game(lib.Title, lib.Player(2, 3), 0, [])
+lib.Game(lib.Title, lib.Player(2, 3), 7, []) lib.Game(lib.Title, lib.Player(4, 3), 0, [])
+S(B, -1, "hi", {}, None)
+Req(1, 5) Req(2, 5) Req(3, 4) Box("q", 1) Box(2, 9)
+exit 0

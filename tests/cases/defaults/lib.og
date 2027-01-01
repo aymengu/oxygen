@@ -1,0 +1,4 @@
+enum Mode { Title, Playing }
+let LIVES = 3
+struct Player { lane: int = 2, lives: int = LIVES }
+struct Game { mode: Mode = Title, player: Player = Player(), score: int = 0, names: [str] = [] }
