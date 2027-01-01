@@ -8,12 +8,13 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `print(a, b)` | Writes the values with spaces, then a new line |
 | `write(a, b)` | Writes the values with nothing added: no spaces, no new line |
 | `eprint(a)` | Prints to standard error |
-| `input()` | One line, without its ending; `""` at the end of input |
+| `input()`, `input("name: ")` | One line, without its ending, after showing the prompt; `""` at the end of input |
 | `eof()` | True when no input is left |
 | `args()` | Command-line arguments as `[str]` |
 | `env(name)` | An environment variable, or `""` |
 | `exit(code)` | Ends the program, status 0 to 255 |
 | `assert(cond, message)` | Panics when `cond` is false; the message is optional |
+| `panic(message)` | Stops with `panic: message (line N)`; a function may end with it instead of `return` |
 
 ## Numbers
 | Call | Does |

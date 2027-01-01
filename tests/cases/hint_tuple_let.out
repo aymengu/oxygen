@@ -1,0 +1,4 @@
+tests/cases/hint_tuple_let.og:2:9: error: expected a name, found '(': there are no tuples; write  let a, b = 1, 2  without brackets
+    let (a, b) = (1, 2)
+        ^
+exit 1

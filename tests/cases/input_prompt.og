@@ -1,0 +1,4 @@
+fn main() {
+    let name = input("name? ")
+    print("hi", len(name))
+}
