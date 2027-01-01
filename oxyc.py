@@ -298,6 +298,8 @@ class Parser:
             if twice[:2] == ['-', '-']: hint = ": there is no '--'; write x -= 1"
             if twice[1:] == ['*', '*']: hint = ": there is no '**'; write pow(a, b)"
             if s.peek() == '|': hint = ": there is no '|x|'; write  fn(x: int) -> int { return x * 2 }"
+            if s.peek() == '(' and s.t[s.i-1][1] in ('let', 'var', 'for'): hint = ": there are no tuples; write  let a, b = 1, 2  without brackets"
+            if s.peek() == '&': hint = ": there is no '&'; values are passed without it, and 'var' before a parameter lets the function change the caller's variable"
             if s.peek() == 'let' and s.t[s.i-1][1] == 'if': hint = ": there is no 'if let'; use match"
             raise Err(s.line(), f"expected a name, found {s.peek()!r}" + hint)
         return s.next()
@@ -870,6 +872,14 @@ TYPE_HINTS = {**dict.fromkeys(['string', 'String', 'char'], 'str'), **dict.fromk
               **dict.fromkeys(['f32', 'f64', 'double'], 'float'), 'boolean': 'bool',
               **dict.fromkeys(['List[int]', 'Vec[int]', 'list[int]'], '[int]'), **dict.fromkeys(['List[str]', 'Vec[str]', 'list[str]'], '[str]')}
 
+def type_hint(t):
+    """What to write for a type named as in another language, or None."""
+    m = re.fullmatch(r'(?:dict|Dict|map|Map|HashMap|BTreeMap)\[(.+?), (.+)\]', str(t))
+    if m: return f"{{{TYPE_HINTS.get(m[1], m[1])}: {TYPE_HINTS.get(m[2], m[2])}}}"
+    m = re.fullmatch(r'(?:set|Set|HashSet|BTreeSet)\[(.+)\]', str(t))
+    if m: return f"{{{TYPE_HINTS.get(m[1], m[1])}}}"
+    return TYPE_HINTS.get(t)
+
 def tname(t):
     if t is None: return 'nothing'
     if not isinstance(t, tuple): return t
@@ -945,7 +955,7 @@ def jagged(e):
     if e[0] != 'array' or not all(x[0] == 'array' for x in e[2]): return False
     return len({len(x[2]) for x in e[2]}) > 1 or any(jagged(x) for x in e[2])
 
-MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'copy', 'insert', 'remove', 'time_ms', 'unwrap_or', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', 'read_part', *MATH}
+MORE_BUILTINS = {'is_null', 'abs', 'min', 'max', 'find', 'join', 'floor', 'ceil', 'round', 'pow', 'trim', 'write_file', 'exit', 'eprint', 'starts_with', 'ends_with', 'lower', 'upper', 'chr', 'try_read_file', 'try_write_file', 'assert', 'panic', 'copy', 'insert', 'remove', 'time_ms', 'unwrap_or', 'unix_time', 'format_time', 'contains', 'replace', 'reverse', 'sort_by', 'sum', 'add', 'keys', 'values', 'extend', 'env', 'list_dir', 'is_file', 'is_dir', 'append_file', 'make_dir', 'remove_file', 'rename_file', 'run', 'read_part', *MATH}
 
 def substitute(t, bound):
     """The type t with each type parameter replaced."""
@@ -1087,7 +1097,7 @@ class Gen:
             body = "int64_t tag; " + (f"union {{ {union}}} u;" if union else "")
             size += 8
         else:
-            use = TYPE_HINTS.get(t)
+            use = type_hint(t)
             base = t.base if isinstance(t, App) else t
             generic = s.templates.get(base) or s.enum_templates.get(base)
             if generic:
@@ -1954,7 +1964,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     ret = s.ret
                     s.fns[new] = (params, ret, body, at)
                 if ret is not None:
-                    if not returns(body, s.builtin('exit')):
+                    if not returns(body, {n for n in ('exit', 'panic') if s.builtin(n)}):
                         raise Err(at, "this anonymous function does not return a value on every path" + (": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''))
                     s.emit('ox_die("unreachable", 0);')
                 code, caps = s.out, s.caps
@@ -2277,6 +2287,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.own(lt[1], r, out, line)
                 return r, lt[1]
             s.want(vt, lt[1], line, f"{name}()"); s.push_c(lt, l, v, line, at); return '', None
+        if name == 'panic' and s.builtin(name):
+            if len(args) != 1: raise Err(line, "'panic' takes a message, as in  panic(\"empty list\")")
+            msg, mt = s.expr(args[0]); s.want(mt, 'str', line, "panic()")
+            s.emit(f"ox_panic({msg}, {line});")
+            return '', None
         if name == 'assert' and s.builtin(name):
             if len(args) not in (1, 2): raise Err(line, "'assert' takes a bool and an optional message")
             c, t = s.expr(args[0]); s.want(t, 'bool', line, "assert()")
@@ -2416,10 +2431,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             return r, t
         if name in ('input', 'eof', 'read_file'):
             if s.par and name != 'read_file': raise Err(line, f"{name}() is not allowed inside a parallel loop")
+            if name == 'input':
+                if len(vals) > 1: raise Err(line, "'input' takes at most a prompt, as in  input(\"name: \")")
+                if vals:
+                    s.want(vals[0][1], 'str', line, "input() prompt")
+                    s.emit(f"ox_print({vals[0][0]});")
+                return s.temp('str', f"ox_input({line})", line, True), 'str'
             count = 1 if name == 'read_file' else 0
-            if len(vals) != count: raise Err(line, f"'{name}' takes {count} values")
+            if len(vals) != count: raise Err(line, f"'{name}' takes {count} value{'s' if count != 1 else ''}")
             if name == 'eof': return s.temp('bool', "ox_eof()", line), 'bool'
-            if name == 'input': return s.temp('str', f"ox_input({line})", line, True), 'str'
             s.want(vals[0][1], 'str', line, "read_file()")
             return s.temp('str', f"ox_read_file({vals[0][0]}, {line})", line, True), 'str'
         if name in UI:
@@ -3695,7 +3715,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.at = line; s.mark(line)
                 s.emit(proto + " {"); s.block(body)
                 if ret is not None:
-                    if not returns(body, s.builtin('exit')):
+                    if not returns(body, {n for n in ('exit', 'panic') if s.builtin(n)}):
                         hint = ": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''
                         raise Err(line, f"'{n}' does not return a value on every path" + hint)
                     s.emit("ox_die(\"unreachable\", 0);")
@@ -4276,7 +4296,7 @@ def load(path, files, unsaved={}):
                 return App(f"{module}.{t.base}" if t.base in parser.templates or t.base in parser.enum_templates else t.base, [kind(x, line) for x in t.args])
             if t in structs or t in parser.enums: return f"{module}.{t}"
             if t in PRIM or '.' in t or t in ('FileRead', 'FileWrite'): return t
-            use = TYPE_HINTS.get(t)
+            use = type_hint(t)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         for name, (fields, line) in structs.items():
             if name in PRIM or name in RESERVED or name in parser.consts: raise Err(line, f"'{name}' is already taken")
@@ -4406,8 +4426,8 @@ def serial_functions(fns, fn_fields, types):
     return found
 
 def returns(body, exits):
-    """True if execution cannot reach the end of body. exits: exit() is the built-in one."""
-    return any(st[0] == 'return' or (exits and st[0] == 'expr' and st[2][0] == 'call' and st[2][2] == 'exit') or (st[0] == 'if' and returns(st[3], exits) and returns(st[4], exits))
+    """True if execution cannot reach the end of body. exits: which of exit() and panic() are the built-in ones."""
+    return any(st[0] == 'return' or (st[0] == 'expr' and st[2][0] == 'call' and st[2][2] in exits) or (st[0] == 'if' and returns(st[3], exits) and returns(st[4], exits))
                or (st[0] == 'while' and st[2][0] == 'bool' and st[2][2] == 'true' and not breaks(st[3]))
                or (st[0] == 'match' and all(returns(arm[3], exits) for arm in st[3])) for st in body)
 
@@ -4450,6 +4470,11 @@ static inline int64_t ox_char_len(ox_str s, int64_t i) {
     return n;
 }
 static _Noreturn void ox_die(const char *m, int l) { static int dying; if (__atomic_exchange_n(&dying, 1, __ATOMIC_SEQ_CST)) for (;;) {} fflush(stdout); if (l < 0) fprintf(stderr, "panic: %s (in a parallel sum)\n", m); else if (l < 1000000) fprintf(stderr, "panic: %s (line %d)\n", m, l); else fprintf(stderr, "panic: %s (%s line %d)\n", m, ox_files[l / 1000000], l % 1000000); fflush(stderr); _Exit(101); }
+static _Noreturn void ox_panic(ox_str why, int l) {
+    char m[512]; int n = why.len > 400 ? 400 : (int)why.len;
+    snprintf(m, sizeof m, "%.*s", n, why.p);
+    ox_die(m, l);
+}
 static _Noreturn void ox_assert_fail(ox_str why, int l) {
     char m[512]; int n = why.len > 400 ? 400 : (int)why.len;
     snprintf(m, sizeof m, "assertion failed%s%.*s", n ? ": " : "", n, why.p);

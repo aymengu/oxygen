@@ -325,6 +325,8 @@ There is nothing to declare and no cost at run time. The value before the dot is
 ## Checks
 A crash says which value was wrong: `panic: index out of bounds: index -1, length 3 (line 4)`, `panic: missing key "bob" (line 9)`, `panic: not a number: "12a" (line 2)`.
 
+`panic("no such user")` stops the program the same way with your own message, and a function may end with it instead of `return`. `input("name? ")` shows a prompt before it reads a line.
+
 `assert(x > 0)` or `assert(x > 0, f"bad x: {x}")` stops with `panic: assertion failed: bad x: -1 (line 3)` when the condition is false. The message is worked out only when the check fails (messages are cut at 400 bytes). Checks are always on, also in `build`. A program that defines its own `assert` uses its own.
 
 ## Compile errors

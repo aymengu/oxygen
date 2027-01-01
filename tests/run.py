@@ -8,7 +8,7 @@ oxy = [sys.executable, "oxy"]
 env = {**os.environ, "OMP_NUM_THREADS": "4", "OXY_SEED": "42"}
 
 def output(src):
-    r = subprocess.run([*oxy, "run", src], capture_output=True, text=True, env=env)
+    r = subprocess.run([*oxy, "run", src], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     return r.stdout + r.stderr + f"exit {r.returncode}\n"
 
 failed = []

@@ -1,0 +1,4 @@
+tests/cases/hint_ref.og:1:10: error: expected a name, found '&': there is no '&'; values are passed without it, and 'var' before a parameter lets the function change the caller's variable
+    fn f(xs: &[int]) {}
+             ^
+exit 1

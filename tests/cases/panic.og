@@ -1,0 +1,9 @@
+fn first(xs: [int]) -> int {
+    if len(xs) > 0 { return xs[0] }
+    panic(f"empty list of {len(xs)}")
+}
+fn main() {
+    print("start")
+    print(first([4]))
+    print(first([]))
+}
