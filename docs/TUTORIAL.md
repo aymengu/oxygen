@@ -71,7 +71,7 @@ fn main() {
     xs.push(1)
     print(xs, len(xs), sum(xs), max(xs))
     print(sorted(xs), xs.filter(is_big), xs.count(1), 4 in xs)
-    let squares = xs.map(fn(x: int) -> int { return x * x })
+    let squares = xs.map(fn(x) { return x * x })   // types come from xs
     for i, s in squares { write(f"{i}:{s} ") }
     print()
 }

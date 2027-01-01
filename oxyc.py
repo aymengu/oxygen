@@ -716,13 +716,14 @@ class Parser:
         return left
 
     def anonymous(s, line):
-        """fn(x: int) -> int { ... } written where a function is passed. It becomes an ordinary function of the file."""
+        """fn(x: int) -> int { ... } written where a function is passed. It becomes an ordinary function of the file.
+        The types may be left out, as in  fn(x) { return x > 0 } : closure() then takes them from where it is passed."""
         if s.peek() != '(': raise Err(line, "functions are declared at the top level; one written inside another has no name: fn(x: int) -> int { ... }")
         name = f"lambda${int(line)}_{len(s.lambdas)}"
         s.lambdas[name] = None   # takes the name before the body, which may hold more of these
         s.next(); params = []
         while not s.eat(')'):
-            p = s.name(); s.need(':'); params.append((p, s.param_type()))
+            p = s.name(); params.append((p, s.param_type() if s.eat(':') else None))
             if s.peek() != ')': s.need(',')
         ret = s.result_type() if s.eat('->') else None
         s.lambdas[name] = (params, ret, s.block(), line); s.var_params[name] = set()
@@ -1780,7 +1781,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.want(t, want, line, "function field")
         return c, t
 
-    def func_value(s, a, want, line):
+    def func_value(s, a, want, line, unbound=()):
         """An argument for a parameter of function type: your own function's name, or such a parameter passed on."""
         if s.reads_field(a): return s.expr(a)
         n = key_name(a)
@@ -1788,15 +1789,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if s.local(n, line): return s.expr(a)
         full = n if '.' in n else s.prefix + n
         if full not in s.fns: raise Err(line, f"'{n}' is not one of your functions: pass the name of one of type {want}" + did_you_mean(n, s.fns))
+        if 'lambda$' in full:
+            fn, env, t = s.closure(full, line, want, unbound)
+            return f"(({s.ctype(t, line)}){{{fn}, {env}}})", t
         params, ret = s.fns[full][0], s.fns[full][1]
         if full in s.generics: raise Err(line, f"'{n}' is generic: pass an ordinary function that calls it")
         if s.var_params[full]: raise Err(line, f"'{n}' has a 'var' parameter, so it cannot be passed as a function value")
         if isinstance(ret, Several) or any(isinstance(t, Func) for _, t in params):
             raise Err(line, f"'{n}' returns several values or takes a function, so it cannot be passed as a function value")
         t = Func([t for _, t in params], ret)
-        if 'lambda$' in full: fn, env = s.closure(full, line)
-        else: fn, env = s.thunk(full, line), '0'
-        return f"(({s.ctype(t, line)}){{{fn}, {env}}})", t
+        return f"(({s.ctype(t, line)}){{{s.thunk(full, line)}, 0}})", t
 
     def thunk(s, n, line):
         """A named function passed as a value takes the unused captures pointer like any other function value."""
@@ -1808,14 +1810,23 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.thunks[n] = f"static {s.ctype(ret, line)} {name}(const void *e{ps}) {{ (void)e; {'' if ret is None else 'return '}{call}; }}"
         return name
 
-    def closure(s, n, line):
+    def closure(s, n, line, want, unbound=()):
         """Compiles the anonymous function n for the function being compiled now, which decides the types of the
-        variables it uses. Returns its C name and, at this spot, a pointer to their values (or 0)."""
+        variables it uses. Types it leaves out come from want, the type wanted where it is passed; unbound names
+        the type parameters in want that are not known yet. Returns its C name, at this spot a pointer to the
+        values it uses (or 0), and its type."""
         key = (n, s.frame)
         if key not in s.closures:
             params, ret, body, at = s.fns[n]
+            if any(t is None for _, t in params):
+                if len(params) != len(want.args): raise Err(at, f"the function wanted here takes {nvalues(len(want.args))}, not {len(params)}")
+                for (p, t), w in zip(params, want.args):
+                    if t is None and type_names(w) & set(unbound): raise Err(at, f"cannot tell the type of '{p}' here: write it, as in  {p}: int")
+                params = [(p, w if t is None else t) for (p, t), w in zip(params, want.args)]
+            if ret is None and want.ret is not None:
+                ret = 'infer' if type_names(want.ret) & set(unbound) else want.ret
             new = f"{n}$${len(s.closures) + 1}"
-            s.fns[new], s.var_params[new] = s.fns[n], set()
+            s.fns[new], s.var_params[new] = (params, ret, body, at), set()
             cname = 'fn_' + new.replace('.', '$')
             saved = s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame
             s.outer = (s.scopes, s.caps, s.outer)
@@ -1826,6 +1837,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             try:
                 for p, t in params: s.declare(p, t, False, at, s.byref(t, at))
                 s.block(body)
+                if ret == 'infer':
+                    if s.ret == 'infer': raise Err(at, "this anonymous function must return a value: write 'return' before it")
+                    ret = s.ret
+                    s.fns[new] = (params, ret, body, at)
                 if ret is not None:
                     if not returns(body, s.builtin('exit')):
                         raise Err(at, "this anonymous function does not return a value on every path" + (": to return the last value, write 'return' before it" if body and body[-1][0] == 'expr' else ''))
@@ -1841,13 +1856,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.types.append(f"typedef struct {{ {' '.join(f'{s.ctype(t, at)} {chr(42) if ref else str()}c_{v};' for v, (t, _, ref) in caps.items())} }} {env};")
             s.protos.append(proto)
             s.bodies += [*([f'\x01{int(at)}'] if s.debug else []), proto + ' {', f'const {env} *o_env = o_vp;' if caps else '(void)o_vp;', *code, '}', *(['\x010'] if s.debug else [])]
-            s.closures[key] = cname, env, caps
-        cname, env, caps = s.closures[key]
-        if not caps: return cname, '0'
+            s.closures[key] = cname, env, caps, Func([t for _, t in params], ret)
+        cname, env, caps, ft = s.closures[key]
+        if not caps: return cname, '0', ft
         s.n += 1; var = f"t{s.n}"
         vals = [f'({s.ctype(t, 0)} *)&({c})' if ref else c for t, c, ref in caps.values()]
         s.emit(f"{env} {var} = {{{', '.join(vals)}}};")
-        return cname, '&' + var
+        return cname, '&' + var, ft
 
     def captured(s, n):
         """The variables that the anonymous function n used, as compiled for the current function."""
@@ -1895,7 +1910,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 new[i] = ('done', line, v, t)
             unify(pt, t, names, bound)
         for a, (pn, pt) in zip(args, params):
-            if isinstance(pt, Func): unify(pt, s.func_value(a, substitute(pt, bound), line)[1], names, bound)
+            if isinstance(pt, Func): unify(pt, s.func_value(a, substitute(pt, bound), line, set(names) - set(bound))[1], names, bound)
         for n in names:
             if n not in bound: raise Err(line, f"cannot tell what type {n} is in this call of '{name}'")
         if name == '$.filter' and 'OxT' in bound and s.owns(bound['OxT']):
@@ -2694,10 +2709,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         elif kind == 'bin' and len(node) == 5 and node[2] == '+' and (is_n(node[3]) or is_n(node[4])): return True
         return any(s.needs_list(n, x) for x in node)
 
-    def empty_type(s, n, node, pushes=False, env={}):
-        """The type of  var n = []  from the code below: a list type n is passed or returned as, else what is first pushed."""
+    def empty_type(s, n, node, pushes=False, env={}, maps=False):
+        """The type of  var n = []  from the code below: a list type n is passed or returned as, else what is first pushed.
+        With maps, the same for  var n = {} : a map or set type it is passed or returned as, else what is first stored."""
         if not pushes:
-            return s.empty_type(n, node, 'wanted') or s.empty_type(n, node, 'pushed')
+            return s.empty_type(n, node, 'wanted', maps=maps) or s.empty_type(n, node, 'pushed', maps=maps)
+        fits = is_map if maps else is_list
         if isinstance(node, tuple):
             # names the code below introduces, so that a value pushed later can be typed
             if node[0] == 'for' and len(node) == 6: env = {**env, node[2]: 'int'}
@@ -2706,27 +2723,38 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if is_map(t): env = {**env, item: t.val, other: t.key} if other else {**env, item: t.key}
                 else: env = {**env, other: 'int', item: 'str' if t == 'str' else t[1] if isinstance(t, tuple) else None}
             def is_n(x): return isinstance(x, tuple) and len(x) == 3 and x[0] == 'var' and x[2] == n
+            if maps and pushes == 'pushed' and node[0] == 'assign' and len(node) == 5 and node[2][0] == 'index' and is_n(node[2][2]):
+                key, val = s.evident(node[2][3], env), s.evident(node[4], env)
+                if key is not None and val is not None: return Map(key, val)
             if node[0] == 'call' and len(node) == 4:
                 name, args = node[2], node[3]
-                if pushes == 'pushed':
+                if pushes == 'pushed' and maps:
+                    if name in ('set', 'add') and name not in s.fns and len(args) == (3 if name == 'set' else 2) and is_n(args[0]):
+                        items = [s.evident(a, env) for a in args[1:]]
+                        if None not in items: return Map(*items) if name == 'set' else Set(items[0])
+                elif pushes == 'pushed':
                     if name in ('push', 'insert') and name not in s.fns and len(args) > 1 and is_n(args[0]):
                         item = s.evident(args[-1], env)
                         if item is not None: return ('list', item)
                 else:
                     wants = [t for _, t in s.fns[name][0] if name not in s.generics] if name in s.fns else [t for _, t in s.structs[name][0]] if name in s.structs else s.variants[name][2] if name in s.variants and not s.generic_variant(name) else []
                     for a, t in zip(args, wants):
-                        if is_n(a) and is_list(t): return t
+                        if is_n(a) and fits(t): return t
             elif pushes == 'wanted' and node[0] == 'return' and len(node) == 3 and isinstance(node[2], tuple):
-                if is_n(node[2]) and is_list(s.ret): return s.ret
+                if is_n(node[2]) and fits(s.ret): return s.ret
                 if node[2][0] == 'several' and isinstance(s.ret, Several):
                     for x, t in zip(node[2][2], s.ret.items):
-                        if is_n(x) and is_list(t): return t
+                        if is_n(x) and fits(t): return t
         if isinstance(node, (tuple, list)):
             for x in node:
-                found = s.empty_type(n, x, pushes, env)
+                found = s.empty_type(n, x, pushes, env, maps)
                 if found: return found
                 if isinstance(x, tuple) and len(x) == 6 and x[0] == 'let':
-                    env = {**env, x[2]: x[4] or s.evident(x[5], env)}
+                    t = x[4] or s.evident(x[5], env)
+                    if t is None and x[5][0] == 'array' and x[5][2]:   # var q = [1, 2], for a later  x = q.pop()
+                        item = s.evident(x[5][2][0], env)
+                        t = item and ('list', item)
+                    env = {**env, x[2]: t}
 
     def evident(s, e, env={}):
         """The type of a pushed value when it can be told from how it is written; None otherwise."""
@@ -2767,6 +2795,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return None if isinstance(ret, Several) else ret
             if e[2] in ('str', 'upper', 'lower', 'trim', 'join', 'chr', 'replace', 'repeat', 'format_time'): return 'str'
             if e[2] in ('len', 'int'): return 'int'
+            if e[2] == 'get' and len(e[3]) == 3: return s.evident(e[3][2], env)   # the fallback has the value's type
+            if e[2] == 'pop' and len(e[3]) == 1:
+                t = s.evident(e[3][0], env)
+                return t[1] if isinstance(t, tuple) else None
             if e[2] in ('float', 'sqrt'): return 'float'
             if e[2] == 'split' or e[2] == 'list_dir' and s.builtin('list_dir'): return ('list', 'str')
 
@@ -2864,8 +2896,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 s.fill(ty, f"o_{n}", e, line)
                 s.declare(n, ty, mut, line)
                 return
-            if ty is None and e == ('array', line, []):
-                ty = s.empty_type(n, s.rest)
+            if ty is None and (e == ('array', line, []) or e == ('map', line, [])):
+                ty = s.empty_type(n, s.rest, maps=e[0] == 'map')
                 if ty is not None:
                     s.ctype(ty, line)
                     s.own(ty, f"o_{n}", "{0}", line)
@@ -3155,6 +3187,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if s.par: raise Err(line, "cannot return from inside a parallel loop")
             if st[2] is None:
                 s.want(None, s.ret, line, "return"); s.emit("return;")
+            elif s.ret == 'infer':   # the first return of an anonymous function without '->' gives its type
+                c, t = s.expr(st[2])
+                if t is None or isinstance(t, (Several, Func)) or s.owns(t): raise Err(line, "write the result type of this anonymous function, as in  fn(x: int) -> [int] { ... }")
+                s.ret = t
+                if s.counted(t): s.retain(t, c, line)
+                s.emit(f"return {c};")
             elif (isinstance(s.ret, Several) or st[2][0] == 'several') and not (isinstance(s.ret, Several) and s.owns(s.ret)):
                 e = st[2]
                 if e[0] == 'several':
@@ -3232,7 +3270,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         l, t = s.lvalue(args[0])
         if not isinstance(t, tuple): raise Err(line, f"sort_by() needs a list or array, not {tname(t)}")
         if f in s.generics: raise Err(line, f"'{f}' is generic: sort_by() needs an ordinary function")
-        params, key = s.fns[f][0], s.fns[f][1]
+        if 'lambda$' in f:
+            fn, env, ft = s.closure(f, line, Func([t[1]], 'OxKey'), {'OxKey'})
+            params, key = [('', a) for a in ft.args], ft.ret
+        else: fn, params, key = 'fn_' + f.replace('.', '$'), s.fns[f][0], s.fns[f][1]
         if len(params) != 1 or params[0][1] != t[1] or s.var_params[f]:
             raise Err(line, f"'{f}' must take one {tname(t[1])} (not 'var') to be the key in sort_by()")
         if key not in ('int', 'float', 'str'): raise Err(line, f"'{f}' must return int, float or str to be the key in sort_by()")
@@ -3240,9 +3281,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         s.n += 1; k, old, i, n = (f"{x}{s.n}" for x in ('keys', 'old', 'i', 'n'))
         item = f"{'&' if s.byref(t[1], line) else ''}{data}[{i}]"
         ck = PRIM[key]
-        fn = 'fn_' + f.replace('.', '$')
         if 'lambda$' in f:
-            fn, env = s.closure(f, line)
             if s.par and any(isinstance(ct, Func) for ct, _, _ in s.captured(f).values()): raise Err(line, "a function value cannot be used inside a parallel loop")
             item = f"{env}, {item}"
         s.emit(f"if ({count} > 1) {{")
@@ -4831,7 +4870,7 @@ def main():
         # a name ending in .c is the program's own file; headers next to the program are found with -iquote
         sources = [os.path.join(gen.folder, l) for l in linked if l.endswith('.c')]
         libs = [*(f'-l{l}' for l in linked if not l.endswith('.c')), *libs]
-        base = [*find_cc(), '-std=c11', *opt, '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
+        base = [*find_cc(), '-std=c11', *opt, '-Wno-tautological-compare', '-iquote', gen.folder, cfile, *sources, '-o', exe, *libs]
         threads = '#pragma omp parallel' in code
         # A program that calls C depends on headers, .c files and libraries that may change unseen, so it is always rebuilt.
         folder = cache_folder() if cmd == 'run' and not native and '\n/* ox extern */\n' not in code else None
@@ -4843,6 +4882,8 @@ def main():
                 sys.exit(subprocess.run([kept, *rest]).returncode)
             except OSError: pass   # removed or unusable: build it again
         r = subprocess.run(base + (['-fopenmp'] if threads else []), capture_output=threads)
+        if r.returncode and threads and not os.environ.get('OXY_CC') and base[0] == 'clang' and shutil.which('gcc'):
+            r = subprocess.run(['gcc', *base[1:], '-fopenmp'], capture_output=True)   # clang often comes without OpenMP
         if r.returncode and threads:
             kept = None   # not kept, so the warning is repeated and a fixed compiler is picked up
             print("oxy: warning: OpenMP not available, building single-threaded", file=sys.stderr)
