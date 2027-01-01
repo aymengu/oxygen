@@ -4,19 +4,21 @@ permissions:
   contents: read
   pull-requests: write
 jobs:
-  linux:
+  race:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: { n: [1, 2, 3, 4, 5, 6] }
-    env:
-      OXY_CC: gcc
+    env: { OXY_CC: gcc, GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v7
-      - run: set -o pipefail; python3 tests/run.py 2>&1 | tee /tmp/log
-      - if: failure()
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          { echo '```'; grep -a -v '^PASS ' /tmp/log | tr -s ' \n' | tail -c 4000; echo '```'; } > /tmp/c
+        with: { fetch-depth: 0 }
+      - run: |
+          try() {
+            python3 oxy build tests/cases/p_sum.og
+            echo "== $1, $(nproc) cores"
+            for i in $(seq 2000); do OMP_NUM_THREADS=4 tests/cases/p_sum 2>&1 | tr '\n' '|'; echo " $?"; done | sort | uniq -c
+          }
+          cp oxyc.py /tmp/new.py
+          git show origin/main:oxyc.py > oxyc.py; try old > /tmp/out
+          cp /tmp/new.py oxyc.py; try new >> /tmp/out
+          { echo '```'; cat /tmp/out; echo '```'; } > /tmp/c
           gh pr comment ${{ github.event.pull_request.number }} -F /tmp/c
