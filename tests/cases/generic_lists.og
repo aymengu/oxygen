@@ -1,0 +1,16 @@
+// a written list given as a type parameter is a list that can grow
+struct Box[T] { v: T }
+struct Pair[A, B] { a: A, b: B }
+
+fn main() {
+    var b = Box([1])
+    b.v.push(2)
+    var ps = [Pair("x", [1, 2]), Pair("y", [3])]
+    ps[1].b.push(4)
+    var o = Some([1, 2, 3])
+    match o { Some(xs) { print(len(xs), xs) } None {} }
+    var g = Box([[0; 2]; 2])
+    g.v[0].push(5)
+    let fixed: Box[[int; 2]] = Box([7, 8])      // a written type still decides
+    print(b, ps, g, fixed)
+}

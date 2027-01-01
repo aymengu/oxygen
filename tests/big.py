@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Shapes that large or generated programs have: long 'else if' chains, long expressions and long literals."""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 chain = "".join(f" else if x == {i} {{ return {i} }}\n" for i in range(1, 2000))
@@ -71,4 +71,14 @@ with tempfile.TemporaryDirectory() as d:
     ok = r.returncode == 101 and r.stdout == f"{total}\n" and "panic: stack overflow" in r.stderr
     print("PASS" if ok else "FAIL", "program built on several cores")
     if not ok: print(r.returncode, r.stdout[-500:], r.stderr[-500:]); failed += 1
+    # with no compiler asked for, a large program goes to gcc even when a clang is installed
+    if sys.platform.startswith("linux") and shutil.which("gcc") and (os.cpu_count() or 1) > 1:
+        with open(os.path.join(d, "clang"), "w") as f: f.write("#!/bin/sh\necho 'clang was used' >&2\nexit 1\n")
+        os.chmod(os.path.join(d, "clang"), 0o755)
+        env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "OXY_NO_CACHE": "1"}
+        env.pop("OXY_CC", None)
+        r = subprocess.run([sys.executable, os.path.join(root, "oxy"), "build", path], capture_output=True, text=True, env=env, timeout=240)
+        ok = r.returncode == 0 and "clang was used" not in r.stderr
+        print("PASS" if ok else "FAIL", "large program goes to gcc")
+        if not ok: print(r.stderr[-500:]); failed += 1
 sys.exit(1 if failed else 0)
