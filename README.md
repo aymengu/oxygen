@@ -7,9 +7,9 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last, from testing as a new user: maps and sets compare with `==`; `min_by` and `max_by` exist; a `match` on an imported enum accepts the variant names alone; and `run` on a very large program starts about twice as fast (45,000 lines: 127 s to 65 s). Programs of that size work, but an optimised build is still slow, so the score stays at 6.5.
+What changed last, from testing as a new user: `check` on large programs is much faster (45,000 generated lines: 9.7 s to 2.9 s on a one-core VM, same C output), and writing a tuple type now says to use a struct. Optimised builds of large programs are as slow as before, so the score stays at 6.5.
 
-Also seen and still missing: there are no tuple types (use a struct).
+In this round, small programs (structs, maps, closures, generics, enums, two files) behaved as documented, and an ownership-heavy one ran clean under AddressSanitizer. What a new user still runs into: no tuple types, and functions cannot be put in a list or map.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -78,6 +78,8 @@ Checked 2027-01-01 on a two-core cloud VM with gcc 13.3, on generated programs m
 | 4,500 | 0.7 s | 1.9 s | 8.7 s |
 | 15,000 | 2.3 s | 6.3 s | 21 s (31 s before) |
 | 45,000 | 7.1 s | 19 s | 65 s (127 s before) |
+
+`check` became faster after that table was measured (2027-01-01, one core, Python 3.12, best of 3, a different generated program): 4,500 lines 0.86 s to 0.77 s, 13,500 lines 2.85 s to 2.22 s, 45,000 lines 9.67 s to 2.93 s.
 
 Older measurements:
 A project of 21 files and 8,144 lines, on two cores with gcc: `check` 0.7 s, `run --quick` 3.0 s, `run` 8.1 s (2027-01-01).
