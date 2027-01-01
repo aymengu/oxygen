@@ -510,7 +510,105 @@ fn main() {
 }
 ''', '-\nab\n-\nab\n2\n3\n3\n5\n3\n8\n-\n8\n')
 
+# 'let' naming a part of a value: nothing is copied, and nothing may be freed twice or read after it moved
+PARTS = ('''
+struct Item { name: str, tags: [str] }
+struct Graph { adj: [[int]] }
+struct Box { item: Item }
+fn count(xs: [str]) -> int { return len(xs) }
+fn first_tags(items: [Item]) -> [str] {
+    let it = items[0]
+    return copy(it.tags)
+}
+fn main() {
+    var items = [Item("a", ["x"]), Item("b", ["y", "z"])]
+    let it = items[0]
+    print(it.name, it.tags, count(it.tags), it)
+    items.push(Item("c", []))          // fine: 'it' is not used again
+    var g = Graph([[1, 2], [0], [0]])
+    for v in 0..3 {
+        let next = g.adj[v]
+        for u in next { print(v, u) }
+        g.adj[v].push(v)
+    }
+    let box = Box(Item("n" + str(1), ["q" + str(2)]))
+    let inner = box.item
+    let tags = inner.tags
+    print(inner.name, tags, first_tags(items))
+    var m: {str: [str]} = {"k": ["v" + str(3)]}
+    let vals = m["k"]
+    print(vals)
+    m["j"] = []
+    let second: Item = items[1]
+    print(second.tags.map(fn(t) { return t + second.name }))
+    for i in 0..len(items) { let x = items[i]; print(x.name) }
+    more()
+}
+struct Bag { items: [Item] }
+enum Tree { Leaf(int), Node([Tree]) }
+fn grow(var bag: Bag, i: int) {
+    let it = bag.items[i]
+    let name = it.name + "+"
+    let tag = "" + name
+    bag.items.push(Item(name, [tag]))
+    for k in 0..20 { let last = bag.items[len(bag.items) - 1]
+        let n = last.name
+        bag.items.push(Item(n + str(k), ["t" + str(k)])) }
+}
+fn find(bag: Bag) -> int {
+    for i in 0..len(bag.items) {
+        let it = bag.items[i]
+        if len(it.tags) > 0 { return len(it.name) }
+    }
+    return -1
+}
+fn more() {
+    var bag = Bag([Item("a" + str(1), ["x" + str(2)])])
+    grow(bag, 0)
+    print(find(bag), len(bag.items))
+    var t = Node([Node([Leaf(1)]), Leaf(2)])
+    match t {
+        Node(kids) { let first = kids[0]
+            print(first) }
+        Leaf(v) { print(v) }
+    }
+    t = Leaf(3)
+    var m: {str: [Item]} = {}
+    m["a"] = [Item("q" + str(1), ["z" + str(2)])]
+    for k, v in m { let head = v[0]
+        let tg = head.tags
+        print(k, head.name, tg) }
+    let group = m["a"]
+    for x in group { print(x.name, f"{x.tags}") }
+    m["b"] = []
+    var total = 0
+    parallel for i in 0..200 sum total { let x = bag.items[i % len(bag.items)]
+        total += len(x.name) }
+    print(total)
+    var sets = [{1, 2}]
+    let s = sets[0]
+    print(s, 1 in s)
+    sets = []
+    var deep = [[[str(1) + "a"]]]
+    let a = deep[0]
+    let b = a[0]
+    print(b, a)
+
+}
+''', 'a ["x"] 1 Item("a", ["x"])\n0 1\n0 2\n1 0\n2 0\nn1 ["q2"] ["x"]\n["v3"]\n["yb", "zb"]\na\nb\nc\n2 22\nNode([Leaf(1)])\na q1 ["z2"]\nq1 ["z2"]\n2975\n{1, 2} true\n["1a"] [["1a"]]\n')
+
 BAD = [  # source, expected message, exit code
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n xs.push(I([]))\n print(it) }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n xs = []\n print(it) }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n xs[0].tags.push("b")\n print(it) }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n print(it, xs.pop()) }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n ch(xs[0].tags)\n print(it) }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n let t = it.tags\n xs.clear()\n print(t) }', "while 't' still names", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n for i in 0..2 { print(it)\n xs.push(I([])) } }', "cannot change while", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n it.tags.push("b") }', "only reads a part", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n ch(it.tags) }', "only reads a part", 1),
+    ('struct I { tags: [str] }\nfn ch(var t: [str]) {}\nfn main() { var xs = [I(["a"])]\n let it = xs[0]\n xs.push(it) }', "cannot be copied", 1),
+    ('fn f(x: [[int]]) -> [int] { let a = x[0]\n return a }\nfn main() {}', 'return copy(a)', 1),
     ('fn main() { var m: {int: int} = {}\nfor k in m { set(m, k, 1) } }', "cannot change while 'for'", 1),
     ('fn main() { var m: {int: int} = {}\nfor k in m { del(m, k) } }', "cannot change while 'for'", 1),
     ('fn main() { let m: {int: int} = {}\ndel(m, 1) }', "cannot change", 1),
@@ -585,7 +683,7 @@ BAD = [  # source, expected message, exit code
     ('struct Bag { items: [int] }\nstruct H { e: E\n  n: int }\nenum E { Nums([int]), Packed(Bag), Words(str, [str]), Nothing }\nfn grow(var e: E) -> int { e = Nothing\n  return 0 }\nfn touch(var h: H) {}\nfn f() -> [int] { var e = Nums([1])\n match e { Nums(v) { return v } Packed(b) {} Words(s, w) {} Nothing {} }\n return [] }\nfn main() {  }', 'matched value', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var a = Nums([1])\n var x: [E] = []\n push(x, a) }', 'cannot be copied', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var a = Nums([1])\n var x: [E] = [a] }', 'cannot be copied', 1),
-    ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n let a = x[0] }', 'cannot be copied', 1),
+    ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n var a = x[0] }', "'var' cannot name a part", 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn main() { var x: [E] = [Nothing]\n push(x, x[0]) }', 'cannot be copied', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn f(e: E) -> E { return e }\nfn main() { }', 'cannot return parameter', 1),
     ('struct H { e: E }\nenum E { Nums([int]), Words([str]), Nothing }\nfn f(x: [E]) -> E { return x[0] }\nfn main() { }', 'cannot be copied', 1),
@@ -608,13 +706,13 @@ BAD = [  # source, expected message, exit code
     ('struct S { a: [int] }\nfn main() { let a = S([1])\n let b = a }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var a = S([1])\n var b = S([])\n a = b }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var x: [int] = []\n let a = S(x) }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { let a = S([1])\n let x = a.a }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { let a = S([1])\n var x = a.a }', "'var' cannot name a part", 1),
     ('struct S { a: [int] }\nfn f(s: S) -> [int] { return s.a }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn f(s: S) -> S { return s }\nfn main() { }', 'cannot return parameter', 1),
     ('struct S { a: [int] }\nstruct T { s: S }\nfn f() -> S { let t = T(S([]))\n return t.s }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = []\n push(x, s) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn main() { var s = S([])\n var x: [S] = [s] }', 'cannot be copied', 1),
-    ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n let y = x[0] }', 'cannot be copied', 1),
+    ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n var y = x[0] }', "'var' cannot name a part", 1),
     ('struct S { a: [int] }\nfn main() { var x: [S] = [S([])]\n push(x, x[0]) }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn f(x: [S]) -> S { return x[0] }\nfn main() { }', 'cannot be copied', 1),
     ('struct S { a: [int] }\nfn g(var x: [S]) -> int { pop(x)\n return 0 }\nfn main() { var x: [S] = [S([1])]\n print(x[0].a[g(x)]) }', 'while one of its elements', 1),
@@ -712,6 +810,9 @@ with tempfile.TemporaryDirectory() as d:
     for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
         r = run(MOVES[0], d, extra)
         if (r.returncode, r.stdout) != (0, MOVES[1]): failed += 1; print("FAIL moves", r.returncode, r.stdout, r.stderr[:1500])
+    for extra in ({}, {"OXY_HEAP_STRINGS": "1"}):
+        r = run(PARTS[0], d, extra)
+        if (r.returncode, r.stdout) != (0, PARTS[1]): failed += 1; print("FAIL parts", r.returncode, r.stdout, r.stderr[:1500])
     data = os.path.join(d, "data.txt")
     open(data, "w").write("x" * 5000)
     src = '''fn main() {
@@ -754,5 +855,5 @@ with tempfile.TemporaryDirectory() as d:
     for src, message, code in BAD:
         r = run(src, d)
         if r.returncode != code or message not in re.sub(r'(\.og:\d+):\d+:', r'\1:', r.stderr): failed += 1; print("FAIL", message, r.returncode, r.stderr[:500])
-print(f"{len(BAD) + 23 - failed} of {len(BAD) + 23} language tests passed")
+print(f"{len(BAD) + 25 - failed} of {len(BAD) + 25} language tests passed")
 sys.exit(bool(failed))

@@ -973,6 +973,8 @@ class Gen:
         s.protos, s.bodies, s.closures, s.thunks, s.frame = [], [], {}, {}, 0
         s.unpacking = None   # the one expression that may give several values
         s.items = {}   # 'for' item -> the list it comes from, for error messages
+        s.borrows = {}   # a 'let' naming part of a value -> the variable it is part of, which cannot change while the name is used
+        s.parts = {}   # the same for every such name still in scope, for error messages
         s.giving = None   # [C variable, type] of the 'match' value being built
         s.reading = {}   # variables a 'for' or 'match' is borrowing from (name -> which): they cannot change
 
@@ -1233,6 +1235,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
         if any(c.startswith(n + '.') for c in (*s.consts, *s.variants)): raise Err(line, f"'{n}' is the name of an imported file")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
+        s.parts.pop(n, None)
         s.scopes[-1][n] = (t, mut, f'(*o_{n})' if ref else 'o_' + n)
     def want(s, got, exp, line, what):
         if got != exp:
@@ -1849,10 +1852,11 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             new = f"{n}$${len(s.closures) + 1}"
             s.fns[new], s.var_params[new] = (params, ret, body, at), set()
             cname = 'fn_' + new.replace('.', '$')
-            saved = s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame
+            saved = s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame, s.borrows, s.parts
             s.outer = (s.scopes, s.caps, s.outer)
             s.out, s.scopes, s.caps, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading = [], [{}], {}, ret, 0, None, None, {}, {}
             s.frame = len(s.closures) + 1
+            s.borrows, s.parts = {}, {}
             line_was, s.at = s.at, at
             s.closures[key] = None
             try:
@@ -1868,7 +1872,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                     s.emit('ox_die("unreachable", 0);')
                 code, caps = s.out, s.caps
             finally:
-                s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame = saved
+                s.out, s.scopes, s.caps, s.outer, s.ret, s.loops, s.par, s.unpacking, s.items, s.reading, s.frame, s.borrows, s.parts = saved
                 s.at = line_was
             proto = s.prototype(new)
             proto = proto.replace('(void)', '(const void *o_vp)') if not params else proto.replace('(', '(const void *o_vp, ', 1)
@@ -2622,6 +2626,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             lock = s.reading.get(e[2])
             if lock == 'keys' and not inside: raise Err(line, f"'{e[2]}' cannot change while 'for' is reading " + ("it" if is_set(t) else f"its keys; only a value can, as in {e[2]}[key]"))
             if lock and lock != 'keys': raise Err(line, f"'{e[2]}' cannot change while '{lock}' is reading it")
+            holder = next((n for n, root in s.borrows.items() if root == e[2]), None)
+            if holder: raise Err(line, f"'{e[2]}' cannot change while '{holder}' still names a part of it: use '{holder}' before this line, or take a copy()")
+            if not mut and e[2] in s.parts: raise Err(line, f"'{e[2]}' only reads a part of '{s.parts[e[2]]}': change '{s.parts[e[2]]}' itself, or work on a copy()")
             if not mut and '.' in e[2]: raise Err(line, f"'{e[2]}' is a constant and cannot change")
             if not mut and e[2] in s.caps: raise Err(line, f"'{e[2]}' is read-only inside an anonymous function: return a value instead")
             if not mut and e[2] in s.items: raise Err(line, f"'{e[2]}' cannot change: a 'for' item is read-only; loop over positions and change {s.items[e[2]]}[i]")
@@ -2701,10 +2708,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
 
     def block(s, body):
         s.scopes.append({})
+        outer = dict(s.borrows)
         for i, st in enumerate(body):
             s.rest = body[i+1:]   # where a variable declared here is used
             s.stmt(st)
+            # a name for part of a value is done with after the last statement that uses it
+            for n in [n for n in s.borrows if n not in outer and not mentions(body[i+1:], n)]: del s.borrows[n]
         s.scopes.pop()
+        s.borrows = outer
 
     def needs_list(s, n, node):
         """Whether the code in node uses n in a way only a list allows, so that  var n = [1, 2]  should make a list."""
@@ -2870,6 +2881,24 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             out.append(text)
         return '\n'.join(out)
 
+    def name_part(s, n, mut, ty, e, line):
+        """let item = items[0]  or  let tags = user.tags, where that holds a list or map: nothing is copied.
+        The name reads the part where it is, and the variable it belongs to cannot change while the name is used."""
+        root = e
+        while root[0] in ('field', 'index'): root = root[2]
+        if root is e or root[0] != 'var': return False
+        t = s.type_of(e)
+        if t is None or not s.owns(t): return False
+        if mut: raise Err(line, f"'var' cannot name a part of '{root[2]}', which would be a copy: use let to read it, or var {n} = copy(...)")
+        if ty is not None: s.want(t, ty, line, f"'{n}'")
+        c, t = s.expr(e, look=True)
+        s.n += 1; part = f"t{s.n}"
+        s.emit(f"__attribute__((unused)) {s.ctype(t, line)} {part} = {c};")   # owns nothing, so nothing frees it
+        s.declare(n, t, False, line, True)   # reached through a pointer, like a name bound by 'match'
+        s.emit(f"__attribute__((unused)) {s.ctype(t, line)} *o_{n} = &{part};")
+        s.borrows[n] = s.parts[n] = s.parts.get(root[2], root[2])
+        return True
+
     def named_function(s, e):
         """For  let op = double : the value of your own function's name, or e unchanged when it is something else."""
         if e[0] != 'var' or e[2].startswith('lambda$') or s.local(e[2], e[1]) or s.prefix + e[2] not in s.fns or e[2] in s.consts or e[2] in s.variants: return e
@@ -2881,6 +2910,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             _, _, n, mut, ty, e = st
             if ty is None: e = s.named_function(e)
             if ty is not None: s.ctype(ty, line)
+            if s.name_part(n, mut, ty, e, line): return
             if is_map(ty) and e[0] not in ('call', 'try'):
                 if e[0] != 'map': raise Err(line, "start a map with {}; maps cannot be copied")
                 s.own(ty, f"o_{n}", "{0}", line)
@@ -3237,7 +3267,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             elif s.owns(s.ret):
                 def local(n):   # a variable of this function, not a parameter or a borrowed item
                     found = next((sc[n] for sc in s.scopes if n in sc), None)
-                    return bool(found) and s.owns(found[0]) and found[2].startswith('o_') and n not in s.reading
+                    return bool(found) and s.owns(found[0]) and found[2].startswith('o_') and n not in s.reading and n not in s.borrows.values()
                 e = st[2]
                 if e[0] == 'several':
                     if len(e[2]) != len(s.ret.items): raise Err(line, f"this function returns {len(s.ret.items)} values, not {len(e[2])}")
@@ -3258,6 +3288,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 else:
                     r, t = s.expr(e, s.ret); s.want(t, s.ret, line, "return")
                     if e[0] not in ('var', 'call', 'try', 'slice', 'bin'): s.no_copy(t, line)
+                    if e[0] == 'var' and e[2] in s.parts: raise Err(line, f"cannot return '{e[2]}', which is part of '{s.parts[e[2]]}': return copy({e[2]})")
                     if e[0] == 'var' and r.startswith('(*'): raise Err(line, f"cannot return parameter or matched value '{e[2]}', which the caller still owns: return copy({e[2]})")
                 s.emit(f"return {s.take(s.ret, r, line)};")
             else:
@@ -3429,7 +3460,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             params, ret, body, line = everything[0][n]
             s.ret, s.scopes = ret, [{}]
             s.outer, s.caps, s.frame = None, {}, -at   # a new frame for each function
-            s.loops, s.par, s.unpacking, s.items, s.reading = 0, None, None, {}, {}   # an error may have left these set
+            s.loops, s.par, s.unpacking, s.items, s.reading, s.borrows, s.parts = 0, None, None, {}, {}, {}, {}   # an error may have left these set
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
             if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), Enums({k: v for k, v in s.enums.items() if '.' in k or k in std}, s.enum_templates), {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
