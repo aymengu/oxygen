@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.8 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), and common habits such as `7 // 2` or a missing `->` now get a clear error. The score is unchanged: these remove small traps, not the blockers. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.9 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), and common habits such as `7 // 2` or a missing `->` now get a clear error. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -13,7 +13,7 @@ Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahea
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
 | Clear compile errors, VS Code highlighting | No language server; debugging is basic (gdb, C-style names) |
-| Test cases, sanitizer tests and a compiler fuzzer | GitHub Actions jobs do not start ([#60](https://github.com/aymengu/oxygen/issues/60)), so tests run only by hand |
+| Test cases, sanitizer tests and a compiler fuzzer | Automatic tests cover Linux only |
 | | Window UI is Windows only; the language can still change |
 
 Oxygen is not yet better than C, C++, Rust or Python overall. It aims to be simpler than Rust and safer than C for small programs.
@@ -607,7 +607,7 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 60% (42/70)**
+**Overall: 61% (43/70)**
 
 | Area | Done |
 |---|---|
@@ -616,7 +616,7 @@ What is left before Oxygen is a stable language that other coders can rely on.
 | Standard library | 66% (10/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
-| Platforms and release | 20% (2/10) |
+| Platforms and release | 30% (3/10) |
 <!-- /progress -->
 
 The percentage counts ticked tasks. It is not a measure of effort, and the open tasks are mostly much bigger than the finished ones, so it looks closer to done than it is.
@@ -693,11 +693,11 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] `parallel for` on several cores with zig ([#39](../../issues/39))
 - [ ] Fast compiling of large programs, measured (reuse of unchanged files)
 
-### Platforms and release · 20% (2/10)
+### Platforms and release · 30% (3/10)
 - [x] Builds and passes tests on Linux
 - [ ] Tests pass on Windows
 - [ ] Tests pass on macOS
-- [ ] Automatic tests running on every change ([#60](../../issues/60))
+- [x] Automatic tests running on every change ([#60](../../issues/60))
 - [ ] Window UI beyond Windows
 - [x] A license, so others are allowed to use it
 - [ ] Install without cloning the repository or setting up Python
