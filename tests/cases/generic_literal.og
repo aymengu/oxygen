@@ -1,0 +1,6 @@
+fn holds[T](xs: [T], x: T) -> bool { return x in xs }
+
+fn main() {
+    let rows = [[0, 0], [1, 1]]
+    print(holds(rows, [0, 0]), holds(rows, [2, 2]), rows.count([1, 1]), holds([[2]], [2]))
+}

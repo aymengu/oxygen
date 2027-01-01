@@ -1765,7 +1765,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if isinstance(pt, Func): continue
             want = None if type_names(pt) & (set(names) - set(bound)) else substitute(pt, bound)
             if i in changes: t = s.place_type(a)
-            elif is_list(pt) and a[0] in ('array', 'repeat'):
+            elif (is_list(pt) or want is not None and is_list(want)) and a[0] in ('array', 'repeat'):
                 if not want and a[0] == 'array' and not a[2]: raise Err(line, "an empty list needs a type, like  var xs: [int] = []")
                 t = want or s.list_of(a)
                 new[i] = ('done', line, s.new_list(t, a, line), t)
