@@ -92,4 +92,16 @@ with tempfile.TemporaryDirectory() as d:
     ok = (r.returncode, r.stdout) == (0, '["a", "--native"]\n')
     print("PASS" if ok else "FAIL", "option before the file")
     if not ok: print(r.stdout + r.stderr); failed += 1
+check("a misspelled field", "check", "struct P { health: int }\nfn main() { print(P(1).helth) }\n", 1, "did you mean 'health'?")
+check("a misspelled variant", "check", "enum E { Fast, Slow }\nfn main() { let e = Fats }\n", 1, "did you mean 'Fast'?")
+# --trace prints the calls that led to a panic; without it there is no such list
+TRACE = "fn get(i: int) -> int { return [1][i] }\nfn use(i: int) -> int {\n    return get(i)\n}\nfn main() { print(use(5)) }\n"
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "t.og")
+    with open(path, "w") as f: f.write(TRACE)
+    for flags, want in ((["--trace"], "  in get (line 1)\n  called from use (line 3)\n  called from main (line 5)\n"), ([], "")):
+        r = subprocess.run([sys.executable, os.path.join(root, "oxy"), "run", path, *flags], capture_output=True, text=True, env=env)
+        ok = r.returncode == 101 and r.stderr == "panic: index out of bounds: index 5, length 1 (line 1)\n" + want
+        print("PASS" if ok else "FAIL", "panic", *flags)
+        if not ok: print(r.stdout + r.stderr); failed += 1
 sys.exit(1 if failed else 0)
