@@ -1,3 +1,0 @@
-struct Box { xs: [int] }
-fn get(b: Box, i: int) -> int { return b.xs[i] }
-fn first_big[T](xs: [T], i: int) -> T { return xs[i] }

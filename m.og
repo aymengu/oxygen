@@ -1,6 +1,0 @@
-fn f(x: int) -> int { return 10 / x }
-fn g[T](x: T, d: int) -> int { return f(d) }
-fn main() {
- var out = [1, 0].map(fn(d: int) -> int { return g("a", d) })
- print(out)
-}
