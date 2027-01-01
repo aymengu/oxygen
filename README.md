@@ -7,20 +7,21 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: writing a two-file task tracker that saves JSON, `grid.push(row)` and `json.JList(items)` were rejected even though the variable was never used again. Such a variable now moves in without `copy()`. The tracker also showed that `filter` cannot be used on items that hold a list, so a loop is needed there. Earlier the same day: `panic` and an `input` prompt were added, imported types take method calls, and variants can hold enums. The score is unchanged at 6.5.
+What changed last: testing as a new user, with 2 million records and a generated project of 60 files and 22,000 lines. `for var x in xs` now changes items where they are, one `match` arm can name several variants, and `match x { 1 | 2 }`, which silently meant bit-or (3), is now an error. `sort_by` with int or float keys went from about 300 ms to 120 ms on 2 million items (Python: 180 ms). `oxy run --quick file.og` works with the option first. Earlier the same day: a variable that is not used again moves in without `copy()`. The large project took 1.7 s to `check` and 7.6 s to build optimised on two cores. The score is unchanged at 6.5: the blockers below are what hold it back.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
 - No one outside the project has tried the language yet.
 - Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
 - No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
-- Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits.
+- Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits ([plan](../../issues/209)).
+- A panic names the failing line, not the calls that led there ([plan](../../issues/210)). `--debug` and gdb show them on Linux.
 - A map cannot hold maps, and a variant cannot hold a map: put the inner map in a struct.
 - The [language server](#editors) is basic: no rename. It was tried in Neovim 0.9.5; the VS Code extension only against a stand-in for the editor.
 
 See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
-Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Still awkward: a loop cannot change the items it walks (use an index), one `match` arm cannot name two variants, and window programs are Windows only. The score is unchanged.
+Writing a 400-line game ([examples/neon_rush.og](examples/neon_rush.og)) found gaps that are now fixed: character literals, `%` on floats, `clamp`, checked field names in constructors, `triangle` and default field values. Loops that change items and `match` arms with several variants have been added since; window programs are still Windows only.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc on a two-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level, or within 3 ms, on `primes`, `loop`, `calls`, `arrays` and `lists`, and clearly behind on `structs` (14 ms against 8 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than C++, but slower than C. [Large programs](#large-programs) build slowly.
 
