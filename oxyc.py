@@ -4036,7 +4036,7 @@ fn items(v: Json) -> [Json] {
 }
 '''}
 
-def load(path, files):
+def load(path, files, unsaved={}):
     """Parses the program at path and every file it imports, each once. files collects (path, source) by file number."""
     fns, var_params, exports, views, types, enums, generics, templates, handles = {}, {}, {}, {}, {}, {}, {}, {}, {}
     enum_templates = {}
@@ -4053,6 +4053,7 @@ def load(path, files):
             other = os.path.join(packages, name, name + '.og')
             if os.path.isfile(other): return other
     def parse(file, module, loading, src=None, near=folder):
+        if src is None: src = unsaved.get(os.path.realpath(file))   # text an editor has not saved yet
         if src is None:
             with open(file, encoding='utf-8-sig') as f:
                 try: src = f.read()
@@ -4939,15 +4940,23 @@ def keep(exe, kept):
         for path in old[:-CACHE_SIZE]: os.remove(path)
     except OSError: pass
 
+def plain_message(msg):
+    """An error message without the compiler's internal names."""
+    msg = re.sub(r'\bOx([TU])\b|\box_(?=xs\b|f\b)|\$\.', lambda m: m[1] or '', msg)
+    return re.sub(r"'(?:\w+\.)?lambda\$[\d_]+'", 'this anonymous function', re.sub(r'\$\$\d+', '', msg))   # the numbers of generic copies
+
 def main():
     a = sys.argv[1:]
+    if a[:1] in (['lsp'], ['lsp-check']):
+        import oxylsp
+        return oxylsp.serve() if a[0] == 'lsp' else oxylsp.check_stdin()
     if a[:1] == ['fmt']:
         paths = [x for x in a[1:] if x != '--check']
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
         sys.exit(fmt(paths, '--check' in a))
     if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...\n       oxy add|install|update|remove   (packages)")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...\n       oxy add|install|update|remove   (packages)\n       oxy lsp   (language server for editors)")
     cmd, path = a[0], a[1]
     rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
     while rest:
@@ -4984,8 +4993,7 @@ def main():
                 # no caret under the first thing on a line: that would say no more than the line number
                 at = col - 1 - (len(lines[line - 1]) - len(lines[line - 1].lstrip()))
                 if col and at > 0: shown += "\n    " + ''.join(ch if ch == '\t' else ' ' for ch in text[:at]).ljust(at) + "^"
-            msg = re.sub(r'\bOx([TU])\b|\box_(?=xs\b|f\b)|\$\.', lambda m: m[1] or '', x.msg)
-            msg = re.sub(r"'(?:\w+\.)?lambda\$[\d_]+'", 'this anonymous function', re.sub(r'\$\$\d+', '', msg))   # the numbers of generic copies
+            msg = plain_message(x.msg)
             print(f"{where}: error: {msg}{shown}", file=sys.stderr)
         if len(found) > 1: print(f"{len(found)} errors" + (" (stopped there)" if len(found) >= MAX_ERRORS else ""), file=sys.stderr)
         sys.exit(1)
