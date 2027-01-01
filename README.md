@@ -3,7 +3,7 @@
 Oxygen compiles to a native executable through C. There is no VM.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.8 out of 10 for general use by other coders. Updated 2027-01-01: programs can now read and write JSON with `import "json"`, reading text from variables and fields got much faster, and there is now a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.8 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), and common habits such as `7 // 2` or a missing `->` now get a clear error. The score is unchanged: these remove small traps, not the blockers. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, functions cannot be kept in structs or lists, and automatic tests do not run ([#60](https://github.com/aymengu/oxygen/issues/60)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -452,6 +452,10 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 `chr(n)` is the opposite of `s[i]`: a one-byte str from a number 0 to 255, so `chr(s[0] + 1)` turns "a" into "b". Any other number panics.
 
 `starts_with(s, part)` and `ends_with(s, part)` test either end of a str. `lower(s)` and `upper(s)` return a new str with the letters A to Z changed; other characters, including accented ones, stay as they are.
+
+`lines(text)` returns the lines of a str as a `[str]`, without the `\n` or `\r\n` endings; a final line ending does not add an empty line. `count(text, part)` (or `text.count(part)`) counts how often `part` appears without overlapping, and panics if `part` is empty. Ints divide with `/`: `//` always starts a comment.
+
+    for line in read_file("data.txt").lines() { print(line.count(",")) }
 
 `split(line, " ")` returns the parts of a string as a `[str]`. Empty parts are kept, so two spaces in a row give a "" between them. The separator can be longer than one byte but not empty.
 

@@ -45,7 +45,7 @@ def lex(src, start=1, at=None):
         if not m:
             c = src[pos]
             hint = {'!': "write 'not', not '!'",
-                    "'": 'strings use double quotes', '#': 'comments start with //',
+                    "'": 'strings use double quotes', '#': 'comments start with //', '?': "there is no '?': write  if x > 0 { 1 } else { 2 }",
                     '"': 'the string is not closed, or has an escape other than \\n \\t \\r \\" \\\\'}.get(c)
             if c == '!' and out and out[-1][1] in ('println', 'print', 'format', 'vec', 'panic', 'assert'):
                 hint = 'there are no macros, so no \'!\': use print(...), f"...", [a, b] or assert(cond, message)'
@@ -55,7 +55,14 @@ def lex(src, start=1, at=None):
             newline(); line += 1; pos = m.end()
             continue
         where, pos = here(), m.end()
-        if k == 'ws': continue
+        if k == 'ws':
+            if '//' in v and depth and depth[-1] in ('(', '[') and out and (out[-1][0] in ('name', 'int') or out[-1][1] in (')', ']')):
+                rest = v.split('//', 1)[1]
+                after = re.sub(r'(?:\s|//[^\n]*|/\*.*?\*/)+', ' ', src[pos:pos + 500], flags=re.S).lstrip()
+                if (rest.count(')') + rest.count(']') > rest.count('(') + rest.count('[')
+                        and not re.match(r'[)\],.+\-*/%<>=!&|^]|and\b|or\b|not\b|in\b', after)):
+                    raise Err(where, "'//' starts a comment, so the closing bracket after it is ignored; to divide ints write  a / b")
+            continue
         if k == 'name' and v in KEYWORDS: k = 'kw'
         if v == ';': k = 'nl'
         if v in ('&&', '||'): raise Err(where, f"there is no '{v}': write '{'and' if v == '&&' else 'or'}', not '{v}'")
@@ -208,6 +215,7 @@ class Parser:
             if v == ':' and s.peek() in (',', ')'): hint = ': give it a type, as in  a: int'
             if s.peek() == '?': hint = ": there is no '?'; write  if x > 0 { 1 } else { 2 }"
             if s.peek() == 'as' and v != 'as': hint = ": there is no 'as': write float(x) or int(x)"
+            if v == '{' and s.t[s.i-1][1] == ')' and s.kind() == 'name': hint = ": write '->' before the return type"
             raise Err(s.line(), f"expected '{v}', found {s.peek()!r}" + hint)
     def name(s):
         if s.kind() != 'name':
@@ -779,6 +787,7 @@ def mentions(e, name):
 # function and method names from other languages
 CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(['length', 'size'], 'len'), **dict.fromkeys(['to_string', 'toString'], 'str'),
               **dict.fromkeys(['to_upper', 'toUpperCase'], 'upper'), **dict.fromkeys(['to_lower', 'toLowerCase'], 'lower'), 'strip': 'trim',
+              **dict.fromkeys(['index', 'index_of', 'indexOf'], 'find'), 'splitlines': 'lines',
               **dict.fromkeys(['includes', 'has_key', 'contains_key'], 'contains or has'), 'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print'}
 
 def did_you_mean(name, known):
@@ -1854,7 +1863,9 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         _, line, name, args = e
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
-        if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants: name = '$.' + name
+        if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
+            if name == 'count' and len(args) == 2 and s.counts_text(args[0], args[1], line): name = 'count_str'
+            name = '$.' + name
         if name in s.generics and name in s.fns: name, args = s.instance(name, args, line)
         if name in s.templates: name, args = s.construct(name, args, line, want)
         if name == 'is_null' and name not in s.fns:
@@ -2273,6 +2284,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             first = 'A' if name == 'lower' else 'a'
             return s.temp('str', f"ox_case({c}, '{first}', {line})", line, True), 'str'
         if name == 'last': raise Err(line, "unknown function 'last': write xs[len(xs) - 1]")
+        if name == 'first': raise Err(line, "unknown function 'first': write xs[0]")
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*(n for n in s.fns if '$' not in n), *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS | set(HELPERS))]))
@@ -2387,6 +2399,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if v is None: v = ('bool', line, 'true')
             key, kt = s.value(k, [v]); s.want(kt, mt.key, line, 'key in the map')
             s.map_set(mt, m, key, v, line, 'value in the map')
+
+    def counts_text(s, text, e, line):
+        """Whether count()'s second value is a str to look for, not a function that tests items."""
+        if e[0] == 'var':
+            local = s.local(e[2], line)
+            if e[2] in s.fns or local and isinstance(local[0], Func): return False
+        return s.peek_type(e) == 'str' and text[0] not in ('array', 'repeat', 'map') and s.peek_type(text) == 'str'
 
     def peek_type(s, e):
         """The type a map literal's first key or value has, without keeping any code for it."""
@@ -3271,10 +3290,39 @@ HELPERS = {
     reverse(ox_out)
     return ox_out
 }''',
+    'lines': '''fn lines(ox_s: str) -> [str] {
+    var ox_out: [str] = []
+    var ox_start = 0
+    let ox_len = len(ox_s)
+    for ox_i in 0..ox_len {
+        if ox_s[ox_i] != 10 { continue }
+        let ox_end = if ox_i > ox_start and ox_s[ox_i - 1] == 13 { ox_i - 1 } else { ox_i }
+        ox_out.push(ox_s[ox_start..ox_end])
+        ox_start = ox_i + 1
+    }
+    if ox_start < ox_len { ox_out.push(ox_s[ox_start..ox_len]) }
+    return ox_out
+}''',
     'repeat': '''fn repeat(ox_s: str, ox_n: int) -> str {
     var ox_out = ""
     for ox_i in 0..ox_n { ox_out += ox_s }
     return ox_out
+}''',
+}
+
+# Helpers a program cannot call by name: a built-in picks one by the type of its value.
+INNER_HELPERS = {
+    'count_str': '''fn count_str(ox_s: str, ox_part: str) -> int {
+    assert(len(ox_part) > 0, "count() needs text to look for")
+    var ox_n = 0
+    var ox_at = 0
+    while true {
+        let ox_i = find(ox_s[ox_at..len(ox_s)], ox_part)
+        if ox_i < 0 { break }
+        ox_n += 1
+        ox_at += ox_i + len(ox_part)
+    }
+    return ox_n
 }''',
 }
 
@@ -3712,8 +3760,8 @@ def load(path, files):
         return public, variants
     structs, parser = parse(path, None, {main_name})
     used = {c for _, _, body, _ in fns.values() for c in called(body)}
-    for name, source in HELPERS.items():
-        if name not in used: continue
+    for name, source in {**HELPERS, **INNER_HELPERS}.items():
+        if name not in used and not (name == 'count_str' and 'count' in used): continue
         files.append(('<built-in>', source))
         helper = Parser(lex(source, (len(files) - 1) * SPAN + 1))
         _, found = helper.program()
