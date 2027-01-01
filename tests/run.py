@@ -19,6 +19,7 @@ for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.
     failed += not ok
 failed += subprocess.run([sys.executable, "tests/editor.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/readme.py"]).returncode != 0
+failed += subprocess.run([sys.executable, "tests/docs.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/tool.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/debug.py"]).returncode != 0
 failed += subprocess.run([sys.executable, "tests/cache.py"]).returncode != 0
