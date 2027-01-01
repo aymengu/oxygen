@@ -1528,6 +1528,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 return r, 'bool'
             if op in ('==', '!=') and is_list(ta) and e[4][0] in ('array', 'repeat'):
                 b, tb = s.new_list(ta, e[4], line), ta   # xs == []
+            elif op in ('==', '!=') and is_map(ta) and e[4][0] == 'map':
+                b, tb = s.new_map(ta, e[4], line), ta   # m == {}
             else: b, tb = s.expr(e[4], 'float' if ta == 'float' else ta if s.builds(e[4]) else None)   # x == None
             if tb == 'float' and ta == 'int' and int_literal(e[3]): a, ta = s.expr(e[3], 'float')
             if ta == 'bool' and tb != 'bool' and PREC[op] == 4 and e[3][0] == 'bin' and PREC[e[3][2]] == 4:
@@ -1855,6 +1857,15 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.emit(f"if ({same} && !{name}(&{a}, &{b})) {same} = false;")
         elif t in ('int', 'float', 'bool'): s.emit(f"if ({a} != {b}) {same} = false;")
         elif t == 'str': s.emit(f"if (!ox_str_eq({a}, {b})) {same} = false;")
+        elif is_map(t):   # the same keys with equal values, in any order
+            cl = s.ctype(t, line)
+            s.n += 1; i, at = f"i{s.n}", f"at{s.n}"
+            s.emit(f"if ({a}.len != {b}.len) {same} = false;")
+            s.emit(f"for (int64_t {i} = 0; {same} && {i} < {a}.used; {i}++) {{")
+            s.emit(f"if ({a}.dead[{i}]) continue;")
+            s.emit(f"int64_t {at} = ox_find_{cl}(&{b}, {a}.keys[{i}]);")
+            s.emit(f"if ({at} < 0) {{ {same} = false; break; }}")
+            s.equal(t.val, f"{a}.vals[{i}]", f"{b}.vals[{at}]", same, line); s.emit("}")
         elif isinstance(t, tuple):
             s.n += 1; i = f"i{s.n}"
             if is_list(t): s.emit(f"if ({a}.len != {b}.len) {same} = false;")
@@ -2085,6 +2096,12 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             if n not in bound: raise Err(line, f"cannot tell what type {n} is in this call of '{name}'")
         if name == '$.filter' and 'OxT' in bound and s.owns(bound['OxT']):
             raise Err(line, "filter() copies the items it keeps, so it cannot take items that hold lists or maps: loop and push copy(x)")
+        if name in ('$.min_by', '$.max_by'):
+            if bound['OxK'] not in ('int', 'float', 'str'): raise Err(line, f"{name[2:]}() needs a function that returns int, float or str, not {tname(bound['OxK'])}")
+            s.emit(f'if ({new[0][2]}.len == 0) ox_die("{name[2:]}() of an empty list", {line});')   # names the caller's line
+            if not s.owns(bound['OxT']):   # a plain item is returned as it is: copy() is only for values holding lists or maps
+                last = body[-1]
+                body = [*body[:-1], (*last[:2], last[2][3][0])]
         key = (name, *(bound[n] for n in names))
         if key not in s.made:
             if len(s.made) >= 200 or any(len(tname(bound[n])) > 80 for n in names): raise Err(line, f"'{name}' needs too many copies: does it call itself with an ever larger type?")
@@ -3913,6 +3930,32 @@ HELPERS = {
     var ox_n = 0
     for ox_x in ox_xs { if ox_f(ox_x) { ox_n += 1 } }
     return ox_n
+}''',
+    'min_by': '''fn min_by[OxT, OxK](ox_xs: [OxT], ox_f: fn(OxT) -> OxK) -> OxT {
+    assert(len(ox_xs) > 0, "min_by() of an empty list")
+    var ox_best = 0
+    var ox_key = ox_f(ox_xs[0])
+    for ox_i in 1..len(ox_xs) {
+        let ox_k = ox_f(ox_xs[ox_i])
+        if ox_k < ox_key {
+            ox_key = ox_k
+            ox_best = ox_i
+        }
+    }
+    return copy(ox_xs[ox_best])
+}''',
+    'max_by': '''fn max_by[OxT, OxK](ox_xs: [OxT], ox_f: fn(OxT) -> OxK) -> OxT {
+    assert(len(ox_xs) > 0, "max_by() of an empty list")
+    var ox_best = 0
+    var ox_key = ox_f(ox_xs[0])
+    for ox_i in 1..len(ox_xs) {
+        let ox_k = ox_f(ox_xs[ox_i])
+        if ox_k > ox_key {
+            ox_key = ox_k
+            ox_best = ox_i
+        }
+    }
+    return copy(ox_xs[ox_best])
 }''',
     'chars': '''fn chars(ox_s: str) -> [str] {
     var ox_out: [str] = []

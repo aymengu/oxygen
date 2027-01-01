@@ -9,7 +9,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 
 What changed last: testing as a new user with larger programs turned up two problems, both fixed. `values(m)` now works on a map whose values hold lists, giving separate copies. A long function that moved many values into lists was slow to check, growing with the square of its length: 4,000 pushes took 5.6 s and now take 0.8 s (one-core cloud VM). The score is unchanged at 6.5: the blockers below are what hold it back.
 
-Also seen in that test and still missing: maps cannot be compared with `==`, there are no tuple types (use a struct), and no `min_by` or `max_by` (use `sort_by`).
+Also seen in that test and still missing: there are no tuple types (use a struct). `==` on maps and sets, `min_by` and `max_by` were added since.
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
@@ -183,6 +183,8 @@ A fixed array can be passed to a parameter that only reads a list, such as a row
     let labels = xs.map(fn(x: int) -> str { return f"#{x}" })
     print(xs.any(is_even), xs.all(is_even), xs.count(is_even))
     print(repeat("-", 20))              // or "-".repeat(20)
+
+`min_by(xs, key)` and `max_by(xs, key)` give the first item with the smallest or largest key (an int, float or str), as in `jobs.min_by(fn(j) { return j.cost })`; they panic on an empty list.
 
 `map`, `filter`, `any`, `all` and `count` take a list or array and a function, named or anonymous. `map` and `filter` return a new list, and `any` and `all` stop at the first answer. `filter` copies what it keeps, so it cannot take items that hold lists or maps. `repeat(s, n)` joins `n` copies of a str (none when `n` is 0 or less). They are written in Oxygen and compiled only into programs that call them; your own function with one of these names is used instead. Like any function that takes a function, the first five cannot be called in a `parallel for`.
 
@@ -527,7 +529,7 @@ Holding itself directly (`next: Node`) is an error, since the value would have n
 `f"..."` puts values into a str: `f"{name} is {age + 1}"` is the same as `name + " is " + str(age + 1)`. The braces take any value that `print` can show, lists, maps, sets, structs and enums included, and `str(x)` gives the same text. Write `{{` and `}}` for plain braces. A float can be given a number of decimal places, 0 to 17: `f"{price:.2}"` (`.2f` works too). A width pads with spaces to that many characters, for columns: `{x:8}` puts numbers on the right and text on the left, `{x:>8}` and `{x:<8}` choose the side, `{n:05}` pads a number with zeros, and `{x:8.2}` combines a width with decimal places. A str may be quoted inside the braces, as in `f"{words.join(", ")}"`. There are no other format options.
 
 ## Comparing
-`==` and `!=` compare whole values: lists, arrays, structs and enums are equal when everything in them is equal (`color == Red`, `xs == []`). Maps cannot be compared.
+`==` and `!=` compare whole values: lists, arrays, structs, enums, maps and sets are equal when everything in them is equal (`color == Red`, `xs == []`, `counts == {}`). The order in which keys were added does not matter.
 
 ## Printing
 A float is written with 15 significant digits, or 16 or 17 when that is needed to read back the same value, so `float(str(x)) == x` and `0.1 + 0.2` prints as `0.30000000000000004`. Use `{x:.2}` for a fixed number of decimals.
@@ -560,7 +562,7 @@ Building a str piece by piece with `s += x` (or `s = s + x`) is fast: it grows `
 
 `sum(xs)` adds up a list or array of int or float (0 when empty; an int sum panics on overflow). `min(xs)` and `max(xs)` with one value give the smallest or largest item of a list of int, float or str, and panic when there are none. With two values, `min(a, b)` and `max(a, b)` take strs too. Your own function with one of these names is used instead.
 
-`contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array has the value `x`, compared as `==` does (values holding maps cannot be compared).
+`contains(s, part)` tells whether a str has `part` in it, and `contains(xs, x)` whether a list or array has the value `x`, compared as `==` does.
 
 `find(s, part)` gives the byte position of the first `part` in `s`, or -1 if it is not there. `find(xs, x)` gives the position of the first `x` in a list or array, or -1. `join(words, ", ")` puts a list or array of str into one str with the separator between them; `", ".join(words)` does the same. If your program defines its own `find` or `join`, that one is used instead.
 
@@ -654,7 +656,7 @@ On Windows the folder of your program and the current folder are searched before
     }
     var primes = {2, 3, 5}          // the first value gives the type
 
-A set holds each int or str once. `add(s, x)` puts one in (nothing happens if it is there), `del(s, x)` takes it out, `has(s, x)` or `x in s` tests for it, `len(s)` counts, `keys(s)` gives a list, and `for x in s` goes through them in the order they were added. A set behaves like a map without values: it is copied with `copy(s)`, changed only through a `var`, moved when returned, and cannot be compared. It cannot be indexed, and a map cannot hold sets yet. Writing the same constant twice in `{ }` is a compile error. Your own function called `add` is used instead.
+A set holds each int or str once. `add(s, x)` puts one in (nothing happens if it is there), `del(s, x)` takes it out, `has(s, x)` or `x in s` tests for it, `len(s)` counts, `keys(s)` gives a list, and `for x in s` goes through them in the order they were added. A set behaves like a map without values: it is copied with `copy(s)`, changed only through a `var`, moved when returned, and compared with `==`. It cannot be indexed, and a map cannot hold sets yet. Writing the same constant twice in `{ }` is a compile error. Your own function called `add` is used instead.
 
 ## Maps
     var count: {str: int} = {}
@@ -675,7 +677,7 @@ Pairs are added in the written order, and writing the same constant key twice is
     print(m["fig"])           // so does reading
     print(get(m, "kiwi", 0))  // a fallback instead of a panic
 
-`set(m, key, value)` is the same as `m[key] = value`, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. `del(m, key)` removes a key and does nothing if it is missing. `for k in m` gives the keys in the order they were added (a removed key that is set again goes to the end); keys cannot be added or removed inside that loop. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions, and a function can return one (a local map, `{}` or another function's result, but not a parameter); it is moved to the caller, not copied. A struct can have map fields (`bank.owners["bo"] += 1`, `for k in bank.owners`); such a struct is moved, never copied, and cannot be compared. `Bank({})` starts an empty one. Lists can hold maps (`var rows: [{str: int}] = []`, `rows[0]["a"] += 1`). For now a map cannot be stored in an array, and a map cannot hold maps or the struct it belongs to. A program that defines its own `set`, `get`, `has` or `del` uses its own.
+`set(m, key, value)` is the same as `m[key] = value`, `get(m, key, fallback)` returns the fallback when the key is missing, `has` and `len` do what they say. `del(m, key)` removes a key and does nothing if it is missing. `for k in m` gives the keys in the order they were added (a removed key that is set again goes to the end); keys cannot be added or removed inside that loop. A map is freed with its variable, cannot be copied, and is changed only through a `var`. It can be passed to functions, and a function can return one (a local map, `{}` or another function's result, but not a parameter); it is moved to the caller, not copied. A struct can have map fields (`bank.owners["bo"] += 1`, `for k in bank.owners`); such a struct is moved and never copied. `Bank({})` starts an empty one. Lists can hold maps (`var rows: [{str: int}] = []`, `rows[0]["a"] += 1`). For now a map cannot be stored in an array, and a map cannot hold maps or the struct it belongs to. A program that defines its own `set`, `get`, `has` or `del` uses its own.
 
 A value can be a list, or hold one. Such a value is never copied, so `get` does not work on it: `m[key]` uses it where it is. `m[key] = value` moves a new value in.
 
