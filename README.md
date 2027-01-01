@@ -225,7 +225,7 @@ An enum can have type parameters, which is how to say "maybe a value" or "a valu
         Err(why) { eprint(why) }
     }
 
-`Option` and `Result` are there in every file, imported ones too. A program that uses `Option`, `Some`, `None`, `Result`, `Ok` or `Err` for something of its own gets its own instead, and then the built-in one of that pair is not there. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. A generic enum in an imported file is used as `file.Name[int]`, with variants such as `file.Here(1)`. For now a variant cannot hold another enum or a map (no `Option[Option[int]]`), and `try` passes a failure on (below).
+`Option` and `Result` are there in every file, imported ones too. A program that uses `Option`, `Some`, `None`, `Result`, `Ok` or `Err` for something of its own gets its own instead, and then the built-in one of that pair is not there. The type is written `Option[int]`. `Some(3)` works it out from the value. A variant that does not fix every type parameter, such as `None` or `Ok(1)`, needs the type from where it goes: a `let` or `var` with a type, a parameter, a return type, a field, a list of that type, or the left side of `==` (`x == None`). Each set of types becomes an ordinary enum, so there is no run-time cost. A generic enum in an imported file is used as `file.Name[int]`, with variants such as `file.Here(1)`. A variant can hold another enum, as in `Option[Color]`, `Result[int, ParseError]` or `Option[Option[int]]`, but not a map yet. `try` passes a failure on (below).
 
 ## A value or a fallback
 `unwrap_or(x, fallback)` gives the value inside `Some` or `Ok`, and the fallback for `None` or `Err`: `find_name(7).unwrap_or("?")`. The fallback is worked out either way. When the value holds a list or map, use `match`.
@@ -474,7 +474,7 @@ A variant is written by its name alone (`Empty`), or with its enum in front (`Sh
         else { return false }
     }
 
-Leaving out `else` is safer when you want the compiler to point at every `match` after you add a variant. Variant names are unique across the program. A variant can hold int, float, bool, str, struct and list values. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
+Leaving out `else` is safer when you want the compiler to point at every `match` after you add a variant. Variant names are unique across the program. A variant can hold int, float, bool, str, struct, enum and list values. An enum cannot hold itself except through a list. An enum with a list in any variant is move-only, like a struct with a list; `match` borrows it, so the matched variable cannot change inside an arm, and the names bound to lists are read-only. It can be returned and pushed to or popped from a list, moving each time. Other enums are copied like structs.
 
 `match` also takes an int or a str. Each arm lists one or more constant values (literals or constants) separated by commas, and the match must end with `else`:
 

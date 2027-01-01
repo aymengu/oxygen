@@ -1,0 +1,34 @@
+enum Color { Red, Green }
+enum Kind { Bad(str), Missing }
+enum Item { Dot(Color), Many([Item]), Txt(str), Maybe(Option[Color]), Fail(Kind) }
+struct P { c: Option[Color], r: Result[int, Kind] }
+fn find(n: int) -> Result[int, Kind] {
+    if n < 0 { return Err(Bad(f"neg {n}")) }
+    if n == 0 { return Err(Missing) }
+    return Ok(n)
+}
+fn twice(n: int) -> Result[int, Kind] { return Ok(try find(n) * 2) }
+fn main() {
+    let a = Dot(Green)
+    var all = [copy(a), Txt("hi" + str(1)), Maybe(Some(Red)), Maybe(None), Fail(Bad("x" + str(2)))]
+    all.push(Many(copy(all)))
+    let other = copy(all)
+    print(all)
+    print(all == other, a == Dot(Red))
+    for item in all {
+        match item {
+            Dot(c) { print("dot", c) }
+            Fail(k) { match k { Bad(s) { print(s) } Missing { } } }
+            Maybe(m) { match m { Some(c) { print("some", c) } None { print("none") } } }
+            else {}
+        }
+    }
+    for n in [3, 0, -1] {
+        match twice(n) { Ok(v) { print(v) } Err(k) { print(k) } }
+    }
+    let o: Option[Option[int]] = Some(Some(3))
+    print(o, Some(Some("a" + "b")), P(Some(Red), Err(Missing)))
+    var m: {str: Option[Color]} = {}
+    m["k"] = Some(Green)
+    print(m, m["k"] == Some(Green))
+}
