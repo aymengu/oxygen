@@ -2,8 +2,10 @@
 
 Oxygen compiles to a native executable through C. There is no VM.
 
+**New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
+
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 5.9 out of 10 for general use by other coders. Updated 2027-01-01: text is easier to work with (`lines()` and counting inside a str), lists can count a value (`xs.count(3)`), and common habits such as `n // 2` or a missing `->` now get a clear error. Fixed: counting text was wrongly refused inside `parallel for`. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.0 out of 10 for general use by other coders. Updated 2027-01-01: there is now a [tutorial](docs/TUTORIAL.md) and a [library reference](docs/REFERENCE.md), so a new coder can learn the language without reading this whole page (no outside user has tried them yet). Also new: text is easier to work with (`lines()` and counting inside a str), lists can count a value (`xs.count(3)`), and common habits such as `n // 2` or a missing `->` now get a clear error. Fixed: counting text was wrongly refused inside `parallel for`. Automatic tests now run on GitHub and passed on Linux for the change above, which is why the score went up from 5.8. Recently added: `import "json"`, faster reading of text, and a [license](#license). The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own and functions cannot be kept in structs or lists. See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 on a 1-core cloud VM: level with or ahead of C on `primes`, `loop`, `calls` and `arrays`, 1 ms behind on `lists` (6 vs 5 ms) and clearly behind on `structs` (10 vs 6 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). Rust was not measured this time.
 
@@ -602,12 +604,13 @@ A variable passed to a `var` parameter cannot also appear in another argument of
     python tests/run.py     # cases, `oxy test`, plus snake games on Linux/macOS
     python tests/lang.py    # lists and var parameters (needs gcc with sanitizers)
     python tests/fuzz.py    # damaged sources must give errors, not crashes
+    python tests/docs.py    # the tutorial's examples and the reference (also part of run.py)
 
 ## Roadmap to 1.0
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 61% (43/70)**
+**Overall: 62% (44/70)**
 
 | Area | Done |
 |---|---|
@@ -616,7 +619,7 @@ What is left before Oxygen is a stable language that other coders can rely on.
 | Standard library | 66% (10/15) |
 | Tools | 72% (8/11) |
 | Speed | 33% (2/6) |
-| Platforms and release | 30% (3/10) |
+| Platforms and release | 40% (4/10) |
 <!-- /progress -->
 
 The percentage counts ticked tasks. It is not a measure of effort, and the open tasks are mostly much bigger than the finished ones, so it looks closer to done than it is.
@@ -693,7 +696,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] `parallel for` on several cores with zig ([#39](../../issues/39))
 - [ ] Fast compiling of large programs, measured (reuse of unchanged files)
 
-### Platforms and release · 30% (3/10)
+### Platforms and release · 40% (4/10)
 - [x] Builds and passes tests on Linux
 - [ ] Tests pass on Windows
 - [ ] Tests pass on macOS
@@ -701,7 +704,7 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Window UI beyond Windows
 - [x] A license, so others are allowed to use it
 - [ ] Install without cloning the repository or setting up Python
-- [ ] Tutorial and library reference
+- [x] Tutorial and library reference
 - [ ] Version numbers, a change log and a promise about breaking changes
 - [ ] Programs written by people outside the project, and their problems fixed
 
