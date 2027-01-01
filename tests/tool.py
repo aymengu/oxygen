@@ -48,6 +48,8 @@ check("hint for a var in for", "check", "fn main() { for var x in [1] {} }\n", 1
 check("hint for sep=", "check", "fn main() { print(1, sep=\"\") }\n", 1, "use write()")
 check("hint for splitting a list into names", "check", "fn main() { let a, b = \"x y\".split(\" \") }\n", 1, "parts[0]")
 check("hint for reversing a str", "check", "fn main() { let s = \"ab\"; print(s.reverse()) }\n", 1, "reversed(chars(s))")
+check("hint for enumerate", "check", "fn main() { for i, x in enumerate([1]) {} }\n", 1, "for i, x in xs")
+check("hint for contains_key", "check", "fn main() { let m = {1: 2}; print(m.contains_key(1)) }\n", 1, "contains() or has()")
 check("env", "run", "fn main() { print(env(\"OXY_DEMO\") + \"|\" + env(\"OXY_UNSET\") + \"|\") }\n", 0, "hi there||")
 check("env kept in a list", "run", "fn main() { var xs: [str] = []; for i in 0..3 { xs.push(env(\"OXY_DEMO\")) }; print(xs) }\n", 0, "[\"hi there\", \"hi there\", \"hi there\"]")
 check("env name from a slice", "run", "fn main() { let s = \"OXY_DEMOxx\"; print(env(s[0..8])) }\n", 0, "hi there")
