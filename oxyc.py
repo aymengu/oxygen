@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """oxy - the Oxygen compiler (v0.4). Translates .og to C, then builds it with clang/gcc/zig."""
 import difflib, os, re, shutil, subprocess, sys, tempfile, hashlib, platform
+import oxypkg
 
 class Err(Exception):
     def __init__(self, line, msg): self.line, self.msg = line, msg
@@ -1053,6 +1054,7 @@ class Gen:
             if generic:
                 n = len(generic[0])
                 raise Err(line, f"'{base}' takes {n} type{'s' * (n > 1)}, as in {base}[{', '.join(['int'] * n)}]")
+            if not use: use = next((k for k in [*s.structs, *s.enums] if str(k).endswith(f'.{t}')), None)
             raise Err(line, f"unknown type '{t}'" + (f": use '{use}'" if use else ''))
         if size > MAX_BYTES: raise Err(line, f"{tname(t)} is too big for the stack (limit 1 MB): use a list, as in  var xs: [int] = [0; n]")
         s.types.append(f"typedef struct {name if isinstance(t, str) else ''} {{ {body} }} {name};")
@@ -2030,6 +2032,10 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
                 if name in s.fns: raise Err(line, f"'{field}' is both a function and a function field of {tname(t)}: rename one of them")
                 c, _ = s.expr(('field', line, args[0], field))
                 return s.call_value(s.temp(ft, c, line), ft, field, args[1:], line)
+        if isinstance(name, Method) and args and name not in s.fns:   # x.f() where f is in the file that x's type is from
+            t = s.receiver_type(args[0])
+            if isinstance(t, str) and '.' in t and f"{t.rsplit('.', 1)[0]}.{name}" in s.fns:
+                raise Err(line, f"'{name}' is in an imported file: write {t.rsplit('.', 1)[0]}.{name}(x, ...)")
         found = s.local(name, line)
         if found and isinstance(found[0], Func): return s.call_value(found[2], found[0], name, args, line)
         if name in HELPERS and name not in s.fns and name not in s.structs and name not in s.variants:
@@ -3988,7 +3994,17 @@ def load(path, files):
     enum_templates = {}
     folder = os.path.dirname(path)
     main_name = os.path.splitext(os.path.basename(path))[0]
-    def parse(file, module, loading, src=None):
+    root = oxypkg.find_root(folder)
+    packages = os.path.join(root, oxypkg.FOLDER) if root else None
+    where = {}   # module name -> the file it was read from
+    def find(name, near):
+        """The file that  import "name"  means in a file of the folder near: its neighbour, else a package."""
+        other = (near + '/' if near else '') + name + '.og'
+        if os.path.isfile(other): return other
+        if root and name in oxypkg.read(root)['lock']:   # only what oxy.json lists, never a stray folder
+            other = os.path.join(packages, name, name + '.og')
+            if os.path.isfile(other): return other
+    def parse(file, module, loading, src=None, near=folder):
         if src is None:
             with open(file, encoding='utf-8-sig') as f:
                 try: src = f.read()
@@ -3998,11 +4014,18 @@ def load(path, files):
             """The constants of an imported file, loading it the first time."""
             if name == (module or main_name): raise Err(line, "a file cannot import itself")
             if name in loading: raise Err(line, f"'{name}' and '{module or main_name}' import each other")
-            if name not in exports:
-                other = (folder + '/' if folder else '') + name + '.og'
-                if os.path.isfile(other): exports[name] = parse(other, name, loading | {name})
-                elif name in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
-                else: raise Err(line, f"cannot import '{name}': there is no {name}.og next to this file")
+            other = find(name, near)
+            if name in exports:
+                if other and where.get(name) and not os.path.samefile(other, where[name]):
+                    raise Err(line, f"two files are imported as '{name}': {where[name]} and {other}; rename one")
+            elif other:
+                where[name] = other
+                exports[name] = parse(other, name, loading | {name}, near=os.path.dirname(other))
+            elif name in MODULES: exports[name] = parse(name + '.og', name, loading | {name}, MODULES[name])
+            else:
+                listed = root and name in oxypkg.read(root)['lock']
+                raise Err(line, f"cannot import '{name}': " + (f"the package is not installed: run  oxy install" if listed else
+                          f"there is no {name}.og next to this file (for a package, first: oxy add <git url>)"))
             return exports[name]
         parser = Parser(lex(src, (len(files) - 1) * SPAN + 1), imported)
         structs, own = parser.program()
@@ -4867,8 +4890,9 @@ def main():
         paths = [x for x in a[1:] if x != '--check']
         if not paths or any(not p.endswith('.og') for p in paths): sys.exit("usage: oxy fmt [--check] file.og...")
         sys.exit(fmt(paths, '--check' in a))
+    if a[:1] and a[0] in ('add', 'install', 'update', 'remove'): return oxypkg.command(a)
     if len(a) < 2 or a[0] not in ('run', 'build', 'check', 'c', 'test'):
-        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...")
+        sys.exit("usage: oxy run|build|check|c|test|fmt file.og [-o output] [--native] [--debug]\n       oxy run file.og [--native] [--] arguments...\n       oxy add|install|update|remove   (packages)")
     cmd, path = a[0], a[1]
     rest, out, native, debug = a[2:], None, False, False   # our options come first; what follows belongs to the program
     while rest:
@@ -4889,7 +4913,7 @@ def main():
         code = gen.program(cmd == 'test')
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
-    except OSError as x: sys.exit(f"oxy: {x}")
+    except (OSError, oxypkg.Fail) as x: sys.exit(f"oxy: {x}")
     except (Err, Errors) as caught:
         found = caught.found if isinstance(caught, Errors) else [caught]
         for x in found:

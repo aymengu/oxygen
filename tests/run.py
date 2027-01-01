@@ -26,7 +26,7 @@ for src in sorted(glob.glob("tests/cases/*.og") + glob.glob("tests/cases/*/main.
     ok = output(src) == open(src[:-3] + ".out").read()
     print("PASS" if ok else "FAIL", src)
     result(src, ok)
-for script in ("editor", "readme", "docs", "tool", "debug", "cache", "jsontext"):
+for script in ("editor", "readme", "docs", "tool", "debug", "cache", "jsontext", "packages"):
     check(f"tests/{script}.py", [sys.executable, f"tests/{script}.py"])
 for program in ("examples/fuzzy.og", "examples/render.og"):   # real programs, with their own tests
     check(program, [*oxy, "test", program], env=env)
