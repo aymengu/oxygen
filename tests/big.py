@@ -81,4 +81,18 @@ with tempfile.TemporaryDirectory() as d:
         ok = r.returncode == 0 and "clang was used" not in r.stderr
         print("PASS" if ok else "FAIL", "large program goes to gcc")
         if not ok: print(r.stderr[-500:]); failed += 1
+# a project of many files: checking an imported function must not go through every other function first
+with tempfile.TemporaryDirectory() as d:
+    for i in range(300):
+        lines = [f'import "m{i-1}"'] if i else []
+        lines += [f"fn f{j}(x: int) -> int {{ return x + {j} }}" for j in range(40)]
+        lines.append(f"fn chain(x: int) -> int {{ return {f'm{i-1}.chain(x) + 1' if i else 'x'} }}")
+        with open(os.path.join(d, f"m{i}.og"), "w") as f: f.write("\n".join(lines) + "\n")
+    path = os.path.join(d, "main.og")
+    with open(path, "w") as f: f.write("".join(f'import "m{i}"\n' for i in range(300)) + "fn main() { print(m299.chain(0)) }\n")
+    try:   # about 2 s on a cloud VM; about 20 s before
+        ok = subprocess.run([sys.executable, os.path.join(root, "oxy"), "check", path], capture_output=True, timeout=12).returncode == 0
+    except subprocess.TimeoutExpired: ok = False
+    print("PASS" if ok else "FAIL", "project of many files")
+    failed += not ok
 sys.exit(1 if failed else 0)

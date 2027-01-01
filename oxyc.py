@@ -3659,6 +3659,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         for n in s.tests:
             if s.fns[n][0] or s.fns[n][1] or n in s.generics: raise Err(s.fns[n][3], f"'{n}' is a test, so it takes nothing and returns nothing")
         if testing and not s.tests: raise Err(1, "no tests found: a test is a function such as  fn test_add() { assert(1 + 1 == 2) }")
+        seen_sizes = imported = None
         protos, at, errors = [], 0, {}   # errors: (line, message) -> Err, the first of each function
         while at < len(s.queue) and len(errors) < MAX_ERRORS:   # copies of generic functions join the end as calls ask for them
             n, proto, context, types = s.queue[at]; at += 1; protos.append(proto)
@@ -3668,7 +3669,14 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             s.loops, s.par, s.unpacking, s.items, s.reading, s.borrows, s.parts = 0, None, None, {}, {}, {}, {}   # an error may have left these set
             s.fns, s.structs, s.enums, s.variants, s.consts = everything
             s.prefix = n[:n.index('.') + 1] if '.' in n else ''
-            if '.' in n: s.fns, s.structs, s.enums, s.variants, s.consts = {k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), Enums({k: v for k, v in s.enums.items() if '.' in k or k in std}, s.enum_templates), {k: v for k, v in s.variants.items() if '.' in k or k in std}, s.views[n.split('.')[0]]
+            if '.' in n:
+                # what imported files can see, rebuilt only when something was added: once per function would be slow in a big program
+                sizes = tuple(len(d) for d in everything[:4])
+                if sizes != seen_sizes:
+                    seen_sizes = sizes
+                    imported = ({k: v for k, v in s.fns.items() if '.' in k}, Structs({k: v for k, v in s.structs.items() if '.' in k or isinstance(k, Several)}, s.templates), Enums({k: v for k, v in s.enums.items() if '.' in k or k in std}, s.enum_templates), {k: v for k, v in s.variants.items() if '.' in k or k in std})
+                s.fns, s.structs, s.enums, s.variants = imported
+                s.consts = s.views[n.split('.')[0]]
             try:
                 for i, (p, t) in enumerate(params):
                     if isinstance(t, Func):
@@ -4344,11 +4352,13 @@ def key_name(e):
 
 def called(node, pure=lambda node: False):
     """Names of everything called anywhere inside an AST node, leaving out the calls that pure() accepts."""
-    if isinstance(node, tuple) and node and node[0] == 'call':
-        if not pure(node): yield node[2]
-        if node[2] == 'sort_by' and len(node[3]) == 2 and key_name(node[3][1]): yield key_name(node[3][1])
-    if isinstance(node, (tuple, list)):
-        for x in node: yield from called(x, pure)
+    todo = [node] if isinstance(node, (tuple, list)) else []   # a loop: much quicker than a generator inside a generator
+    while todo:
+        node = todo.pop()
+        if isinstance(node, tuple) and node and node[0] == 'call':
+            if not pure(node): yield node[2]
+            if node[2] == 'sort_by' and len(node[3]) == 2 and key_name(node[3][1]): yield key_name(node[3][1])
+        todo.extend(x for x in reversed(node) if isinstance(x, (tuple, list)))
 
 def nodes(tree):
     """Every tuple and list in tree, parents first. A loop, so a very long expression cannot overflow Python's C stack."""
