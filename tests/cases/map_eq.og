@@ -1,0 +1,33 @@
+struct Box { tags: {str: [int]}, name: str }
+
+struct Job { name: str, cost: int, steps: [str] }
+
+fn fresh() -> {str: int} { return {"a": 1, "b": 2} }
+
+fn main() {
+    var a: {str: int} = {}
+    a["b"] = 2
+    a["a"] = 1
+    print(a == fresh(), a != fresh(), a == {"a": 1}, a != {})
+    del(a, "a")
+    a["a"] = 1
+    a["c"] = 3
+    del(a, "c")
+    print(a == fresh(), fresh() == a)
+    var s = {1, 2, 3}
+    var t = {3, 2, 1}
+    print(s == t)
+    t.add(4)
+    print(s == t, s != t)
+    var x = Box({}, "x")
+    var y = Box({}, "x")
+    x.tags["k"] = [1, 2]
+    y.tags["k"] = [1, 2]
+    print(x == y)
+    y.tags["k"].push(3)
+    print(x == y)
+    let jobs = [Job("lint", 3, ["a"]), Job("build", 9, ["b", "c"]), Job("test", 3, [])]
+    let low = jobs.min_by(fn(j) { return j.cost })
+    let high = max_by(jobs, fn(j) { return len(j.steps) })
+    print(low.name, high.name, high.steps, jobs.min_by(fn(j) { return j.name }).name)
+}

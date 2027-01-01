@@ -1,0 +1,8 @@
+true false false true
+true true
+true
+false true
+true
+false
+lint build ["b", "c"] build
+exit 0

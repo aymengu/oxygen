@@ -60,6 +60,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `sort(xs)`, `reverse(xs)` | Changes `xs` |
 | `sorted(xs)`, `reversed(xs)` | Returns a new list |
 | `sort_by(xs, key)` | Sorts by what the function `key` returns |
+| `min_by(xs, key)`, `max_by(xs, key)` | The item whose key is smallest or largest |
 | `find(xs, x)`, `contains(xs, x)` | Position or -1; true or false |
 | `count(xs, x)`, `count(xs, test)` | Items equal to `x`, or passing `test` |
 | `sum(xs)`, `min(xs)`, `max(xs)` | Of all items |
