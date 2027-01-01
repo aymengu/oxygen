@@ -1,0 +1,18 @@
+struct Doc { body: str }
+
+fn even(n: int) -> bool { return n % 2 == 0 }
+
+fn main() {
+    let text = "a,b\r\n\n1,2\nlast"
+    for line in text.lines() { print(f"[{line}]") }
+    print(len(lines("")), lines("\n"), lines("x\n"), lines("x"))
+    let doc = Doc("né né né")
+    print(doc.body.count("né"), count("aaaa", "aa"), "abc".count("z"), "".count("a"))
+    let sep = ","
+    print(text.count(sep), text.lines().count(fn(l: str) -> bool { return l != "" }))
+    let xs = [1, 2, 3, 4]
+    print(xs.count(even), count([5, 6], even), xs.filter(even).count(even))
+    let half = len(xs // a comment after a value, inside brackets
+    )
+    print(half)
+}

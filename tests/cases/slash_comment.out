@@ -1,0 +1,4 @@
+tests/cases/slash_comment.og:2:13: error: '//' starts a comment, so the closing bracket after it is ignored; to divide ints write  a / b
+    print(7 // 2)
+            ^
+exit 1
