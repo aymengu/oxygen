@@ -1,4 +1,4 @@
-// Errors while typing and completion, from `oxy lsp`. A small client of its own, so nothing has to be installed with npm.
+// Errors while typing, completion, hover and go to definition, from `oxy lsp`. A small client of its own, so nothing has to be installed with npm.
 const vscode = require('vscode');
 const { spawn } = require('child_process');
 const os = require('os');
@@ -77,8 +77,23 @@ function activate(context) {
 
     request('initialize', { processId: process.pid, rootUri: null, capabilities: {} });
     notify('initialized', {});
+    const at = (document, position) => ({ textDocument: id(document), position: { line: position.line, character: position.character } });
     context.subscriptions.push(
         diagnostics,
+        vscode.languages.registerHoverProvider({ language: 'oxygen', scheme: 'file' }, {
+            async provideHover(document, position) {
+                const found = await request('textDocument/hover', at(document, position));
+                return found ? new vscode.Hover(new vscode.MarkdownString(found.contents.value)) : null;
+            },
+        }),
+        vscode.languages.registerDefinitionProvider({ language: 'oxygen', scheme: 'file' }, {
+            async provideDefinition(document, position) {
+                const found = await request('textDocument/definition', at(document, position));
+                if (!found) return null;
+                const { start, end } = found.range;
+                return new vscode.Location(vscode.Uri.parse(found.uri), new vscode.Range(start.line, start.character, end.line, end.character));
+            },
+        }),
         vscode.workspace.onDidOpenTextDocument(open),
         vscode.workspace.onDidChangeTextDocument(({ document }) => {
             if (ours(document)) notify('textDocument/didChange', { textDocument: { ...id(document), version: document.version }, contentChanges: [{ text: document.getText() }] });
@@ -87,7 +102,7 @@ function activate(context) {
         vscode.workspace.onDidCloseTextDocument(document => { if (ours(document)) notify('textDocument/didClose', { textDocument: id(document) }); }),
         vscode.languages.registerCompletionItemProvider({ language: 'oxygen', scheme: 'file' }, {
             async provideCompletionItems(document, position) {
-                const found = await request('textDocument/completion', { textDocument: id(document), position: { line: position.line, character: position.character } });
+                const found = await request('textDocument/completion', at(document, position));
                 return (found || []).map(i => {
                     const item = new vscode.CompletionItem(i.label, i.kind - 1);   // the editor counts kinds from 0
                     item.detail = i.detail;
