@@ -1,0 +1,7 @@
+enum Shape { Dot, Square(int), Rect(int, int) }
+
+fn pick(n: int) -> Shape {
+    if n == 0 { return Dot }
+    if n == 1 { return Square(3) }
+    return Rect(2, 5)
+}

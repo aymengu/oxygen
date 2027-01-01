@@ -7,14 +7,14 @@ Oxygen compiles to a native executable through C. There is no VM.
 ## Is it ready?
 **Early alpha: usable for small and medium programs by someone who accepts change, not for production.** As a rough judgement, about 6.5 out of 10 for general use by other coders. Updated 2027-01-01.
 
-What changed last: testing as a new user with larger programs turned up two problems, both fixed. `values(m)` now works on a map whose values hold lists, giving separate copies. A long function that moved many values into lists was slow to check, growing with the square of its length: 4,000 pushes took 5.6 s and now take 0.8 s (one-core cloud VM). The score is unchanged at 6.5: the blockers below are what hold it back.
+What changed last, from testing as a new user: maps and sets compare with `==`; `min_by` and `max_by` exist; a `match` on an imported enum accepts the variant names alone; and `run` on a very large program starts about twice as fast (45,000 lines: 127 s to 65 s). Programs of that size work, but an optimised build is still slow, so the score stays at 6.5.
 
-Also seen in that test and still missing: there are no tuple types (use a struct). `==` on maps and sets, `min_by` and `max_by` were added since.
+Also seen and still missing: there are no tuple types (use a struct).
 
 The biggest blockers:
 - The repository is private, so only people given access can get it.
 - No one outside the project has tried the language yet.
-- Large programs build slowly with optimisation, because they become one C file ([plan](../../issues/194)).
+- Large programs build slowly with optimisation (a minute at 45,000 lines), because they become one C file ([plan](../../issues/194)).
 - No networking of its own, no central place to find packages (the [package manager](#packages) was only tried against local repositories), and none published.
 - Functions can be kept in struct fields but not yet in lists, maps or return values ([plan](../../issues/165)), and there are no traits ([plan](../../issues/209)).
 - A map cannot hold maps, and a variant cannot hold a map: put the inner map in a struct.
@@ -71,6 +71,15 @@ On Windows, without a C compiler:
 `OMP_NUM_THREADS` sets the thread count for `parallel for`. `OXY_SEED` makes `random()` repeatable. Recursion that runs out of stack stops with `panic: stack overflow`.
 
 ## Large programs
+Checked 2027-01-01 on a two-core cloud VM with gcc 13.3, on generated programs made of many small structs and functions:
+
+| Lines | `check` | `run --quick` | `run` |
+|---|---|---|---|
+| 4,500 | 0.7 s | 1.9 s | 8.7 s |
+| 15,000 | 2.3 s | 6.3 s | 21 s (31 s before) |
+| 45,000 | 7.1 s | 19 s | 65 s (127 s before) |
+
+Older measurements:
 A project of 21 files and 8,144 lines, on two cores with gcc: `check` 0.7 s, `run --quick` 3.0 s, `run` 8.1 s (2027-01-01).
 
 Checked 2027-01-01 on a one-core cloud VM with gcc 13.3, using a generated program of 2,000 structs and 2,000 functions (18,000 lines):
@@ -81,7 +90,7 @@ Checked 2027-01-01 on a one-core cloud VM with gcc 13.3, using a generated progr
 | `oxy run` (optimised) | about 25 s |
 | `oxy run --quick` | about 6 s |
 
-Almost all of the build time is the C compiler, because the whole program becomes one C file ([plan](../../issues/194)). With gcc and more than one core, a large program is built on all of them (`-flto`): a 20,000-line program with 2,000 functions took 28 s before and 20 s now on two cores. clang cannot, so on Linux `oxy` uses gcc for a large program when both are installed and `OXY_CC` is not set. Use `check` while editing and `--quick` while trying things out. Splitting a program into files costs nothing extra in `check`: 200 files with 6,400 functions take 0.7 s. An `else if` chain of 3,000 branches and a sum of 5,000 parts work; much longer ones are rejected as nested too deeply. Long tables written in the code are fast to build when every item is a literal: numbers, bools, strs, structs made only of those, and map pairs. With 5,000 items, build and run took 0.22 s for strs (before: 11 s), 0.38 s for structs (17 s) and 0.35 s for a map (9 s). A table that holds variables, calls or lists is still slow to build.
+Almost all of the build time is the C compiler, because the whole program becomes one C file ([plan](../../issues/194)). With gcc and more than one core, a large program is built on all of them (`-flto`): a 20,000-line program with 2,000 functions took 28 s before and 20 s now on two cores. clang cannot, so on Linux `oxy` uses gcc for a large program when both are installed and `OXY_CC` is not set. When a program becomes more than 2.5 million characters of C (roughly 7,000 to 10,000 lines of Oxygen), `run` optimises less (`-O1`) so that it starts sooner; `build` always optimises fully. Use `check` while editing and `--quick` while trying things out. Splitting a program into files costs nothing extra in `check`: 200 files with 6,400 functions take 0.7 s. An `else if` chain of 3,000 branches and a sum of 5,000 parts work; much longer ones are rejected as nested too deeply. Long tables written in the code are fast to build when every item is a literal: numbers, bools, strs, structs made only of those, and map pairs. With 5,000 items, build and run took 0.22 s for strs (before: 11 s), 0.38 s for structs (17 s) and 0.35 s for a map (9 s). A table that holds variables, calls or lists is still slow to build.
 
 ## Example programs
     python oxy build examples/fuzzy.og      # then:  ./fuzzy [folder]     type to filter, Enter picks, Esc quits
@@ -489,7 +498,7 @@ For now all packages share one set of names: two files called `util.og`, in your
         }
     }
 
-A variant is written by its name alone (`Empty`), or with its enum in front (`Shape.Empty`, `Shape.Circle(1.0)`), both to build it and in a `match` arm. The second form is for enums declared in the same file; for an imported file write `file.Empty`.
+A variant is written by its name alone (`Empty`), or with its enum in front (`Shape.Empty`, `Shape.Circle(1.0)`), both to build it and in a `match` arm. The second form is for enums declared in the same file; for an imported file write `file.Empty`. In a `match` arm the name alone also works for an imported enum, because the matched value says which enum is meant.
 
 `match` must list every variant exactly once, or end with an `else` arm for the ones not listed. Several variants can share an arm, by name only (`Block, Barrier { hit() }`):
 
