@@ -5,7 +5,7 @@ Oxygen compiles to a native executable through C. There is no VM.
 **New here?** Read the [tutorial](docs/TUTORIAL.md), then keep the [library reference](docs/REFERENCE.md) at hand. The tests run the tutorial's examples.
 
 ## Is it ready?
-**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.2 out of 10 for general use by other coders. Updated 2027-01-01: files too big for memory can now be read in pieces with `read_part`, and `base_name`, `dir_name`, `extension` and `join_path` handle paths. Also new: a test that compares random programs with Python under memory sanitizers, `match` can give a value, and two written lists can be joined. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server, no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
+**Early alpha: usable for small programs, not for production.** As a rough judgement, about 6.3 out of 10 for general use by other coders. Updated 2027-01-01: the VS Code extension now marks compile errors when a file is opened or saved, `oxy check` works on files without `main`, and more habits from other languages get a hint. The extension was tested against a stand-in for the editor, not yet in VS Code itself. No one outside the project has tried the language yet. The biggest blockers are: the repository is private, so only people given access can get it; no package manager or language server (so no completion, and no errors while typing), no networking of its own, and functions can be kept in struct fields but not yet in lists, maps or return values ([plan](https://github.com/aymengu/oxygen/issues/165)). See the [roadmap to 1.0](#roadmap-to-10) for what is left.
 
 Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.75 on a 1-core cloud VM, on six small programs: run time is level with or ahead of Rust on all six. Against C and C++ it is level or ahead on `primes`, `calls` and `arrays`, within 2 ms on `loop` and 1 ms behind C on `lists`, and clearly behind on `structs` (10 ms, C 6 ms, C++ 7 ms, [#76](https://github.com/aymengu/oxygen/issues/76)). It compiled these programs faster than Rust and C++, but slower than C. This says little about large programs.
 
@@ -14,7 +14,7 @@ Speed, checked 2027-01-01 with gcc 13.3 and rustc 1.75 on a 1-core cloud VM, on 
 | Learning, scripts, command-line tools, puzzles, small terminal games | No traits, and functions can be stored in struct fields only, and closures cannot change what they capture; the built-in file functions do not return `Result` yet |
 | Checked indexing, overflow and divide-by-zero | No package manager; calls into C need a small C helper for byte buffers and out parameters |
 | Native executables, run time often close to C (see `bench/`) | No networking of its own (call `curl` with `run`) or general threads (only `parallel for`) |
-| Clear compile errors, VS Code highlighting | No language server; debugging is basic (gdb, C-style names) |
+| Clear compile errors, shown in VS Code on save | No language server; debugging is basic (gdb, C-style names) |
 | Test cases, sanitizer tests and a compiler fuzzer | Automatic tests cover Linux only |
 | | Window UI is Windows only; the language can still change |
 
@@ -31,7 +31,7 @@ From a clone, without installing:
 
     python oxy run examples/primes.og      # compile and run
     python oxy build examples/snake.og     # write an executable
-    python oxy check file.og               # type check only
+    python oxy check file.og               # type check only, also for a file with no main
     python oxy c file.og                   # show the generated C
     python oxy test file.og                # run its test_ functions
     python oxy fmt file.og                 # fix its indentation
@@ -57,7 +57,7 @@ On Windows, without a C compiler:
 
 `fuzzy -q words folder` prints the ten best matches without the screen. `render` draws a spinning torus or a Wavefront OBJ model with a depth buffer and flat lighting. Both were tried on Linux only.
 
-For syntax highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
+For VS Code, [editors/vscode](editors/vscode/README.md) adds syntax highlighting and marks compile errors when a file is opened or saved.
 
 ## Language
 - Types: int (64-bit), float, bool, str (immutable; join with `+` or `+=`, `len`, `==`, `!=`, `s[i]` for the byte value, and `s[a..b]` for a slice without copying), struct, [type; size], lists [type]
@@ -638,14 +638,14 @@ A variable passed to a `var` parameter cannot also appear in another argument of
 What is left before Oxygen is a stable language that other coders can rely on.
 
 <!-- progress -->
-**Overall: 65% (46/70)**
+**Overall: 66% (47/71)**
 
 | Area | Done |
 |---|---|
 | Core language | 80% (16/20) |
 | Safety and correctness | 62% (5/8) |
 | Standard library | 73% (11/15) |
-| Tools | 72% (8/11) |
+| Tools | 75% (9/12) |
 | Speed | 33% (2/6) |
 | Platforms and release | 40% (4/10) |
 <!-- /progress -->
@@ -703,10 +703,11 @@ The percentage counts ticked tasks. It is not a measure of effort, and the open 
 - [ ] Networking
 - [ ] General threads, beyond `parallel for`
 
-### Tools · 72% (8/11)
+### Tools · 75% (9/12)
 - [x] `run`, `build` and `check` commands
 - [x] Errors with the file, line and a hint
 - [x] VS Code syntax highlighting
+- [x] Compile errors shown in VS Code on save
 - [x] Errors with the column
 - [x] Several errors in one run
 - [x] Code formatter: indentation (`oxy fmt`)

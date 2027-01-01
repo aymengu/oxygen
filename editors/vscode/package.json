@@ -1,8 +1,8 @@
 {
   "name": "oxygen-language",
   "displayName": "Oxygen",
-  "description": "Syntax highlighting for Oxygen (.og)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and compile errors for Oxygen (.og)",
+  "version": "0.2.0",
   "publisher": "oxygen",
   "engines": {
     "vscode": "^1.60.0"
@@ -32,6 +32,27 @@
           "meta.embedded.oxygen": "oxygen"
         }
       }
-    ]
-  }
+    ],
+    "configuration": {
+      "title": "Oxygen",
+      "properties": {
+        "oxygen.command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "default": [
+            "oxy"
+          ],
+          "scope": "machine",
+          "markdownDescription": "How to start the compiler, as a program and its arguments. From a clone: `[\"python\", \"/path/to/oxygen/oxy\"]`."
+        }
+      }
+    }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:oxygen"
+  ]
 }

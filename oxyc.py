@@ -867,7 +867,12 @@ def mentions(e, name):
 CALL_HINTS = {**dict.fromkeys(['append', 'push_back'], 'push'), **dict.fromkeys(['length', 'size'], 'len'), **dict.fromkeys(['to_string', 'toString'], 'str'),
               **dict.fromkeys(['to_upper', 'toUpperCase'], 'upper'), **dict.fromkeys(['to_lower', 'toLowerCase'], 'lower'), 'strip': 'trim',
               **dict.fromkeys(['index', 'index_of', 'indexOf'], 'find'), 'splitlines': 'lines',
-              **dict.fromkeys(['includes', 'has_key', 'contains_key'], 'contains or has'), 'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print'}
+              **dict.fromkeys(['includes', 'has_key', 'contains_key'], 'contains or has'), 'startsWith': 'starts_with', 'endsWith': 'ends_with', 'println': 'print',
+              **dict.fromkeys(['to_int', 'parseInt', 'parse_int', 'atoi'], 'int'), **dict.fromkeys(['to_float', 'parseFloat', 'parse_float', 'atof'], 'float')}
+
+# habits from other languages that need more than another name
+CALL_ADVICE = {**dict.fromkeys(['isEmpty', 'is_empty', 'empty'], 'write len(x) == 0'), 'items': 'write  for key, value in m',
+               **dict.fromkeys(['format', 'printf', 'sprintf'], 'put values in an f-string, such as  f"{x} of {n}"')}
 
 def did_you_mean(name, known):
     close = difflib.get_close_matches(name, list(known), 1)
@@ -2432,6 +2437,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if name == 'first': raise Err(line, "unknown function 'first': write xs[0]")
         if name not in BUILTINS and name in CALL_HINTS: raise Err(line, f"unknown function '{name}': use '{CALL_HINTS[name]}'")
         if name == 'range': raise Err(line, "there is no range(): write for i in 0..n")
+        if name not in BUILTINS and name in CALL_ADVICE: raise Err(line, f"unknown function '{name}': {CALL_ADVICE[name]}")
         if name not in BUILTINS: raise Err(line, f"unknown function '{name}'" + did_you_mean(name, [*(n for n in s.fns if '$' not in n), *s.structs, *s.variants, *sorted(BUILTINS | MORE_BUILTINS | set(HELPERS))]))
         if len(vals) != 1: raise Err(line, f"'{name}' takes 1 value")
         c, t = vals[0]
@@ -3340,8 +3346,8 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         everything = s.everything = s.fns, s.structs, s.enums, s.variants, s.consts
         s.queue = [(n, s.prototype(n), None, []) for n in s.fns if n not in s.generics and 'lambda$' not in n]
         if not testing:
-            if 'main' not in s.fns: raise Err(1, "missing fn main()")
-            if s.fns['main'][0] or s.fns['main'][1] or 'main' in s.generics: raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
+            if 'main' not in s.fns and not s.checking: raise Err(1, "missing fn main()")
+            if 'main' in s.fns and (s.fns['main'][0] or s.fns['main'][1] or 'main' in s.generics): raise Err(s.fns['main'][3], "main takes nothing and returns nothing")
         s.tests = [n for n in s.fns if testing and n.startswith('test_')]
         for n in s.tests:
             if s.fns[n][0] or s.fns[n][1] or n in s.generics: raise Err(s.fns[n][3], f"'{n}' is a test, so it takes nothing and returns nothing")
@@ -4783,6 +4789,7 @@ def main():
         gen = Gen(*program)
         gen.folder = os.path.dirname(path) or '.'
         gen.debug = files if debug else None
+        gen.checking = cmd == 'check'   # a module has no main() and can still be checked
         code = gen.program(cmd == 'test')
         names = ', '.join('"' + re.sub(r'(["\\\\?])', r'\\\1', os.path.basename(f)) + '"' for f, _ in files)
         code = f"static const char *const ox_files[] = {{{names}}};\n" + code
