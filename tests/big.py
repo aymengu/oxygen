@@ -105,4 +105,15 @@ with tempfile.TemporaryDirectory() as d:
     except subprocess.TimeoutExpired: ok = False
     print("PASS" if ok else "FAIL", "long function")
     failed += not ok
+# many variants and many variables: declaring one must not go through all the variants
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "variants.og")
+    with open(path, "w") as f:
+        f.write("".join(f"enum E{i} {{ {', '.join(f'V{i}_{j}' for j in range(10))} }}\n" for i in range(1000)))
+        f.write("".join(f"fn f{i}() {{\n" + "".join(f"    let x{j} = {j}\n" for j in range(20)) + "}\n" for i in range(500)) + "fn main() {}\n")
+    try:   # about 2 s on a cloud VM; about 20 s before
+        ok = subprocess.run([sys.executable, os.path.join(root, "oxy"), "check", path], capture_output=True, timeout=12).returncode == 0
+    except subprocess.TimeoutExpired: ok = False
+    print("PASS" if ok else "FAIL", "many variants and variables")
+    failed += not ok
 sys.exit(1 if failed else 0)

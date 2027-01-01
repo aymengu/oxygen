@@ -1035,6 +1035,7 @@ def unify(t, got, names, bound):
 
 class Gen:
     def __init__(s, structs, fns, var_params, enums, consts, views, generics, templates, handles, enum_templates):
+        s.files_counted, s.file_names = -1, set()
         s.templates, s.handles, s.enum_templates = templates, handles, enum_templates
         s.generics, s.made, s.queue = generics, {}, []   # made: (function, types) -> the name of that copy
         s.consts, s.views = consts, views
@@ -1310,10 +1311,16 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
     def big(s, t, line):
         s.ctype(t, line); return s.sizes[t] > 64
     def byref(s, t, line): return not isinstance(t, Func) and (s.owns(t) or s.big(t, line))
+    def is_file_name(s, n):
+        """Whether n is the file part of a 'file.name' constant or variant. Worked out again only when one is added:
+        going through them all for every variable made large programs slow to check."""
+        count = len(s.consts) + len(s.variants)
+        if count != s.files_counted: s.files_counted, s.file_names = count, {c.split('.', 1)[0] for c in (*s.consts, *s.variants) if '.' in c}
+        return n in s.file_names
     def declare(s, n, t, mut, line, ref=False):
         if n in s.variants or s.prefix + n in s.variants: raise Err(line, f"'{n}' is already taken by an enum variant")
         if n in s.consts: raise Err(line, f"'{n}' is already a constant (no shadowing)")
-        if any(c.startswith(n + '.') for c in (*s.consts, *s.variants)): raise Err(line, f"'{n}' is the name of an imported file")
+        if s.is_file_name(n): raise Err(line, f"'{n}' is the name of an imported file")
         if any(n in sc for sc in s.scopes): raise Err(line, f"'{n}' already exists (no shadowing)")
         if mut and isinstance(t, Stored): t = Func(t.args, t.ret)
         s.parts.pop(n, None)
