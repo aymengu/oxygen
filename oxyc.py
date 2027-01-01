@@ -1184,7 +1184,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         if isinstance(e, list): return any(s.changed_by(x, name) for x in e)
         if not isinstance(e, tuple): return False
         if e[0] == 'call':
-            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'add', 'insert', 'remove', 'extend') and s.builtin(e[2])) else s.var_params.get(e[2], set())
+            changes = {0} if e[2] in ('push', 'pop') or (e[2] in ('sort', 'sort_by', 'reverse', 'set', 'del', 'add', 'insert', 'remove', 'extend') and s.builtin(e[2])) or (e[2] == 'clear' and len(e[3]) == 1 and s.builtin('clear')) else s.var_params.get(e[2], set())
             if any(i in changes and root_name(a) == name for i, a in enumerate(e[3])): return True
         return any(s.changed_by(x, name) for x in e)
 
@@ -1956,6 +1956,13 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
             keep = f"ox_retain_{s.ctype(item, line)}(&{m}.{'keys' if name == 'keys' else 'vals'}[{i}]); " if s.has_str(item) else ""
             s.emit(f"for (int64_t {i} = 0; {i} < {m}.used; {i}++) if (!{m}.dead[{i}]) {{ {keep}ox_push_{cl}(&{r}, {m}.{'keys' if name == 'keys' else 'vals'}[{i}]); }}")
             return r, lt
+        if name == 'clear' and len(args) == 1 and s.builtin(name):   # x.clear() is  x = []  or  x = {}
+            t = s.place_type(args[0])
+            if not is_list(t) and not is_map(t): raise Err(line, f"clear() needs a list, map or set, not {tname(t)}")
+            s.statement(('assign', line, args[0], '', ('array', line, []) if is_list(t) else ('map', line, [])))
+            return '', None
+        if name == 'remove' and len(args) == 2 and s.builtin(name) and is_map(s.place_type(args[0])):
+            raise Err(line, "remove() takes a position in a list: for a map or set use del(m, key)")
         if name == 'extend' and s.builtin(name):
             if len(args) != 2: raise Err(line, "'extend' takes 2 values")
             s.extend(args[0], args[1], line, "extend()")
@@ -2548,7 +2555,7 @@ static inline void ox_free_{n}({n} *m) {{ {loop}free(m->keys); free(m->vals); fr
         kind = node[0]
         if kind == 'call' and len(node) == 4:
             name, args = node[2], node[3]
-            if name in ('push', 'pop', 'insert', 'remove', 'extend') and name not in s.fns and args:
+            if name in ('push', 'pop', 'insert', 'remove', 'extend', 'clear') and name not in s.fns and args:
                 target = args[0]
                 while target[0] == 'index': target = target[2]   # grid[y].push(x) needs grid to be a list of lists
                 if is_n(target): return True
@@ -3846,6 +3853,7 @@ def serial_functions(fns, types):
     def counts_value(n):
         prefix = n[:n.index('.') + 1] if '.' in n else ''
         def pure(c):
+            if c[2] == 'clear' and 'clear' not in fns and len(c[3]) == 1: return True   # empties a list; not the terminal
             if c[2] != 'count' or 'count' in fns or len(c[3]) != 2: return False
             what = c[3][1]
             return not (what[0] == 'var' and (what[2] in fns or prefix + what[2] in fns))

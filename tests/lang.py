@@ -672,6 +672,8 @@ BAD = [  # source, expected message, exit code
     ('enum C { Red }\nfn main() { print(C::Red) }', "write  C.Name", 1),
     ('enum C { Red }\nfn main() { match Red { Red => { } } }', 'right after the pattern', 1),
     ('enum C { Red }\nfn main() { match Red { _ { } } }', 'write  else', 1),
+    ('fn main() { var s = "a"\ns.clear() }', 'needs a list, map or set', 1),
+    ('fn main() { var m = {"a": 1}\nm.remove("a") }', 'use del(m, key)', 1),
 ]
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
