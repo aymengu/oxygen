@@ -37,7 +37,7 @@ Every built-in function. `x.f(a)` is the same as `f(x, a)`. "List" also means a 
 | `chars(s)` | The characters as `[str]` |
 | `lines(s)` | The lines as `[str]` |
 | `split(s, sep)` | The parts between each `sep` |
-| `join(parts, sep)` | One str from a list of str |
+| `join(parts, sep)`, `sep.join(parts)` | One str from a list of str |
 | `find(s, part)` | Byte position, or -1 |
 | `contains(s, part)` | The same as `part in s` |
 | `count(s, part)` | How often `part` appears |

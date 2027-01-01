@@ -1,0 +1,20 @@
+// A fixed array can be passed where a list is only read, and join() also takes the separator first
+struct P { x: int }
+
+fn total(xs: [int]) -> int { return sum(xs) }
+fn size[T](xs: [T]) -> int { return len(xs) }
+fn double(x: int) -> int { return x * 2 }
+
+fn main() {
+    var grid = [[1, 2], [3, 4]]
+    for row in grid {
+        print(total(row), size(row), row.map(double), row.map(str).join("+"))
+    }
+    print(grid[1].filter(fn(x) { return x > 3 }), grid[0].any(fn(x) { return x == 2 }))
+    let points = [[P(1)], [P(2)]]
+    for row in points { print(size(row), row) }
+    grid[0][0] = 10
+    print(total(grid[0]), grid)
+    let words = ["a", "b"]
+    print(", ".join(words), join(words, "-"), "".join(["x", "y"]))
+}
